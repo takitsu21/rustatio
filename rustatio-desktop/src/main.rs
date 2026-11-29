@@ -414,7 +414,7 @@ fn main() {
 
                 let mut watch =
                     watch::build_watch_service(state_inner, default_config, watch_settings);
-                if let Err(e) = watch.start().await {
+                if let Err(e) = watch.start() {
                     log::error!("Failed to start watch service: {e}");
                 }
                 let mut watch_guard = watch_state.write().await;

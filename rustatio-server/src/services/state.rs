@@ -927,10 +927,14 @@ impl AppState {
         id: &str,
         source: InstanceSource,
     ) -> Result<(), String> {
-        let mut instances = self.instances.write().await;
-        let instance = instances.get_mut(id).ok_or("Instance not found")?;
-        instance.source = source;
-        drop(instances);
+        {
+            let mut instances = self.instances.write().await;
+            let instance = instances.get_mut(id).ok_or("Instance not found")?;
+            if instance.source == source {
+                return Ok(());
+            }
+            instance.source = source;
+        }
 
         if let Err(e) = self.save_state().await {
             tracing::warn!("Failed to save state after updating instance source: {}", e);
@@ -948,6 +952,36 @@ impl AppState {
             return Ok(());
         };
         self.update_instance_source(&id, source).await
+    }
+
+    /// Update the source of several instances and persist once.
+    pub async fn update_instance_sources_by_info_hash(
+        &self,
+        info_hashes: &[[u8; 20]],
+        source: InstanceSource,
+    ) -> Result<(), String> {
+        if info_hashes.is_empty() {
+            return Ok(());
+        }
+
+        let mut changed = false;
+        {
+            let mut instances = self.instances.write().await;
+            for instance in instances.values_mut() {
+                if instance.source != source && info_hashes.contains(&instance.torrent_info_hash) {
+                    instance.source = source;
+                    changed = true;
+                }
+            }
+        }
+
+        if changed {
+            if let Err(e) = self.save_state().await {
+                tracing::warn!("Failed to save state after updating instance sources: {}", e);
+            }
+        }
+
+        Ok(())
     }
 
     pub async fn update_instance_tags(&self, id: &str, tags: Vec<String>) -> Result<(), String> {
@@ -1324,6 +1358,28 @@ mod tests {
             let mut stats = instance.faker.stats_snapshot();
             stats.state = faker_state;
             instance.faker.restore_snapshot(stats).await;
+        }
+    }
+
+    async fn insert_test_instance(
+        state: &AppState,
+        id: &str,
+        torrent: TorrentInfo,
+        source: InstanceSource,
+    ) {
+        let context = InstanceBuildContext::new(id, torrent, FakerConfig::default(), source);
+        let existing = ExistingInstanceState {
+            cumulative_uploaded: 0,
+            cumulative_downloaded: 0,
+            created_at: 0,
+            source,
+            tags: Vec::new(),
+            completion_percent: None,
+        };
+        let instance = state.build_instance(context, FakerConfig::default(), existing).await;
+        assert!(instance.is_ok());
+        if let Ok(instance) = instance {
+            state.instances.write().await.insert(id.to_string(), instance);
         }
     }
 
@@ -1760,5 +1816,62 @@ mod tests {
         };
         assert!(state.set_proxy_settings(invalid).await.is_err());
         assert_eq!(state.proxy_settings().await, ProxySettings::default());
+    }
+
+    #[tokio::test]
+    async fn update_instance_source_skips_save_when_source_is_unchanged() {
+        let temp = tempfile::tempdir();
+        assert!(temp.is_ok());
+        let temp = temp.unwrap_or_else(|_| unreachable!());
+        let state = AppState::new(&temp.path().to_string_lossy());
+        insert_test_instance(&state, "inst", torrent(), InstanceSource::Manual).await;
+
+        let path = temp.path().join("state.json");
+        assert!(!path.exists());
+
+        let updated = state.update_instance_source("inst", InstanceSource::Manual).await;
+        assert!(updated.is_ok());
+        assert!(!path.exists(), "an unchanged source must not write state");
+
+        let updated = state.update_instance_source("inst", InstanceSource::WatchFolder).await;
+        assert!(updated.is_ok());
+        assert!(path.exists());
+
+        let saved = state.persistence.load().await;
+        assert_eq!(
+            saved.instances.get("inst").map(|inst| inst.source),
+            Some(InstanceSource::WatchFolder)
+        );
+    }
+
+    #[tokio::test]
+    async fn update_instance_sources_by_info_hash_persists_bulk_change() {
+        let temp = tempfile::tempdir();
+        assert!(temp.is_ok());
+        let temp = temp.unwrap_or_else(|_| unreachable!());
+        let state = AppState::new(&temp.path().to_string_lossy());
+
+        for (id, byte) in [("one", 7), ("two", 8), ("other", 9)] {
+            insert_test_instance(&state, id, torrent_with_hash(byte), InstanceSource::Manual).await;
+        }
+
+        let updated = state
+            .update_instance_sources_by_info_hash(&[[7; 20], [8; 20]], InstanceSource::WatchFolder)
+            .await;
+        assert!(updated.is_ok());
+
+        let saved = state.persistence.load().await;
+        assert_eq!(
+            saved.instances.get("one").map(|inst| inst.source),
+            Some(InstanceSource::WatchFolder)
+        );
+        assert_eq!(
+            saved.instances.get("two").map(|inst| inst.source),
+            Some(InstanceSource::WatchFolder)
+        );
+        assert_eq!(
+            saved.instances.get("other").map(|inst| inst.source),
+            Some(InstanceSource::Manual)
+        );
     }
 }
