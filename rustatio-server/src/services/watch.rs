@@ -203,6 +203,18 @@ impl WatchEngine for ServerWatchEngine {
         self.state.update_instance_source_by_info_hash(info_hash, mapped).await
     }
 
+    async fn update_instance_sources_by_info_hash(
+        &self,
+        info_hashes: &[[u8; 20]],
+        source: WatchSource,
+    ) -> Result<(), String> {
+        let mapped = match source {
+            WatchSource::Manual => InstanceSource::Manual,
+            WatchSource::WatchFolder => InstanceSource::WatchFolder,
+        };
+        self.state.update_instance_sources_by_info_hash(info_hashes, mapped).await
+    }
+
     async fn default_config(&self) -> Option<rustatio_core::FakerConfig> {
         self.state.get_default_config().await
     }
@@ -249,8 +261,8 @@ impl WatchServiceWrapper {
         self.inner.set_auto_start(enabled);
     }
 
-    pub async fn start(&mut self) -> Result<(), String> {
-        self.inner.start().await
+    pub fn start(&mut self) -> Result<(), String> {
+        self.inner.start()
     }
 
     pub async fn stop(&mut self) {

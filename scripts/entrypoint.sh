@@ -19,8 +19,15 @@ if [ "$(id -u)" = "0" ]; then
         usermod -o -u "$PUID" rustatio
     fi
 
-    # Ensure ownership of app directories
-    chown -R rustatio:rustatio /app /data
+    # Ensure ownership of app directories. Only touch files that are already
+    # wrong: a recursive chown forces OverlayFS to copy every file up to the
+    # writable layer on each start, which stalls startup for several seconds.
+    chown_if_needed() {
+        find "$1" \( ! -uid "$PUID" -o ! -gid "$PGID" \) -exec chown rustatio:rustatio {} +
+    }
+
+    chown_if_needed /app
+    chown_if_needed /data
 
     # Check watch directory permissions if it exists (mounted volume)
     if [ -d "$WATCH_DIR" ]; then

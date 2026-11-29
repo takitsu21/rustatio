@@ -122,7 +122,7 @@ async fn main() {
     }
 
     let mut watch_service = WatchService::new(watch_config.clone(), state.clone());
-    if let Err(e) = watch_service.start().await {
+    if let Err(e) = watch_service.start() {
         tracing::error!("Failed to start watch folder service: {}", e);
     }
     let watch_service = Arc::new(RwLock::new(watch_service));
