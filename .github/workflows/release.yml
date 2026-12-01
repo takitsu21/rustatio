@@ -445,8 +445,8 @@ jobs:
         env:
           VERSION: ${{ needs.prepare-release.outputs.version }}
         run: |
-          sed -i.bak "s/^version = \".*\"/version = \"$VERSION\"/" rustatio-desktop/Cargo.toml
-          rm rustatio-desktop/Cargo.toml.bak || true
+          sed -i.bak "s/^version = \".*\"/version = \"$VERSION\"/" crates/rustatio-desktop/Cargo.toml
+          rm crates/rustatio-desktop/Cargo.toml.bak || true
 
       - name: Update version in tauri.conf.json
         shell: bash
@@ -454,9 +454,9 @@ jobs:
           VERSION: ${{ needs.prepare-release.outputs.version }}
         run: |
           if [[ "$OSTYPE" == "darwin"* ]]; then
-            sed -i '' "s/\"version\": \".*\"/\"version\": \"$VERSION\"/" rustatio-desktop/tauri.conf.json
+            sed -i '' "s/\"version\": \".*\"/\"version\": \"$VERSION\"/" crates/rustatio-desktop/tauri.conf.json
           else
-            sed -i "s/\"version\": \".*\"/\"version\": \"$VERSION\"/" rustatio-desktop/tauri.conf.json
+            sed -i "s/\"version\": \".*\"/\"version\": \"$VERSION\"/" crates/rustatio-desktop/tauri.conf.json
           fi
 
       - name: Cache cargo
@@ -501,7 +501,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
         with:
-          projectPath: rustatio-desktop
+          projectPath: crates/rustatio-desktop
           tagName: ${{ needs.prepare-release.outputs.tag }}
           releaseName: ${{ needs.prepare-release.outputs.tag }}
           releaseDraft: true

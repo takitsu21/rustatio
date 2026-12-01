@@ -4,7 +4,7 @@
   "version": "0.0.0",
   "identifier": "com.rustatio",
   "build": {
-    "frontendDist": "../ui/dist"
+    "frontendDist": "../../ui/dist"
   },
   "bundle": {
     "active": true,

@@ -60,21 +60,21 @@ description = "Build desktop app for production"
 depends = ["build:web"]
 run = [
     "echo '🏗️  Building Tauri desktop app...'",
-    "cd rustatio-desktop && cargo tauri build",
+    "cd crates/rustatio-desktop && cargo tauri build",
     "echo '✅ Desktop build complete!'"
 ]
 
 [tasks."build:wasm"]
 description = "Build WASM for web version"
 depends = ["install-wasm-pack"]
-dir = "rustatio-wasm"
-sources = ["rustatio-wasm/src/**/*.rs", "rustatio-wasm/Cargo.toml", "rustatio-core/src/**/*.rs", "rustatio-core/Cargo.toml"]
+dir = "crates/rustatio-wasm"
+sources = ["crates/rustatio-wasm/src/**/*.rs", "crates/rustatio-wasm/Cargo.toml", "crates/rustatio-core/src/**/*.rs", "crates/rustatio-core/Cargo.toml"]
 outputs = { auto = true }
 run = [
     "echo '🏗️  Building WASM...'",
-    "wasm-pack build --target web --out-dir ../ui/src/lib/wasm --release",
+    "wasm-pack build --target web --out-dir ../../ui/src/lib/wasm --release",
     "echo '🗜️  Optimizing WASM...'",
-    "wasm-opt -Oz -o ../ui/src/lib/wasm/rustatio_wasm_bg.wasm ../ui/src/lib/wasm/rustatio_wasm_bg.wasm",
+    "wasm-opt -Oz -o ../../ui/src/lib/wasm/rustatio_wasm_bg.wasm ../../ui/src/lib/wasm/rustatio_wasm_bg.wasm",
     "echo '✅ WASM optimized with wasm-opt'",
     "echo '✅ WASM build complete!'"
 ]
@@ -89,7 +89,7 @@ description = "Run web version in development mode"
 depends = ["build:web"]
 run = [
     "echo '🏗️  Building WASM in dev mode...'",
-    "cd rustatio-wasm && wasm-pack build --target web --out-dir ../ui/src/lib/wasm --dev",
+    "cd crates/rustatio-wasm && wasm-pack build --target web --out-dir ../../ui/src/lib/wasm --dev",
     "echo '🚀 Starting web dev server...'",
     "cd ui && npm run dev"
 ]
@@ -99,7 +99,7 @@ description = "Run the desktop application in dev mode"
 depends = ["build:web"]
 run = [
     "echo '🚀 Running Tauri desktop app in dev mode...'",
-    "cd rustatio-desktop && cargo tauri dev"
+    "cd crates/rustatio-desktop && cargo tauri dev"
 ]
 
 [tasks.test]

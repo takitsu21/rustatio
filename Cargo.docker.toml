@@ -2,7 +2,11 @@
 # Only includes crates needed for rustatio-server
 
 [workspace]
-members = ["rustatio-core", "rustatio-server", "rustatio-mcp"]
+members = [
+    "crates/rustatio-core",
+    "crates/rustatio-server",
+    "crates/rustatio-mcp",
+]
 resolver = "2"
 
 [workspace.package]

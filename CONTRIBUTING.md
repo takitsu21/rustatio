@@ -8,11 +8,13 @@ This guide explains how to set up the project, run it locally, and submit change
 
 Rustatio is a multi-crate workspace with a shared UI:
 
-- `rustatio-desktop/` - Tauri desktop app
-- `rustatio-core/` - shared core logic
-- `rustatio-server/` - self-hosted server
-- `rustatio-cli/` - CLI app
-- `rustatio-wasm/` - WASM bindings
+- `crates/rustatio-desktop/` - Tauri desktop app
+- `crates/rustatio-core/` - shared core logic
+- `crates/rustatio-server/` - self-hosted server
+- `crates/rustatio-cli/` - CLI app
+- `crates/rustatio-wasm/` - WASM bindings
+- `crates/rustatio-watch/` - shared watch folder engine
+- `crates/rustatio-mcp/` - MCP tooling
 - `ui/` - shared web UI for desktop/server/web
 
 ## Prerequisites

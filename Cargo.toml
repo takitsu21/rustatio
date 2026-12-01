@@ -1,13 +1,5 @@
 [workspace]
-members = [
-    "rustatio-desktop",
-    "rustatio-core",
-    "rustatio-wasm",
-    "rustatio-cli",
-    "rustatio-server",
-    "rustatio-watch",
-    "rustatio-mcp",
-]
+members = ["crates/*"]
 resolver = "2"
 
 [workspace.package]
