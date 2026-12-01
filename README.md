@@ -166,8 +166,12 @@ services:
       - GLUETUN_CONTROL_SERVER_API_KEY=${GLUETUN_API_KEY:-CHANGE_ME}
       - PUID=${PUID:-1000}
       - PGID=${PGID:-1000}
-      # Optional: protect the web UI with a secret token
-      # - AUTH_TOKEN=${AUTH_TOKEN:-CHANGE_ME}
+      # Optional: set AUTH_TOKEN in .env to protect the web UI and API.
+      # Required for MCP. Leave empty to disable authentication.
+      - AUTH_TOKEN=${AUTH_TOKEN:-}
+      # Optional: enable the MCP server for AI agents (requires AUTH_TOKEN)
+      - MCP_ENABLED=${MCP_ENABLED:-false}
+      - MCP_READ_ONLY=${MCP_READ_ONLY:-false}
     volumes:
       - rustatio_data:/data
       # Optional: mount a folder to auto-load torrents from
@@ -189,6 +193,17 @@ docker compose up -d
 # http://localhost:8080 (or your server's IP)
 ```
 
+To enable authentication or the MCP server, create a `.env` file next to
+`docker-compose.yml`:
+
+```dotenv
+AUTH_TOKEN=<output of: openssl rand -hex 32>
+MCP_ENABLED=true
+# MCP_READ_ONLY=true
+```
+
+Compose reads `.env` automatically for these substitutions. Do not commit it.
+
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `PUID` / `PGID` | User and group ID used for file permissions on mounted volumes | `1000` |
@@ -196,12 +211,34 @@ docker compose up -d
 | `PORT` | Internal server port | `8080` |
 | `RUST_LOG` | Log level (`error`, `warn`, `info`, `debug`, `trace`) | `info` (`trace` in the example above) |
 | `VPN_PORT_SYNC` | Follow Gluetun's forwarded port automatically (requires `VPN_PORT_FORWARDING=on`) | `on` in the example above |
+| `MCP_ENABLED` | Enable the [MCP server](docs/MCP.md) for AI agents (requires `AUTH_TOKEN`) | `false` |
+| `MCP_READ_ONLY` | Disable mutating MCP tools | `false` |
 
 **Watch folder**: create the host directory before starting the container (otherwise Docker creates it as root and the container can't read it), then uncomment the volume mount. New `.torrent` files are picked up automatically.
 
 **Changing ports**: ports are published on the `gluetun` service. Change the host port there (for example `"3000:8080"`), and update the target port too if you change `PORT`.
 
 **No VPN?** Remove the `gluetun` service and the `network_mode` line, then publish the port on `rustatio` directly. This is optional and done at your own risk.
+
+### AI Agents (MCP)
+
+Rustatio can expose its instances to AI agents through a
+[Model Context Protocol](https://modelcontextprotocol.io/) server. Enable it
+with `MCP_ENABLED=true` and an `AUTH_TOKEN`, then point Claude Code, Cursor,
+VS Code, Codex, OpenCode, or another MCP client at your public Rustatio URL plus
+`/mcp` (for example `https://rustatio.example.com/mcp`). Claude Desktop connects
+through the `npx mcp-remote` bridge described in
+[docs/MCP.md](docs/MCP.md).
+
+Add `AUTH_TOKEN` and `MCP_ENABLED=true` to the `.env` file next to
+`docker-compose.yml`, then restart the container. In the desktop app, enable
+**Settings → AI Agents** instead; Rustatio shows ready-to-paste client
+configurations. In the Docker web UI, **Settings → AI Agents** shows the server
+endpoint, setup snippets, and active and known clients (active means a request
+within the last five minutes).
+See
+[docs/MCP.md](docs/MCP.md) for client configuration, available tools, torrent
+upload options, and security notes.
 
 ## Usage
 
