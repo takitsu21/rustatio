@@ -30,13 +30,31 @@ local rust_linters = new Mapping<String, Step> {
         "crates/rustatio-core/**/*.rs",
         "crates/rustatio-cli/**/*.rs",
         "crates/rustatio-server/**/*.rs",
-        "crates/rustatio-desktop/**/*.rs",
         "crates/rustatio-mcp/**/*.rs",
+        "Cargo.toml",
+        "Cargo.lock",
       )
     check =
-      "cargo clippy -p rustatio-core -p rustatio-cli -p rustatio-server -p rustatio -p rustatio-mcp --all-targets -- -D warnings"
+      "cargo clippy -p rustatio-core -p rustatio-cli -p rustatio-server -p rustatio-mcp --all-targets --profile ci -- -D warnings"
     fix =
-      "cargo clippy -p rustatio-core -p rustatio-cli -p rustatio-server -p rustatio -p rustatio-mcp --all-targets --fix --allow-dirty --allow-staged -- -D warnings"
+      "cargo clippy -p rustatio-core -p rustatio-cli -p rustatio-server -p rustatio-mcp --all-targets --profile ci --fix --allow-dirty --allow-staged -- -D warnings"
+  }
+  // Desktop clippy needs the Tauri/WebKit system packages, so it runs in a
+  // separate, path-filtered workflow instead of the main CI job.
+  ["tauri-clippy"] {
+    glob =
+      List(
+        "crates/rustatio-desktop/**/*.rs",
+        "crates/rustatio-core/**/*.rs",
+        "crates/rustatio-watch/**/*.rs",
+        "crates/rustatio-mcp/**/*.rs",
+        "Cargo.toml",
+        "Cargo.lock",
+      )
+    check =
+      "cargo clippy -p rustatio --all-targets --profile ci -- -D warnings"
+    fix =
+      "cargo clippy -p rustatio --all-targets --profile ci --fix --allow-dirty --allow-staged -- -D warnings"
   }
 }
 
