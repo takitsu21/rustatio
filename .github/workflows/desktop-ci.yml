@@ -22,7 +22,6 @@ jobs:
   desktop-ci:
     name: Desktop CI
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
@@ -38,7 +37,6 @@ jobs:
         uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
 
       - name: Install system dependencies
-        timeout-minutes: 8
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
