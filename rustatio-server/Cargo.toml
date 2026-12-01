@@ -12,8 +12,12 @@ name = "rustatio-server"
 path = "src/main.rs"
 
 [dependencies]
-rustatio-core = { path = "../rustatio-core", features = ["native"] }
+rustatio-core = { path = "../rustatio-core", features = ["native", "mcp"] }
+rustatio-mcp = { path = "../rustatio-mcp" }
 rustatio-watch = { path = "../rustatio-watch" }
+
+# MCP server
+rmcp = { version = "3.12", features = ["server", "macros", "schemars", "transport-streamable-http-server"] }
 
 # Web framework
 axum = { version = "0.8", features = ["multipart"] }
@@ -49,6 +53,7 @@ rust-embed = { version = "8", features = ["interpolate-folder-path"] }
 mime_guess = "2"
 
 [dev-dependencies]
+base64 = "0.22"
 tempfile = "=3.27.0"
 [lints]
 workspace = true

@@ -30,8 +30,12 @@ services:
       - GLUETUN_CONTROL_SERVER_API_KEY=${GLUETUN_API_KEY:-CHANGE_ME}
       - PUID=${PUID:-1000}
       - PGID=${PGID:-1000}
-      # Optional authentication for your server (Recommended if exposing on internet)
-      # - AUTH_TOKEN=${AUTH_TOKEN:-CHANGE_ME}
+      # Optional authentication for your server (recommended if exposing on internet)
+      # Set AUTH_TOKEN in .env. Leave it empty to disable authentication.
+      - AUTH_TOKEN=${AUTH_TOKEN:-}
+      # Optional MCP server for AI agents (requires AUTH_TOKEN)
+      - MCP_ENABLED=${MCP_ENABLED:-false}
+      - MCP_READ_ONLY=${MCP_READ_ONLY:-false}
     volumes:
       - rustatio_data:/data
       # Optional: Uncomment to enable watch folder feature

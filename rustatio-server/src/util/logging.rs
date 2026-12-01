@@ -51,8 +51,12 @@ impl<S: Subscriber> Layer<S> for BroadcastLayer {
         // Forward logs from:
         // - "log" target (log crate events bridged via tracing-log, which includes rustatio_core)
         // - "rustatio_core" target (direct tracing events from rustatio_core)
-        // Exclude other targets like tower_http, hyper, etc.
-        if target != "log" && !target.starts_with("rustatio_core") {
+        // - "rustatio_server" target (server lifecycle and service events)
+        // Exclude noisy dependencies such as tower_http, hyper, and reqwest.
+        if target != "log"
+            && !target.starts_with("rustatio_core")
+            && !target.starts_with("rustatio_server")
+        {
             return;
         }
 
@@ -74,6 +78,7 @@ impl<S: Subscriber> Layer<S> for BroadcastLayer {
         };
 
         // Send to broadcast channel (ignore errors - no subscribers is fine)
+        rustatio_core::logger::record_log(level, &visitor.message);
         let _ = self.sender.send(LogEvent::new(level, visitor.message));
     }
 }
