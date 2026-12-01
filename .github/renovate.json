@@ -3,8 +3,8 @@
   "extends": ["config:best-practices"],
   "timezone": "Europe/Paris",
   "schedule": ["* 0-5 * * 1"],
-  "prHourlyLimit": 2,
-  "prConcurrentLimit": 5,
+  "prHourlyLimit": 0,
+  "prConcurrentLimit": 0,
   "packageRules": [
     {
       "matchManagers": ["cargo"],
