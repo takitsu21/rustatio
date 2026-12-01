@@ -3,19 +3,6 @@ name: Desktop CI
 on:
   push:
     branches: [main]
-    paths:
-      - "crates/rustatio-desktop/**"
-      - "crates/rustatio-core/**"
-      - "crates/rustatio-mcp/**"
-      - "crates/rustatio-watch/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "mise.toml"
-      - "mise.lock"
-      - "hk.pkl"
-      - ".cargo/**"
-      - ".github/workflows/ci.yml"
-      - ".github/workflows/desktop-ci.yml"
   pull_request:
     branches: [main]
   workflow_dispatch:
