@@ -11,7 +11,6 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
 serde_bencode = "0.2"
 toml = "0.8"
 sha1 = "0.10"
@@ -35,8 +34,8 @@ tokio = { version = "1.48", default-features = false, features = ["sync", "time"
 tauri = { version = "2.10", optional = true }
 
 # WASM-only dependencies
+[target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { version = "0.2", optional = true }
-wasm-bindgen-futures = { version = "0.4", optional = true }
 js-sys = { version = "0.3", optional = true }
 web-sys = { version = "0.3", features = ["Window", "Storage", "console"], optional = true }
 percent-encoding = "2.3"
@@ -47,13 +46,14 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 
 [dev-dependencies]
 mockall = "=0.13.1"
+serde_json = "1.0"
 
 [features]
 default = ["native"]
 native = ["dep:tokio", "dep:reqwest"]
 mcp = ["dep:schemars"]
 desktop = ["native", "dep:tauri"]
-wasm = ["dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys", "dep:reqwest"]
+wasm = ["dep:wasm-bindgen", "dep:js-sys", "dep:web-sys", "dep:reqwest"]
 
 [lints]
 workspace = true
