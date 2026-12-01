@@ -205,6 +205,104 @@ jobs:
         run: |
           gh release upload "$TAG" target/x86_64-unknown-linux-gnu/release/rustatio --clobber
 
+  build-server:
+    name: Build Server
+    needs: [prepare-release, build-web-assets]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ needs.prepare-release.outputs.tag }}
+          persist-credentials: false
+
+      - name: Apply release version
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare-release.outputs.version }}
+        run: bash ./scripts/set-version.sh "$VERSION"
+
+      - name: Download web dist artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: web-dist-docker
+          path: ./ui/dist
+
+      - name: Setup mold linker
+        uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
+
+      - name: Install musl toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools file clang curl
+
+      - name: Install mise
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          cache: true
+
+      - name: Install musl target
+        run: rustup target add x86_64-unknown-linux-musl
+
+      - name: Cache cargo
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-x86_64-unknown-linux-musl-cargo-server-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-x86_64-unknown-linux-musl-cargo-server-
+
+      - name: Build Server
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: "-C target-feature=+crt-static"
+        run: cargo build --release --target x86_64-unknown-linux-musl -p rustatio-server
+
+      - name: Verify static binary
+        run: |
+          bin=target/x86_64-unknown-linux-musl/release/rustatio-server
+          file "$bin"
+          info=$(file -b "$bin")
+          case "$info" in
+            *"dynamically linked"* | *"interpreter"*)
+              echo "rustatio-server is not static: $info" >&2
+              exit 1
+              ;;
+            *"statically linked"* | *"static-pie linked"*) ;;
+            *)
+              echo "rustatio-server link mode is unexpected: $info" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Smoke test server binary
+        run: |
+          bin=target/x86_64-unknown-linux-musl/release/rustatio-server
+          "$bin" --version
+          "$bin" --help > /dev/null
+
+      - name: Package server binary
+        run: |
+          mkdir -p dist
+          cp target/x86_64-unknown-linux-musl/release/rustatio-server dist/rustatio-server
+          cp LICENSE dist/LICENSE
+          tar -czf dist/rustatio-server-x86_64-unknown-linux-musl.tar.gz -C dist rustatio-server LICENSE
+          rm dist/rustatio-server dist/LICENSE
+
+      - name: Upload server package to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare-release.outputs.tag }}
+        run: |
+          gh release upload "$TAG" dist/rustatio-server-x86_64-unknown-linux-musl.tar.gz --clobber
+
   build-docker:
     name: Build Docker Image (${{ matrix.platform }})
     needs: [prepare-release, build-web-assets]
@@ -495,7 +593,7 @@ jobs:
 
   publish-release:
     name: Publish Release
-    needs: [prepare-release, build-tauri, build-cli, merge-docker]
+    needs: [prepare-release, build-tauri, build-cli, build-server, merge-docker]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -510,6 +608,25 @@ jobs:
             "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
             -f tag_name="$TAG" > "$RUNNER_TEMP/release-notes.json"
           jq -r .body "$RUNNER_TEMP/release-notes.json" > "$RUNNER_TEMP/release-notes.md"
+
+      - name: Generate checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare-release.outputs.tag }}
+        run: |
+          mkdir -p dist
+          gh release download "$TAG" --dir dist --clobber
+          rm -f dist/SHA256SUMS
+          sums="$RUNNER_TEMP/SHA256SUMS"
+          (
+            cd dist
+            find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 \
+              | sort -z \
+              | xargs -0 sha256sum
+          ) > "$sums"
+          mv "$sums" dist/SHA256SUMS
+          gh release upload "$TAG" dist/SHA256SUMS --clobber
 
       - name: Publish release
         env:

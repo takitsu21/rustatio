@@ -125,6 +125,22 @@ AppImage (universal):
 chmod +x Rustatio_*.AppImage && ./Rustatio_*.AppImage
 ```
 
+### Standalone Binary (Self-Hosted)
+
+Each release includes a statically linked Linux x86_64 build (`rustatio-server-x86_64-unknown-linux-musl.tar.gz`) with the web UI embedded. It runs on any Linux distribution without a glibc version requirement. It needs a writable data directory; `DATA_DIR` defaults to `/data`.
+
+```bash
+curl -fL -O https://github.com/takitsu21/rustatio/releases/latest/download/rustatio-server-x86_64-unknown-linux-musl.tar.gz
+curl -fL -O https://github.com/takitsu21/rustatio/releases/latest/download/SHA256SUMS
+sha256sum -c SHA256SUMS --ignore-missing
+tar -xzf rustatio-server-x86_64-unknown-linux-musl.tar.gz
+mkdir -p data
+PORT=8080 DATA_DIR=./data ./rustatio-server
+# http://localhost:8080 (or http://<server-ip>:8080)
+```
+
+Check the installed build with `./rustatio-server --version`. Set `AUTH_TOKEN` to protect the web UI and API. For VPN routing, use the Docker setup below.
+
 ### Docker (Self-Hosted)
 
 Run Rustatio on a server, NAS, or any Docker-enabled system and access the web UI from any device on your network.
