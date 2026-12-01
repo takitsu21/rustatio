@@ -1,5 +1,5 @@
 # Build stage for the Rust server
-FROM rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS builder
+FROM rust:1.100.1-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS builder
 
 # Install build dependencies
 # curl is required by utoipa-swagger-ui's build script to download Swagger UI
