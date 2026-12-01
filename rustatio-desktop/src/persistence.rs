@@ -1,4 +1,4 @@
-use rustatio_core::{FakerConfig, FakerState, ProxySettings, TorrentSummary};
+use rustatio_core::{FakerConfig, FakerState, PresetSettings, ProxySettings, TorrentSummary};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -22,6 +22,36 @@ pub struct PersistedInstance {
     pub from_watch_folder: bool,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct McpSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub read_only: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomPreset {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub icon: String,
+    #[serde(default)]
+    pub custom: bool,
+    #[serde(alias = "createdAt")]
+    pub created_at: String,
+    pub settings: PresetSettings,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DefaultPreset {
+    pub id: String,
+    pub name: String,
+    pub settings: PresetSettings,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct PersistedState {
     pub instances: HashMap<u32, PersistedInstance>,
@@ -29,9 +59,15 @@ pub struct PersistedState {
     #[serde(default)]
     pub default_config: Option<FakerConfig>,
     #[serde(default)]
+    pub default_preset: Option<DefaultPreset>,
+    #[serde(default)]
+    pub custom_presets: Vec<CustomPreset>,
+    #[serde(default)]
     pub watch_settings: Option<WatchSettings>,
     #[serde(default)]
     pub proxy_settings: Option<ProxySettings>,
+    #[serde(default)]
+    pub mcp: McpSettings,
     pub version: u32,
 }
 
@@ -41,8 +77,11 @@ impl PersistedState {
             instances: HashMap::new(),
             next_instance_id: 1,
             default_config: None,
+            default_preset: None,
+            custom_presets: Vec::new(),
             watch_settings: None,
             proxy_settings: None,
+            mcp: McpSettings::default(),
             version: 1,
         }
     }

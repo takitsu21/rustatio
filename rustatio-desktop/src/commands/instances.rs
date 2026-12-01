@@ -1,11 +1,10 @@
 use rustatio_core::validation;
-use rustatio_core::{FakerConfig, RatioFaker, RatioFakerHandle, TorrentInfo, TorrentSummary};
+use rustatio_core::{FakerConfig, TorrentInfo, TorrentSummary};
 use rustatio_watch::InstanceSource;
-use std::sync::Arc;
 use tauri::{AppHandle, State};
 
 use crate::logging::log_and_emit;
-use crate::state::{AppState, FakerInstance, InstanceInfo};
+use crate::state::{AppState, InstanceInfo};
 
 #[tauri::command]
 pub async fn create_instance(state: State<'_, AppState>, app: AppHandle) -> Result<u32, String> {
@@ -33,41 +32,17 @@ pub async fn delete_instance(
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<(), String> {
-    let is_forced = force.unwrap_or(false);
+    let (deleted, stop_error) = state.delete_instance(instance_id, force.unwrap_or(false)).await?;
 
-    if let Some(instance) = state.fakers.read().await.get(&instance_id) {
-        if matches!(instance.source, InstanceSource::WatchFolder) && !is_forced {
-            return Err(
-                "Cannot delete watch folder instance. Delete the torrent file from the watch folder instead."
-                    .to_string(),
-            );
-        }
+    if let Some(error) = stop_error {
+        log_and_emit!(&app, warn, "Error stopping faker on delete: {}", error);
     }
 
-    // Remove from HashMap first, then stop — HTTP happens after lock is released
-    let removed = {
-        let mut fakers = state.fakers.write().await;
-        fakers.remove(&instance_id)
-    };
-
-    if let Some(instance) = removed {
-        if is_forced && matches!(instance.source, InstanceSource::WatchFolder) {
-            let info_hash = instance.summary.info_hash;
-            let watch_guard = state.watch.read().await;
-            if let Some(watch) = watch_guard.as_ref() {
-                watch.remove_info_hash(&info_hash).await;
-            }
-        }
-
-        if let Err(e) = instance.faker.stop().await {
-            log_and_emit!(&app, warn, "Error stopping faker on delete: {}", e);
-        }
+    if deleted {
         log_and_emit!(&app, info, "Deleted instance {}", instance_id);
     } else {
         log::info!("Deleted instance {instance_id} (was not started)");
     }
-
-    state.refresh_peer_listener_port().await;
 
     Ok(())
 }
@@ -155,52 +130,33 @@ pub async fn load_instance_torrent(
         torrent.total_size
     );
 
-    let mut fakers = state.fakers.write().await;
-    if fakers
-        .iter()
-        .any(|(id, instance)| *id != instance_id && instance.torrent.info_hash == torrent.info_hash)
-    {
-        return Err("Duplicate torrent skipped: already imported".to_string());
-    }
+    let existing_config = {
+        let fakers = state.fakers.read().await;
+        if fakers.iter().any(|(id, instance)| {
+            *id != instance_id && instance.torrent.info_hash == torrent.info_hash
+        }) {
+            return Err("Duplicate torrent skipped: already imported".to_string());
+        }
+        fakers.get(&instance_id).map(|instance| instance.config.clone())
+    };
     let response_torrent = torrent.clone();
-    let torrent_arc = Arc::new(torrent.without_files());
-    let summary_arc = Arc::new(torrent_arc.summary());
-    match fakers.entry(instance_id) {
-        std::collections::hash_map::Entry::Vacant(entry) => {
-            let config = FakerConfig::default();
-            let faker = RatioFaker::new(
-                Arc::clone(&torrent_arc),
-                config.clone(),
-                Some(state.http_client().await),
-            )
-            .map_err(|e| format!("Failed to create faker: {e}"))?;
 
-            let now = crate::state::now_secs();
-
-            entry.insert(FakerInstance {
-                faker: Arc::new(RatioFakerHandle::new(faker)),
-                torrent: torrent_arc,
-                summary: summary_arc,
-                config,
-                cumulative_uploaded: 0,
-                cumulative_downloaded: 0,
-                tags: vec![],
-                created_at: now,
-                source: InstanceSource::Manual,
-            });
-        }
-        std::collections::hash_map::Entry::Occupied(mut entry) => {
-            let instance = entry.get_mut();
-            let config = instance.config.clone();
-            let faker =
-                RatioFaker::new(Arc::clone(&torrent_arc), config, Some(state.http_client().await))
-                    .map_err(|e| format!("Failed to create faker: {e}"))?;
-            instance.torrent = torrent_arc;
-            instance.summary = summary_arc;
-            instance.faker = Arc::new(RatioFakerHandle::new(faker));
-            instance.source = InstanceSource::Manual;
-        }
+    if let Some(config) = existing_config {
+        let (torrent_arc, summary_arc, faker) = state.build_instance_parts(torrent, config).await?;
+        let mut fakers = state.fakers.write().await;
+        let instance = fakers
+            .get_mut(&instance_id)
+            .ok_or_else(|| format!("Instance {instance_id} not found"))?;
+        instance.torrent = torrent_arc;
+        instance.summary = summary_arc;
+        instance.faker = faker;
+        instance.source = InstanceSource::Manual;
+    } else {
+        state
+            .create_torrent_instance(instance_id, torrent, FakerConfig::default(), Vec::new())
+            .await?;
     }
+
     Ok(response_torrent)
 }
 

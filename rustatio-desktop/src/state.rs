@@ -1,7 +1,7 @@
 use rustatio_core::{
     primary_tracker_host, FakerConfig, FakerState, FakerStats, InstanceSummary,
-    PeerListenerService, PeerListenerStatus, ProxySettings, RatioFakerHandle, TorrentInfo,
-    TorrentSummary,
+    PeerListenerService, PeerListenerStatus, ProxySettings, RatioFaker, RatioFakerHandle,
+    TorrentInfo, TorrentSummary,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
@@ -11,7 +11,9 @@ use std::sync::Arc;
 use tokio::sync::{Mutex, RwLock};
 
 use crate::persistence;
-use crate::persistence::{PersistedInstance, PersistedState, WatchSettings};
+use crate::persistence::{
+    CustomPreset, DefaultPreset, McpSettings, PersistedInstance, PersistedState, WatchSettings,
+};
 
 type PeerListenerHandle = Arc<Mutex<PeerListenerService>>;
 
@@ -93,7 +95,10 @@ pub struct AppState {
     pub proxy_settings: Arc<RwLock<Option<ProxySettings>>>,
     pub watch: Arc<RwLock<Option<crate::watch::DesktopWatchService>>>,
     pub default_config: Arc<RwLock<Option<FakerConfig>>>,
+    pub default_preset: Arc<RwLock<Option<DefaultPreset>>>,
+    pub custom_presets: Arc<RwLock<Vec<CustomPreset>>>,
     pub watch_settings: Arc<RwLock<Option<WatchSettings>>>,
+    pub mcp_settings: Arc<RwLock<McpSettings>>,
     pub should_exit: Arc<AtomicBool>,
     pub close_prompt_open: Arc<AtomicBool>,
     pub peer_listener: Arc<RwLock<Option<PeerListenerHandle>>>,
@@ -101,6 +106,51 @@ pub struct AppState {
 }
 
 impl AppState {
+    pub async fn build_instance_parts(
+        &self,
+        torrent: TorrentInfo,
+        config: FakerConfig,
+    ) -> Result<(Arc<TorrentInfo>, Arc<TorrentSummary>, Arc<RatioFakerHandle>), String> {
+        let torrent = Arc::new(torrent.without_files());
+        let summary = Arc::new(torrent.summary());
+        let faker = RatioFaker::new(Arc::clone(&torrent), config, Some(self.http_client().await))
+            .map_err(|error| format!("Failed to create faker: {error}"))?;
+
+        Ok((torrent, summary, Arc::new(RatioFakerHandle::new(faker))))
+    }
+
+    pub async fn create_torrent_instance(
+        &self,
+        id: u32,
+        torrent: TorrentInfo,
+        config: FakerConfig,
+        tags: Vec<String>,
+    ) -> Result<Arc<RatioFakerHandle>, String> {
+        let (torrent, summary, faker) = self.build_instance_parts(torrent, config.clone()).await?;
+        self.fakers.write().await.insert(
+            id,
+            FakerInstance {
+                faker: Arc::clone(&faker),
+                torrent,
+                summary,
+                config,
+                cumulative_uploaded: 0,
+                cumulative_downloaded: 0,
+                tags,
+                created_at: now_secs(),
+                source: rustatio_watch::InstanceSource::Manual,
+            },
+        );
+
+        if let Err(error) = self.save_state().await {
+            self.fakers.write().await.remove(&id);
+            return Err(error);
+        }
+        self.refresh_peer_listener_port().await;
+
+        Ok(faker)
+    }
+
     pub async fn attach_peer_listener(&self, listener: PeerListenerHandle) {
         *self.peer_listener.write().await = Some(listener);
         self.refresh_peer_listener_port().await;
@@ -122,6 +172,58 @@ impl AppState {
     /// Current proxy settings (defaults to disabled when unset).
     pub async fn proxy_settings(&self) -> ProxySettings {
         self.proxy_settings.read().await.clone().unwrap_or_default()
+    }
+
+    pub async fn list_custom_presets(&self) -> Vec<CustomPreset> {
+        self.custom_presets.read().await.clone()
+    }
+
+    pub async fn upsert_custom_preset(&self, preset: CustomPreset) -> Result<(), String> {
+        let previous = self.custom_presets.read().await.clone();
+        {
+            let mut presets = self.custom_presets.write().await;
+            if let Some(existing) = presets.iter_mut().find(|item| item.id == preset.id) {
+                *existing = preset;
+            } else {
+                presets.push(preset);
+            }
+        }
+
+        if let Err(error) = self.save_state().await {
+            *self.custom_presets.write().await = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub async fn delete_custom_preset(&self, id: &str) -> Result<(), String> {
+        let previous = self.custom_presets.read().await.clone();
+        self.custom_presets.write().await.retain(|preset| preset.id != id);
+
+        if let Err(error) = self.save_state().await {
+            *self.custom_presets.write().await = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub async fn get_default_preset(&self) -> Option<DefaultPreset> {
+        self.default_preset.read().await.clone()
+    }
+
+    pub async fn set_default_preset(&self, preset: Option<DefaultPreset>) -> Result<(), String> {
+        let previous_preset = self.default_preset.read().await.clone();
+        let previous_config = self.default_config.read().await.clone();
+        *self.default_config.write().await =
+            preset.as_ref().map(|value| value.settings.clone().into());
+        *self.default_preset.write().await = preset;
+
+        if let Err(error) = self.save_state().await {
+            *self.default_preset.write().await = previous_preset;
+            *self.default_config.write().await = previous_config;
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// Validate, persist and apply new proxy settings to the shared client and
@@ -237,15 +339,21 @@ impl AppState {
         }
 
         let default_config = self.default_config.read().await.clone();
+        let default_preset = self.default_preset.read().await.clone();
+        let custom_presets = self.custom_presets.read().await.clone();
         let watch_settings = self.watch_settings.read().await.clone();
         let proxy_settings = self.proxy_settings.read().await.clone();
+        let mcp = self.mcp_settings.read().await.clone();
 
         PersistedState {
             instances,
             next_instance_id: next_id,
             default_config,
+            default_preset,
+            custom_presets,
             watch_settings,
             proxy_settings,
+            mcp,
             version: 1,
         }
     }
@@ -281,15 +389,21 @@ impl AppState {
         }
 
         let default_config = self.default_config.blocking_read().clone();
+        let default_preset = self.default_preset.blocking_read().clone();
+        let custom_presets = self.custom_presets.blocking_read().clone();
         let watch_settings = self.watch_settings.blocking_read().clone();
         let proxy_settings = self.proxy_settings.blocking_read().clone();
+        let mcp = self.mcp_settings.blocking_read().clone();
 
         PersistedState {
             instances,
             next_instance_id: next_id,
             default_config,
+            default_preset,
+            custom_presets,
             watch_settings,
             proxy_settings,
+            mcp,
             version: 1,
         }
     }
@@ -348,6 +462,47 @@ impl AppState {
 
         Ok(())
     }
+
+    pub async fn delete_instance(
+        &self,
+        instance_id: u32,
+        force: bool,
+    ) -> Result<(bool, Option<String>), String> {
+        let removed = {
+            let mut fakers = self.fakers.write().await;
+            match fakers.get(&instance_id) {
+                Some(instance)
+                    if matches!(instance.source, rustatio_watch::InstanceSource::WatchFolder)
+                        && !force =>
+                {
+                    return Err(
+                        "Cannot delete watch folder instance. Delete the torrent file from the watch folder instead."
+                            .to_string(),
+                    );
+                }
+                Some(_) => fakers.remove(&instance_id),
+                None => None,
+            }
+        };
+
+        let Some(instance) = removed else {
+            return Ok((false, None));
+        };
+
+        if force && matches!(instance.source, rustatio_watch::InstanceSource::WatchFolder) {
+            let info_hash = instance.summary.info_hash;
+            let watch_guard = self.watch.read().await;
+            if let Some(watch) = watch_guard.as_ref() {
+                watch.remove_info_hash(&info_hash).await;
+            }
+        }
+
+        let stop_error = instance.faker.stop().await.err().map(|error| error.to_string());
+
+        self.refresh_peer_listener_port().await;
+
+        Ok((true, stop_error))
+    }
 }
 
 pub fn now_secs() -> u64 {
@@ -366,10 +521,11 @@ pub fn hex_info_hash(hash: &[u8; 20]) -> String {
 #[cfg(test)]
 mod tests {
     use crate::persistence;
+    use crate::persistence::{CustomPreset, DefaultPreset};
     use crate::state::{AppState, FakerInstance, InstanceInfo};
     use rustatio_core::{
-        AppConfig, FakerConfig, PeerListenerStatus, ProxySettings, RatioFaker, RatioFakerHandle,
-        TorrentInfo,
+        AppConfig, FakerConfig, PeerListenerStatus, PresetSettings, ProxySettings, RatioFaker,
+        RatioFakerHandle, TorrentInfo,
     };
     use rustatio_watch::InstanceSource;
     use std::collections::HashMap;
@@ -409,7 +565,10 @@ mod tests {
             proxy_settings: Arc::new(RwLock::new(None)),
             watch: Arc::new(RwLock::new(None)),
             default_config: Arc::new(RwLock::new(None)),
+            default_preset: Arc::new(RwLock::new(None)),
+            custom_presets: Arc::new(RwLock::new(Vec::new())),
             watch_settings: Arc::new(RwLock::new(None)),
+            mcp_settings: Arc::new(RwLock::new(crate::persistence::McpSettings::default())),
             should_exit: Arc::new(AtomicBool::new(false)),
             close_prompt_open: Arc::new(AtomicBool::new(false)),
             peer_listener: Arc::new(RwLock::new(None)),
@@ -603,6 +762,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn presets_persist_to_state_file() {
+        let _guard = state_path_test_lock().lock().await;
+        let temp = tempfile::tempdir();
+        assert!(temp.is_ok());
+        let temp = temp.unwrap_or_else(|_| unreachable!());
+        let path = temp.path().join("desktop-state.json");
+        persistence::set_test_state_file_path(Some(path));
+
+        let state = app_state();
+        let preset = CustomPreset {
+            id: "custom-test".to_string(),
+            name: "Safe preset".to_string(),
+            description: "Test preset".to_string(),
+            icon: "star".to_string(),
+            custom: true,
+            created_at: "2026-01-01T00:00:00.000Z".to_string(),
+            settings: PresetSettings { upload_rate: Some(123.0), ..PresetSettings::default() },
+        };
+        let saved = state.upsert_custom_preset(preset.clone()).await;
+        assert!(saved.is_ok());
+
+        let default = DefaultPreset {
+            id: preset.id.clone(),
+            name: preset.name.clone(),
+            settings: preset.settings.clone(),
+        };
+        let default_saved = state.set_default_preset(Some(default)).await;
+        assert!(default_saved.is_ok());
+
+        let persisted = persistence::load_state();
+        assert_eq!(persisted.custom_presets.len(), 1);
+        assert_eq!(persisted.custom_presets[0].id, "custom-test");
+        assert_eq!(
+            persisted.default_preset.as_ref().map(|item| item.id.as_str()),
+            Some("custom-test")
+        );
+
+        persistence::set_test_state_file_path(None);
+    }
+
+    #[tokio::test]
     async fn apply_instance_config_saves_updated_state_immediately() {
         let _guard = state_path_test_lock().lock().await;
         let temp = tempfile::tempdir();
@@ -730,6 +930,41 @@ mod tests {
         assert!(blocking.is_ok());
         let blocking = blocking.unwrap_or_else(|_| unreachable!());
         assert_eq!(blocking.proxy_settings, Some(settings));
+    }
+
+    #[tokio::test]
+    async fn delete_instance_requires_force_for_watch_folder_instances() {
+        let state = app_state();
+        insert_instance(&state, 5, FakerConfig::default()).await;
+
+        let result = state.delete_instance(5, false).await;
+        assert!(matches!(result, Err(message) if message.contains("watch folder")));
+        assert!(state.fakers.read().await.contains_key(&5));
+
+        let result = state.delete_instance(5, true).await;
+        assert!(matches!(result, Ok((true, _))));
+        assert!(!state.fakers.read().await.contains_key(&5));
+    }
+
+    #[tokio::test]
+    async fn mcp_settings_are_included_in_persisted_state() {
+        let state = app_state();
+        *state.mcp_settings.write().await =
+            crate::persistence::McpSettings { enabled: true, read_only: true };
+
+        let persisted = state.build_persisted_state().await;
+        assert!(persisted.mcp.enabled);
+        assert!(persisted.mcp.read_only);
+
+        let blocking = tokio::task::spawn_blocking({
+            let state = state.clone();
+            move || state.build_persisted_state_blocking()
+        })
+        .await;
+        assert!(blocking.is_ok());
+        let blocking = blocking.unwrap_or_else(|_| unreachable!());
+        assert!(blocking.mcp.enabled);
+        assert!(blocking.mcp.read_only);
     }
 
     #[tokio::test]
