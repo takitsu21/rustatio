@@ -6,6 +6,7 @@ members = [
     "rustatio-cli",
     "rustatio-server",
     "rustatio-watch",
+    "rustatio-mcp",
 ]
 resolver = "2"
 

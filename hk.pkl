@@ -31,11 +31,12 @@ local rust_linters = new Mapping<String, Step> {
         "rustatio-cli/**/*.rs",
         "rustatio-server/**/*.rs",
         "rustatio-desktop/**/*.rs",
+        "rustatio-mcp/**/*.rs",
       )
     check =
-      "cargo clippy -p rustatio-core -p rustatio-cli -p rustatio-server -p rustatio --all-targets -- -D warnings"
+      "cargo clippy -p rustatio-core -p rustatio-cli -p rustatio-server -p rustatio -p rustatio-mcp --all-targets -- -D warnings"
     fix =
-      "cargo clippy -p rustatio-core -p rustatio-cli -p rustatio-server -p rustatio --all-targets --fix --allow-dirty --allow-staged -- -D warnings"
+      "cargo clippy -p rustatio-core -p rustatio-cli -p rustatio-server -p rustatio -p rustatio-mcp --all-targets --fix --allow-dirty --allow-staged -- -D warnings"
   }
 }
 

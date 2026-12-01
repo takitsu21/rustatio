@@ -2,6 +2,7 @@ pub mod config;
 pub mod faker;
 pub mod grid;
 pub mod logger;
+pub mod mcp;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod peer_listener;
 pub mod protocol;
@@ -17,6 +18,7 @@ pub use faker::{
     FakerConfig, FakerError, FakerState, FakerStats, PostStopAction, PresetSettings, RatioFaker,
 };
 pub use grid::{primary_tracker_host, GridImportSettings, GridMode, InstanceSummary};
+pub use mcp::{InstancePatch, PatchError};
 #[cfg(not(target_arch = "wasm32"))]
 pub use peer_listener::{PeerCatalog, PeerListenerService, PeerListenerStatus, PeerLookup};
 pub use proxy::ProxySettings;

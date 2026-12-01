@@ -23,6 +23,7 @@ log = "0.4"
 instant = { version = "0.1", features = ["wasm-bindgen"] }
 async-trait = "0.1"
 dirs = "6"
+schemars = { version = "1", optional = true, features = ["derive"] }
 
 # HTTP client - works on both native and WASM
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip"], optional = true }
@@ -50,6 +51,7 @@ mockall = "=0.13.1"
 [features]
 default = ["native"]
 native = ["dep:tokio", "dep:reqwest"]
+mcp = ["dep:schemars"]
 desktop = ["native", "dep:tauri"]
 wasm = ["dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys", "dep:reqwest"]
 
