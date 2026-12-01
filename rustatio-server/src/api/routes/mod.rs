@@ -8,6 +8,7 @@ pub mod events;
 pub mod faker;
 pub mod grid;
 pub mod instances;
+pub mod mcp;
 pub mod network;
 pub mod presets;
 pub mod torrents;
