@@ -184,9 +184,9 @@ run = [
     "echo '🔍 Running cargo clippy...'",
     "hk check --all --step cargo-clippy",
     "echo '🧪 Running Rust tests with nextest...'",
-    "cargo nextest run --no-fail-fast -p rustatio-core -p rustatio-cli -p rustatio-watch -p rustatio-server",
+    "cargo nextest run --no-fail-fast -p rustatio-core -p rustatio-cli -p rustatio-watch -p rustatio-server -p rustatio-mcp",
     "echo '🧪 Running Rust doc tests...'",
-    "cargo test -p rustatio-core -p rustatio-cli -p rustatio-watch -p rustatio-server --doc",
+    "cargo test -p rustatio-core -p rustatio-cli -p rustatio-watch -p rustatio-server -p rustatio-mcp --doc",
     "echo '✅ Rust checks passed!'"
 ]
 

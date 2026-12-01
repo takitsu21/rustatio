@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
 pub enum ClientType {
     #[serde(rename = "utorrent")]
     UTorrent,

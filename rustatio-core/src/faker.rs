@@ -30,7 +30,7 @@ pub enum FakerError {
 
 pub type Result<T> = std::result::Result<T, FakerError>;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FakerConfig {
     /// Upload rate in KB/s
     pub upload_rate: f64,
@@ -136,6 +136,7 @@ pub struct FakerConfig {
 /// Uses human-readable units (GB, hours) and enabled flags for optional fields
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
 pub struct PresetSettings {
     pub upload_rate: Option<f64>,
     pub download_rate: Option<f64>,
@@ -289,6 +290,7 @@ impl Default for FakerConfig {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
 pub enum PostStopAction {
     #[default]
     Idle,

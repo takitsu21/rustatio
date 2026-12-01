@@ -1,7 +1,114 @@
 // Platform-agnostic logger module
 // Desktop uses Tauri Emitter, CLI uses standard logging, WASM uses web_sys console
 
+use serde::Serialize;
 use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::sync::{Mutex, OnceLock};
+
+/// Maximum number of recent log records kept in memory for diagnostics.
+pub const MAX_LOG_RECORDS: usize = 500;
+
+/// A log message retained for MCP diagnostics.
+#[derive(Clone, Debug, Serialize)]
+pub struct LogRecord {
+    pub timestamp: u64,
+    pub level: String,
+    pub message: String,
+}
+
+static LOG_RECORDS: OnceLock<Mutex<VecDeque<LogRecord>>> = OnceLock::new();
+
+fn log_records() -> &'static Mutex<VecDeque<LogRecord>> {
+    LOG_RECORDS.get_or_init(|| Mutex::new(VecDeque::with_capacity(MAX_LOG_RECORDS)))
+}
+
+/// Record a log message in the bounded in-memory buffer used by diagnostics.
+///
+/// Messages are captured before UI/IPC level filtering so agents can inspect
+/// debug logs even when the UI is configured to show only info and above.
+pub fn record_log(level: &str, message: &str) {
+    if message.is_empty() {
+        return;
+    }
+
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let record =
+        LogRecord { timestamp, level: level.to_string(), message: redact_secrets(message) };
+
+    let mut records = match log_records().lock() {
+        Ok(records) => records,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if records.len() >= MAX_LOG_RECORDS {
+        records.pop_front();
+    }
+    records.push_back(record);
+}
+
+/// Return a snapshot of the recent log records in insertion order.
+pub fn recent_logs() -> Vec<LogRecord> {
+    let records = match log_records().lock() {
+        Ok(records) => records,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    records.iter().cloned().collect()
+}
+
+fn redact_secrets(message: &str) -> String {
+    let message = redact_bearer_tokens(message);
+    redact_query_values(&message, "token=")
+}
+
+fn redact_bearer_tokens(message: &str) -> String {
+    let lower = message.to_ascii_lowercase();
+    let marker = "bearer ";
+    let mut result = String::with_capacity(message.len());
+    let mut cursor = 0;
+
+    while let Some(relative) = lower[cursor..].find(marker) {
+        let value_start = cursor + relative + marker.len();
+        result.push_str(&message[cursor..value_start]);
+        let value_end = message[value_start..]
+            .find(|character: char| {
+                character.is_whitespace()
+                    || matches!(character, '"' | '\'' | ',' | ';' | ')' | ']' | '}')
+            })
+            .map_or(message.len(), |offset| value_start + offset);
+        if value_end > value_start {
+            result.push_str("[REDACTED]");
+        }
+        cursor = value_end;
+    }
+    result.push_str(&message[cursor..]);
+    result
+}
+
+fn redact_query_values(message: &str, marker: &str) -> String {
+    let lower = message.to_ascii_lowercase();
+    let mut result = String::with_capacity(message.len());
+    let mut cursor = 0;
+
+    while let Some(relative) = lower[cursor..].find(marker) {
+        let value_start = cursor + relative + marker.len();
+        result.push_str(&message[cursor..value_start]);
+        let value_end = message[value_start..]
+            .find(|character: char| {
+                character.is_whitespace()
+                    || matches!(character, '&' | '"' | '\'' | ',' | ';' | ')' | ']' | '}')
+            })
+            .map_or(message.len(), |offset| value_start + offset);
+        if value_end > value_start {
+            result.push_str("[REDACTED]");
+        }
+        cursor = value_end;
+    }
+    result.push_str(&message[cursor..]);
+    result
+}
 
 // Thread-local storage for instance context (string-based for server compatibility)
 thread_local! {
@@ -88,6 +195,7 @@ pub mod native {
     }
 
     fn emit_log(level: &str, message: String) {
+        super::record_log(level, &message);
         if !should_emit_level(level) {
             return;
         }
@@ -320,5 +428,24 @@ mod tests {
         assert_eq!(get_instance_prefix(), "[7] ");
         set_instance_context(None);
         assert_eq!(get_instance_prefix(), "");
+    }
+
+    #[test]
+    fn log_records_redact_bearer_and_query_tokens() {
+        record_log(
+            "error",
+            "logger-redaction-marker Authorization: Bearer super-secret token=abc123&x=1",
+        );
+
+        let records = recent_logs();
+        let record =
+            records.iter().find(|record| record.message.contains("logger-redaction-marker"));
+
+        assert!(record.is_some());
+        if let Some(record) = record {
+            assert!(!record.message.contains("super-secret"));
+            assert!(!record.message.contains("abc123"));
+            assert!(record.message.contains("[REDACTED]"));
+        }
     }
 }
