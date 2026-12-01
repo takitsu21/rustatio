@@ -4071,7 +4071,6 @@ dependencies = [
  "toml 0.8.2",
  "url",
  "wasm-bindgen",
- "wasm-bindgen-futures",
  "web-sys",
 ]
 
