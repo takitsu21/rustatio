@@ -53,7 +53,7 @@ rust-embed = { version = "8", features = ["interpolate-folder-path"] }
 mime_guess = "2"
 
 [dev-dependencies]
-base64 = "0.22"
+base64 = "=0.22.1"
 tempfile = "=3.27.0"
 [lints]
 workspace = true
