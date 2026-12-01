@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Rustatio",
-  "version": "0.0.0",
   "identifier": "com.rustatio",
   "build": {
     "frontendDist": "../../ui/dist"

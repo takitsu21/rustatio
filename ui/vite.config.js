@@ -1,11 +1,16 @@
 import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { readFileSync } from 'node:fs';
 import path from 'path';
-import { readFileSync } from 'fs';
 import { THEMES } from './src/lib/themes/themeRegistry.js';
+import { parseCargoVersion } from './src/lib/version.js';
 
-// Read version from package.json
-const pkg = JSON.parse(readFileSync('./package.json', 'utf-8'));
+// The release workflow computes the version from git tags and applies it to
+// Cargo.toml before building. Read it from the workspace manifest so the UI and
+// binaries always report the same version.
+const appVersion = parseCargoVersion(
+  readFileSync(new URL('../Cargo.toml', import.meta.url), 'utf-8')
+);
 
 // Inject the theme id -> tone map into index.html so the pre-paint script can
 // validate saved theme ids without duplicating the registry
@@ -28,7 +33,7 @@ export default defineConfig({
 
   // Expose version at build time
   define: {
-    __APP_VERSION__: JSON.stringify(pkg.version),
+    __APP_VERSION__: JSON.stringify(appVersion),
   },
 
   resolve: {

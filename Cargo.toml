@@ -3,6 +3,8 @@ members = ["crates/*"]
 resolver = "2"
 
 [workspace.package]
+# Development placeholder. Release builds overwrite this with the version
+# computed from git tags, so it must never be bumped manually.
 version = "0.1.0"
 edition = "2021"
 authors = ["Dylann Batisse <dylann.batisse@protonmail.com>"]
