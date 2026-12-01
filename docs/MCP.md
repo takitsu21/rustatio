@@ -348,7 +348,7 @@ successes on the others. Statistics histories are omitted from MCP responses.
 Call `get_preset_guidelines` before creating a preset with an agent. Prefer
 realistic traffic profiles. The canonical guidance lives next to the MCP
 preset code in
-[`rustatio-mcp/src/presets.md`](../rustatio-mcp/src/presets.md) and is included
+[`crates/rustatio-mcp/src/presets.md`](../crates/rustatio-mcp/src/presets.md) and is included
 verbatim in the tool response.
 
 - Upload rate: start around 50 KB/s; stay below 1,000 KB/s unless the connection

@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="rustatio-desktop/icons/icon.png" alt="Rustatio Logo" width="128" height="128">
+  <img src="crates/rustatio-desktop/icons/icon.png" alt="Rustatio Logo" width="128" height="128">
 </div>
 
 # 🚀 Rustatio

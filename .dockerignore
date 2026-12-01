@@ -32,7 +32,7 @@ Thumbs.db
 **/*.rs.bk
 
 # Tauri/Desktop (not needed for server)
-rustatio-desktop/
+crates/rustatio-desktop/
 
 # WASM (built separately)
-rustatio-wasm/
+crates/rustatio-wasm/

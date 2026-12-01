@@ -6,7 +6,7 @@ use axum::{
 use rust_embed::Embed;
 
 #[derive(Embed)]
-#[folder = "../ui/dist"]
+#[folder = "../../ui/dist"]
 struct Assets;
 
 pub async fn static_handler(uri: Uri) -> impl IntoResponse {

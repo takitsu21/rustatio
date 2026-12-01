@@ -27,11 +27,11 @@ local rust_linters = new Mapping<String, Step> {
   ["cargo-clippy"] {
     glob =
       List(
-        "rustatio-core/**/*.rs",
-        "rustatio-cli/**/*.rs",
-        "rustatio-server/**/*.rs",
-        "rustatio-desktop/**/*.rs",
-        "rustatio-mcp/**/*.rs",
+        "crates/rustatio-core/**/*.rs",
+        "crates/rustatio-cli/**/*.rs",
+        "crates/rustatio-server/**/*.rs",
+        "crates/rustatio-desktop/**/*.rs",
+        "crates/rustatio-mcp/**/*.rs",
       )
     check =
       "cargo clippy -p rustatio-core -p rustatio-cli -p rustatio-server -p rustatio -p rustatio-mcp --all-targets -- -D warnings"
