@@ -31,46 +31,37 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Get latest tag
-        id: latest_tag
-        run: |
-          # Get the latest tag, or use 0.0.0 if no tags exist
-          LATEST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.0.0")
-          # Remove 'v' prefix if present
-          VERSION=${LATEST_TAG#v}
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Latest version: $VERSION"
+      - name: Install mise
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          cache: true
+          install_args: "aqua:caarlos0/svu"
 
       - name: Calculate new version
         id: new_version
         env:
-          CURRENT: ${{ steps.latest_tag.outputs.version }}
           BUMP_TYPE: ${{ github.event.inputs.bump_type }}
         run: |
-          IFS='.' read -r -a parts <<< "$CURRENT"
-          MAJOR="${parts[0]}"
-          MINOR="${parts[1]}"
-          PATCH="${parts[2]}"
-
           case "$BUMP_TYPE" in
-            major)
-              MAJOR=$((MAJOR + 1))
-              MINOR=0
-              PATCH=0
-              ;;
-            minor)
-              MINOR=$((MINOR + 1))
-              PATCH=0
-              ;;
-            patch)
-              PATCH=$((PATCH + 1))
+            patch|minor|major) ;;
+            *)
+              echo "Invalid bump type: $BUMP_TYPE" >&2
+              exit 1
               ;;
           esac
 
-          NEW_VERSION="$MAJOR.$MINOR.$PATCH"
-          echo "version=$NEW_VERSION" >> "$GITHUB_OUTPUT"
-          echo "tag=v$NEW_VERSION" >> "$GITHUB_OUTPUT"
-          echo "New version: $NEW_VERSION"
+          TAG=$(svu "$BUMP_TYPE")
+          VERSION=${TAG#v}
+
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Unexpected tag from svu: $TAG" >&2
+            exit 1
+          fi
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "New version: $VERSION"
 
       - name: Create and push tag
         uses: rickstaa/action-create-tag@a1c7777fcb2fee4f19b0f283ba888afa11678b72 # v1
@@ -115,6 +106,12 @@ jobs:
           ref: ${{ needs.prepare-release.outputs.tag }}
           persist-credentials: false
 
+      - name: Apply release version
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare-release.outputs.version }}
+        run: bash ./scripts/set-version.sh "$VERSION"
+
       - name: Install mise
         uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
         with:
@@ -134,16 +131,6 @@ jobs:
             ~/.cargo/git/db/
             target/
           key: ${{ runner.os }}-cargo-web-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Install wasm32 target
-        run: rustup target add wasm32-unknown-unknown
-
-      - name: Update version in package.json
-        working-directory: ui
-        env:
-          VERSION: ${{ needs.prepare-release.outputs.version }}
-        run: |
-          sed -i "s/\"version\": \".*\"/\"version\": \"$VERSION\"/" package.json
 
       - name: Build Web Version for GitHub Pages
         env:
@@ -182,6 +169,12 @@ jobs:
           ref: ${{ needs.prepare-release.outputs.tag }}
           persist-credentials: false
 
+      - name: Apply release version
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare-release.outputs.version }}
+        run: bash ./scripts/set-version.sh "$VERSION"
+
       - name: Setup mold linker
         uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
 
@@ -201,15 +194,6 @@ jobs:
             ~/.cargo/git/db/
             target/
           key: ${{ runner.os }}-x86_64-unknown-linux-gnu-cargo-cli-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Install Rust target
-        run: rustup target add x86_64-unknown-linux-gnu
-
-      - name: Update version in Cargo.toml
-        env:
-          VERSION: ${{ needs.prepare-release.outputs.version }}
-        run: |
-          sed -i "s/^version = \".*\"/version = \"$VERSION\"/" Cargo.toml
 
       - name: Build CLI
         run: cargo build --release --target x86_64-unknown-linux-gnu -p rustatio-cli
@@ -241,6 +225,12 @@ jobs:
         with:
           ref: ${{ needs.prepare-release.outputs.tag }}
           persist-credentials: false
+
+      - name: Apply release version
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare-release.outputs.version }}
+        run: bash ./scripts/set-version.sh "$VERSION"
 
       - name: Download web dist artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -394,6 +384,12 @@ jobs:
           ref: ${{ needs.prepare-release.outputs.tag }}
           persist-credentials: false
 
+      - name: Apply release version
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare-release.outputs.version }}
+        run: bash ./scripts/set-version.sh "$VERSION"
+
       - name: Extract target from args
         id: target
         shell: bash
@@ -434,31 +430,6 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           cache: true
 
-      - name: Install wasm32 target
-        run: rustup target add wasm32-unknown-unknown
-
-      - name: Build UI for Desktop (without GitHub Pages base path)
-        run: mise run build:web
-
-      - name: Update version in Cargo.toml
-        shell: bash
-        env:
-          VERSION: ${{ needs.prepare-release.outputs.version }}
-        run: |
-          sed -i.bak "s/^version = \".*\"/version = \"$VERSION\"/" crates/rustatio-desktop/Cargo.toml
-          rm crates/rustatio-desktop/Cargo.toml.bak || true
-
-      - name: Update version in tauri.conf.json
-        shell: bash
-        env:
-          VERSION: ${{ needs.prepare-release.outputs.version }}
-        run: |
-          if [[ "$OSTYPE" == "darwin"* ]]; then
-            sed -i '' "s/\"version\": \".*\"/\"version\": \"$VERSION\"/" crates/rustatio-desktop/tauri.conf.json
-          else
-            sed -i "s/\"version\": \".*\"/\"version\": \"$VERSION\"/" crates/rustatio-desktop/tauri.conf.json
-          fi
-
       - name: Cache cargo
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -470,6 +441,9 @@ jobs:
             target/
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
 
+      - name: Build UI for Desktop (without GitHub Pages base path)
+        run: mise run build:web
+
       - name: Install Rust target
         if: steps.target.outputs.target != ''
         shell: bash
@@ -480,18 +454,6 @@ jobs:
             rustup target add x86_64-apple-darwin aarch64-apple-darwin
           else
             rustup target add "$TARGET"
-          fi
-
-      - name: Update version in package.json
-        working-directory: ui
-        shell: bash
-        env:
-          VERSION: ${{ needs.prepare-release.outputs.version }}
-        run: |
-          if [[ "$OSTYPE" == "darwin"* ]]; then
-            sed -i '' "s/\"version\": \".*\"/\"version\": \"$VERSION\"/" package.json
-          else
-            sed -i "s/\"version\": \".*\"/\"version\": \"$VERSION\"/" package.json
           fi
 
       - name: Build Tauri App

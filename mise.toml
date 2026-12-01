@@ -9,11 +9,14 @@ jobs = 1  # Run tasks synchronously (one at a time)
 # To run npm checks
 node = "latest"
 
-# Rust toolchain with components
-rust = { version = "latest", components = "rustfmt,clippy" }
+# Rust toolchain with components and the wasm target used by the web build
+rust = { version = "latest", components = "rustfmt,clippy", targets = "wasm32-unknown-unknown" }
 
 # Rust test runner
 "aqua:nextest-rs/nextest/cargo-nextest" = "latest"
+
+# Release version calculation from git tags
+"aqua:caarlos0/svu" = "latest"
 
 # WASM tools
 "github:WebAssembly/binaryen" = "latest"

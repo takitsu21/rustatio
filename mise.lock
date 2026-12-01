@@ -42,6 +42,53 @@ checksum = "sha256:6e7241b51e6817ea6a047693d8e6fed13b31819c9a0dd6c5a726e1592d22f
 url = "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_windows_amd64.zip"
 provenance = "github-attestations"
 
+[[tools."aqua:caarlos0/svu"]]
+version = "3.4.4"
+backend = "aqua:caarlos0/svu"
+specifiers = ["latest"]
+
+[tools."aqua:caarlos0/svu"."platforms.linux-arm64"]
+checksum = "sha256:06e35970f1f728472a573a01a2a48e1dbde476121d922d717b00d672dc102f69"
+url = "https://github.com/caarlos0/svu/releases/download/v3.4.4/svu_3.4.4_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/caarlos0/svu/releases/assets/704286325"
+provenance = "github-attestations"
+
+[tools."aqua:caarlos0/svu"."platforms.linux-arm64-musl"]
+checksum = "sha256:06e35970f1f728472a573a01a2a48e1dbde476121d922d717b00d672dc102f69"
+url = "https://github.com/caarlos0/svu/releases/download/v3.4.4/svu_3.4.4_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/caarlos0/svu/releases/assets/704286325"
+provenance = "github-attestations"
+
+[tools."aqua:caarlos0/svu"."platforms.linux-x64"]
+checksum = "sha256:f113776c1c4c2a2a3c6e27991efaa8071aafc1ec5644fa77ff809ec69aacd5da"
+url = "https://github.com/caarlos0/svu/releases/download/v3.4.4/svu_3.4.4_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/caarlos0/svu/releases/assets/704286365"
+provenance = "github-attestations"
+
+[tools."aqua:caarlos0/svu"."platforms.linux-x64-musl"]
+checksum = "sha256:f113776c1c4c2a2a3c6e27991efaa8071aafc1ec5644fa77ff809ec69aacd5da"
+url = "https://github.com/caarlos0/svu/releases/download/v3.4.4/svu_3.4.4_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/caarlos0/svu/releases/assets/704286365"
+provenance = "github-attestations"
+
+[tools."aqua:caarlos0/svu"."platforms.macos-arm64"]
+checksum = "sha256:d29079db5bf50f25b805ca8511457d9ea067a3efb7ccbf155d24e512d3dcd2be"
+url = "https://github.com/caarlos0/svu/releases/download/v3.4.4/svu_3.4.4_darwin_all.tar.gz"
+url_api = "https://api.github.com/repos/caarlos0/svu/releases/assets/704286326"
+provenance = "github-attestations"
+
+[tools."aqua:caarlos0/svu"."platforms.macos-x64"]
+checksum = "sha256:d29079db5bf50f25b805ca8511457d9ea067a3efb7ccbf155d24e512d3dcd2be"
+url = "https://github.com/caarlos0/svu/releases/download/v3.4.4/svu_3.4.4_darwin_all.tar.gz"
+url_api = "https://api.github.com/repos/caarlos0/svu/releases/assets/704286326"
+provenance = "github-attestations"
+
+[tools."aqua:caarlos0/svu"."platforms.windows-x64"]
+checksum = "sha256:4fdb3dbed32d7d1b77c27efbe577265e14e7cec0042727260a0a79240b034a64"
+url = "https://github.com/caarlos0/svu/releases/download/v3.4.4/svu_3.4.4_windows_amd64.zip"
+url_api = "https://api.github.com/repos/caarlos0/svu/releases/assets/704286327"
+provenance = "github-attestations"
+
 [[tools."aqua:nextest-rs/nextest/cargo-nextest"]]
 version = "0.9.152"
 backend = "aqua:nextest-rs/nextest/cargo-nextest"
@@ -297,6 +344,7 @@ specifiers = ["latest"]
 
 [tools.rust.options]
 components = "clippy,rustfmt"
+targets = "wasm32-unknown-unknown"
 
 [[tools.shellcheck]]
 version = "0.11.0"

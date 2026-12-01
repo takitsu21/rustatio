@@ -2,17 +2,18 @@
 FROM rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS builder
 
 # Install build dependencies
+# curl is required by utoipa-swagger-ui's build script to download Swagger UI
 RUN apt-get update && apt-get install -y \
     pkg-config \
-    libssl-dev \
     curl \
     --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# Copy workspace files (use Docker-specific Cargo.toml with minimal workspace)
-COPY Cargo.docker.toml ./Cargo.toml
+# Copy the workspace manifest plus the crates the server needs. The workspace
+# members are a crates/* glob, so only the copied crates are part of the build.
+COPY Cargo.toml ./Cargo.toml
 COPY Cargo.lock ./
 COPY crates/rustatio-core ./crates/rustatio-core
 COPY crates/rustatio-server ./crates/rustatio-server
