@@ -11,6 +11,7 @@ pub struct LogEvent {
 }
 
 pub fn emit_log(app: &AppHandle, level: &str, message: String) {
+    rustatio_core::logger::record_log(level, &message);
     if !rustatio_core::logger::should_emit_level(level) {
         return;
     }
