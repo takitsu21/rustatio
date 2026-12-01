@@ -54,6 +54,7 @@
     ZoomOut,
   } from '@lucide/svelte';
   import PresetIcon from '../config/PresetIcon.svelte';
+  import McpSettings from '../common/McpSettings.svelte';
 
   // Theme picker options, split by tone for the automatic light/dark pair
   const allThemeIds = Object.keys(THEMES);
@@ -117,6 +118,7 @@
 
   // Proxy settings (server and desktop only)
   const proxySupported = getRunMode() !== 'wasm';
+  const mcpSupported = getRunMode() !== 'wasm';
   let proxyForm = $state(emptyProxyForm());
   let proxySaving = $state(false);
   let proxyTesting = $state(false);
@@ -605,6 +607,17 @@
           onclick={() => (activeTab = 'connection')}
         >
           Connection
+        </button>
+      {/if}
+      {#if mcpSupported}
+        <button
+          class="flex-1 cursor-pointer px-3 py-1.5 text-[0.6875rem] font-medium transition-colors {activeTab ===
+          'agents'
+            ? 'border-b-2 border-primary bg-primary/5 text-primary'
+            : 'text-muted-foreground hover:text-foreground'}"
+          onclick={() => (activeTab = 'agents')}
+        >
+          AI Agents
         </button>
       {/if}
       <button
@@ -1327,6 +1340,8 @@
             </div>
           </div>
         </div>
+      {:else if activeTab === 'agents'}
+        <McpSettings />
       {:else if activeTab === 'tips'}
         <!-- Detection Tips Tab -->
         <div class="space-y-4">

@@ -31,6 +31,7 @@
   import DetailHeader from './components/layout/DetailHeader.svelte';
   import TransferRail from './components/layout/TransferRail.svelte';
   import SettingsDialog from './components/layout/SettingsDialog.svelte';
+  import McpApproval from './components/common/McpApproval.svelte';
   import TorrentSelector from './components/common/TorrentSelector.svelte';
   import ConfigurationForm from './components/config/ConfigurationForm.svelte';
   import StopConditions from './components/config/StopConditions.svelte';
@@ -1846,6 +1847,8 @@
 {/if}
 
 <SettingsDialog bind:isOpen={showSettings} />
+
+<McpApproval />
 
 <BaseModal
   open={errorDialogOpen}

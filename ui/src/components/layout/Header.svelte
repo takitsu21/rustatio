@@ -3,6 +3,7 @@
   import { cn } from '$lib/core/utils.js';
   import ThemeIcon from '../common/ThemeIcon.svelte';
   import DownloadButton from '../common/DownloadButton.svelte';
+  import McpClientsIndicator from '../common/McpClientsIndicator.svelte';
   import {
     THEMES,
     THEME_CATEGORIES,
@@ -40,6 +41,8 @@
 
   <!-- Global actions -->
   <div class="ml-auto flex items-center gap-0.5">
+    <McpClientsIndicator />
+
     {#if !isTauri}
       <div class="hidden sm:block">
         <DownloadButton />

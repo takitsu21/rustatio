@@ -419,6 +419,9 @@ const serverApi = {
   listInstances: async () => {
     return serverFetch('/instances', { method: 'GET' });
   },
+  getMcpStatus: async () => {
+    return serverFetch('/mcp/status', { method: 'GET' });
+  },
   loadTorrent: async file => {
     const formData = new FormData();
     formData.append('file', file);
@@ -1037,12 +1040,48 @@ const tauriApi = {
     const { invoke } = await import('@tauri-apps/api/core');
     return invoke('clear_default_config');
   },
-  getDefaultPreset: getLocalDefaultPreset,
-  setDefaultPreset: setLocalDefaultPreset,
-  clearDefaultPreset: clearLocalDefaultPreset,
-  listCustomPresets: listLocalCustomPresets,
-  upsertCustomPreset: upsertLocalCustomPreset,
-  deleteCustomPreset: deleteLocalCustomPreset,
+  getDefaultPreset: async () => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const remote = await invoke('get_default_preset');
+    if (remote) return remote;
+
+    const local = await getLocalDefaultPreset();
+    if (local) {
+      await invoke('set_default_preset', { preset: local });
+      return local;
+    }
+    return null;
+  },
+  setDefaultPreset: async preset => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke('set_default_preset', { preset });
+  },
+  clearDefaultPreset: async () => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke('clear_default_preset');
+  },
+  listCustomPresets: async () => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const remote = await invoke('list_custom_presets');
+    const local = await listLocalCustomPresets();
+    if (local.length === 0) return remote;
+
+    const remoteIds = new Set(remote.map(preset => preset.id));
+    const missing = local.filter(preset => !remoteIds.has(preset.id));
+    for (const preset of missing) {
+      await invoke('upsert_custom_preset', { preset });
+    }
+
+    return [...remote, ...missing];
+  },
+  upsertCustomPreset: async preset => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke('upsert_custom_preset', { preset });
+  },
+  deleteCustomPreset: async id => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke('delete_custom_preset', { id });
+  },
   updateInstanceConfig: async (id, config) => {
     const { invoke } = await import('@tauri-apps/api/core');
     await invoke('update_instance_config', { instanceId: Number(id), config });
@@ -1114,6 +1153,31 @@ const tauriApi = {
   getInstanceTorrent: async id => {
     const { invoke } = await import('@tauri-apps/api/core');
     return invoke('get_instance_torrent', { instanceId: Number(id) });
+  },
+  // MCP server for AI agents (desktop only)
+  getMcpStatus: async () => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke('get_mcp_status');
+  },
+  setMcpEnabled: async enabled => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke('set_mcp_enabled', { enabled: Boolean(enabled) });
+  },
+  setMcpReadOnly: async readOnly => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke('set_mcp_read_only', { readOnly: Boolean(readOnly) });
+  },
+  getMcpConnectionConfigs: async () => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke('get_mcp_connection_configs');
+  },
+  rotateMcpToken: async () => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke('rotate_mcp_token');
+  },
+  respondMcpAccess: async (id, allow) => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke('respond_mcp_access', { id: Number(id), allow: Boolean(allow) });
   },
   getInstanceSummary: async id => {
     const { invoke } = await import('@tauri-apps/api/core');
