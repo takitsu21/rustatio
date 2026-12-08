@@ -114,6 +114,8 @@ run = [
     "cargo test --workspace --doc",
     "echo '🧪 Running UI JavaScript tests...'",
     "mise run ui:test",
+    "echo '🧪 Running client version script tests...'",
+    "mise run client-versions:test",
     "echo '✅ All tests passed!'"
 ]
 
@@ -247,6 +249,10 @@ run = "cd ui && npm run build"
 description = "Run UI JavaScript tests"
 depends = ["ui:install"]
 run = "cd ui && node --test \"src/lib/**/*.test.js\""
+
+[tasks."client-versions:test"]
+description = "Test the client version catalog updater"
+run = "node scripts/update-client-versions.mjs --self-test"
 
 # CLI tasks
 [tasks."build:cli"]
