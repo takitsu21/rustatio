@@ -45,8 +45,10 @@ update_manifest() {
   sed -e "/^\[workspace\.package\][[:space:]]*\$/,/^\[/ s/^version[[:space:]]*=.*/version = \"$version\"/" \
     "$manifest" > "$temp"
 
-  if ! sed -n '/^\[workspace\.package\][[:space:]]*$/,/^\[/p' "$temp" |
-    grep -Eq "^version[[:space:]]*=[[:space:]]*\"$version\"[[:space:]]*$"; then
+  local section
+  section=$(sed -n '/^\[workspace\.package\][[:space:]]*$/,/^\[/p' "$temp")
+
+  if ! grep -Eq "^version[[:space:]]*=[[:space:]]*\"$version\"[[:space:]]*$" <<< "$section"; then
     rm -f "$temp"
     echo "error: no [workspace.package] version found in $manifest" >&2
     return 1
