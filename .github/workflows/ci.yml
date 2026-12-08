@@ -20,14 +20,14 @@ env:
 jobs:
   ci:
     name: CI
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Install mise
-        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           cache: true
