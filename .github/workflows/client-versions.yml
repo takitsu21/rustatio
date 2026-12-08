@@ -1,0 +1,61 @@
+name: Client versions
+
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: client-versions
+  cancel-in-progress: true
+
+jobs:
+  update:
+    if: github.repository == 'takitsu21/rustatio'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Update catalog
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/client-versions/client-versions.json" -o "$RUNNER_TEMP/client-versions.json"; then
+            cp crates/rustatio-core/client-versions.json "$RUNNER_TEMP/client-versions.json"
+          fi
+          node scripts/update-client-versions.mjs \
+            --current "$RUNNER_TEMP/client-versions.json" \
+            --output "$RUNNER_TEMP/next-client-versions.json"
+
+      - name: Publish catalog branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if cmp -s "$RUNNER_TEMP/client-versions.json" "$RUNNER_TEMP/next-client-versions.json"; then
+            echo "No client version changes"
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+
+          if git ls-remote --exit-code --heads origin client-versions > /dev/null 2>&1; then
+            git fetch origin client-versions
+            git checkout -B client-versions FETCH_HEAD
+          else
+            git checkout --orphan client-versions
+            git rm -rf .
+          fi
+
+          cp "$RUNNER_TEMP/next-client-versions.json" client-versions.json
+          git add client-versions.json
+          git commit -m "chore: update client versions"
+          git push origin client-versions
