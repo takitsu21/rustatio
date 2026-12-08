@@ -62,6 +62,11 @@ pub async fn run() {
         }
     }
 
+    let catalog = Arc::clone(&state.catalog);
+    tokio::spawn(async move {
+        catalog.refresh(false).await;
+    });
+
     let mut scheduler = Scheduler::new();
     scheduler.start(state.clone(), Arc::clone(&state.instances));
     let scheduler = Arc::new(tokio::sync::Mutex::new(scheduler));

@@ -553,6 +553,11 @@ const serverApi = {
   getClientInfos: async () => {
     return serverFetch('/clients/info', { method: 'GET' });
   },
+  refreshClientInfos: async (force = false) => {
+    const suffix = force ? '?force=true' : '';
+    await serverFetch(`/clients/refresh${suffix}`, { method: 'POST' });
+    return serverFetch('/clients/info', { method: 'GET' });
+  },
   getNetworkStatus: async () => {
     return serverFetch('/network/status', { method: 'GET' });
   },
@@ -960,6 +965,10 @@ const tauriApi = {
     const { invoke } = await import('@tauri-apps/api/core');
     return invoke('get_client_infos');
   },
+  refreshClientInfos: async (force = false) => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke('refresh_client_infos', { force });
+  },
   getNetworkStatus: async () => {
     const { invoke } = await import('@tauri-apps/api/core');
     const local = await invoke('get_network_status');
@@ -1249,6 +1258,9 @@ const wasmApi = {
     return wasm.get_client_types();
   },
   getClientInfos: async () => {
+    return wasm.get_client_infos();
+  },
+  refreshClientInfos: async (_force = false) => {
     return wasm.get_client_infos();
   },
   getNetworkStatus: async () => {

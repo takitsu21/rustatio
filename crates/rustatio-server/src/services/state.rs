@@ -7,7 +7,7 @@ use super::persistence::{
 };
 use rustatio_core::logger::set_instance_context_str;
 use rustatio_core::{
-    primary_tracker_host, FakerConfig, FakerState, FakerStats, InstanceSummary,
+    primary_tracker_host, CatalogService, FakerConfig, FakerState, FakerStats, InstanceSummary,
     PeerListenerService, PeerListenerStatus, ProxySettings, RatioFaker, RatioFakerHandle,
     TorrentInfo, TorrentSummary,
 };
@@ -22,6 +22,7 @@ type PeerListenerHandle = Arc<Mutex<PeerListenerService>>;
 #[derive(Clone)]
 pub struct AppState {
     pub instances: Arc<RwLock<HashMap<String, FakerInstance>>>,
+    pub catalog: Arc<CatalogService>,
     pub log_sender: broadcast::Sender<LogEvent>,
     pub instance_sender: broadcast::Sender<InstanceEvent>,
     persistence: Arc<Persistence>,
@@ -117,8 +118,15 @@ impl AppState {
     pub fn new(data_dir: &str) -> Self {
         let (log_sender, _) = broadcast::channel(256);
         let (instance_sender, _) = broadcast::channel(1024);
+        let http_client =
+            Arc::new(RwLock::new(rustatio_core::proxy::build_client(None).unwrap_or_default()));
         Self {
             instances: Arc::new(RwLock::new(HashMap::new())),
+            catalog: Arc::new(CatalogService::new_with_client(
+                std::path::Path::new(data_dir).join("client-versions.json"),
+                None,
+                Arc::clone(&http_client),
+            )),
             log_sender,
             instance_sender,
             persistence: Arc::new(Persistence::new(data_dir)),
@@ -126,9 +134,7 @@ impl AppState {
             default_preset: Arc::new(RwLock::new(None)),
             watch_settings: Arc::new(RwLock::new(None)),
             custom_presets: Arc::new(RwLock::new(Vec::new())),
-            http_client: Arc::new(RwLock::new(
-                rustatio_core::proxy::build_client(None).unwrap_or_default(),
-            )),
+            http_client,
             proxy_settings: Arc::new(RwLock::new(None)),
             forwarded_port: Arc::new(AtomicU16::new(0)),
             server_vpn_port_sync: std::env::var("VPN_PORT_SYNC").is_ok_and(|v| {
@@ -305,7 +311,14 @@ impl AppState {
             ..FakerConfig::default()
         });
         self.apply_forwarded_port_to_config(&mut config);
+        self.resolve_client_version(&mut config).await;
         config
+    }
+
+    async fn resolve_client_version(&self, config: &mut FakerConfig) {
+        if config.client_version.is_none() {
+            config.client_version = self.catalog.default_version(config.client_type).await;
+        }
     }
 
     pub async fn set_default_config(&self, config: Option<FakerConfig>) -> Result<(), String> {
@@ -554,6 +567,7 @@ impl AppState {
         let instance = instances.get_mut(id).ok_or("Instance not found")?;
         let mut config = config;
         self.apply_forwarded_port_to_config(&mut config);
+        self.resolve_client_version(&mut config).await;
         let mut faker_config = config.clone();
         Self::apply_cumulative_totals(
             &mut faker_config,
@@ -587,6 +601,7 @@ impl AppState {
         let instance = instances.get_mut(id).ok_or("Instance not found")?;
         let mut config = config;
         self.apply_forwarded_port_to_config(&mut config);
+        self.resolve_client_version(&mut config).await;
         instance.config = config.clone();
 
         instance
@@ -710,8 +725,12 @@ impl AppState {
         Ok(())
     }
 
-    async fn create_instance_internal(&self, context: InstanceBuildContext) -> Result<(), String> {
+    async fn create_instance_internal(
+        &self,
+        mut context: InstanceBuildContext,
+    ) -> Result<(), String> {
         set_instance_context_str(Some(context.summary.name.as_str()));
+        self.resolve_client_version(&mut context.config).await;
 
         if let Some(existing_id) =
             self.duplicate_instance_id(&context.id, &context.torrent.info_hash).await
@@ -1326,7 +1345,9 @@ impl EventBroadcaster for AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustatio_core::{FakerConfig, FakerState, PostStopAction, PresetSettings, TorrentInfo};
+    use rustatio_core::{
+        ClientType, FakerConfig, FakerState, PostStopAction, PresetSettings, TorrentInfo,
+    };
 
     fn torrent() -> TorrentInfo {
         torrent_with_hash(7)
@@ -1429,6 +1450,26 @@ mod tests {
         let effective = state.get_effective_default_config().await;
         assert!(effective.vpn_port_sync);
         assert_eq!(effective.port, 45123);
+    }
+
+    #[tokio::test]
+    async fn effective_default_config_sets_client_version_from_catalog() {
+        let temp = tempfile::tempdir();
+        assert!(temp.is_ok());
+        let Some(temp) = temp.ok() else { return };
+        let state = AppState::new(&temp.path().to_string_lossy());
+
+        let config = FakerConfig {
+            client_type: ClientType::QBittorrent,
+            client_version: None,
+            ..FakerConfig::default()
+        };
+
+        let saved = state.set_default_config(Some(config)).await;
+        assert!(saved.is_ok());
+
+        let effective = state.get_effective_default_config().await;
+        assert_eq!(effective.client_version.as_deref(), Some("5.3.1"));
     }
 
     #[tokio::test]

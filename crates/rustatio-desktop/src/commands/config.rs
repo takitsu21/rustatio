@@ -36,8 +36,20 @@ pub async fn get_client_types() -> Vec<String> {
 }
 
 #[tauri::command]
-pub async fn get_client_infos() -> Vec<ClientInfo> {
-    ClientType::all_infos()
+pub async fn get_client_infos(state: State<'_, AppState>) -> Result<Vec<ClientInfo>, String> {
+    Ok(state.catalog.infos().await)
+}
+
+#[tauri::command]
+pub async fn refresh_client_infos(
+    force: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<Vec<ClientInfo>, String> {
+    let status = state.catalog.refresh(force.unwrap_or(false)).await;
+    if let Some(error) = status.error {
+        return Err(error);
+    }
+    Ok(state.catalog.infos().await)
 }
 
 #[tauri::command]

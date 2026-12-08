@@ -23,7 +23,7 @@
   let mobileFiltersOpen = $state(false);
   let networkStatus = $state(null);
   let networkStatusError = $state(null);
-  let clientInfos = $state([]);
+  let { clientInfos = [] } = $props();
 
   // Filters rail visibility (desktop), persisted between sessions
   const FILTERS_VISIBLE_KEY = 'rustatio-grid-filters-visible';
@@ -77,14 +77,6 @@
     }
   }
 
-  async function refreshClientInfos() {
-    try {
-      clientInfos = (await api.getClientInfos()) || [];
-    } catch {
-      clientInfos = [];
-    }
-  }
-
   // Debounce rapid instance events (e.g. during restoration) into a single fetch
   let debounceTimer = null;
   function debouncedFetch() {
@@ -99,7 +91,6 @@
     gridActions.startPolling(3000);
   }
   refreshNetworkStatus();
-  refreshClientInfos();
 
   const cleanupEvents = listenToInstanceEvents(event => {
     if (event.type === 'summaries') {

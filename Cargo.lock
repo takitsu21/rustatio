@@ -3944,6 +3944,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "tauri",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "toml 0.8.23",

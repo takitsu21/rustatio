@@ -84,6 +84,7 @@
 
   // Client information (populated from API during initialization)
   let clientInfos = $state([]);
+  let clientInfosRefreshing = $state(false);
 
   // Derived lookup objects for client data
   let clientVersions = $derived(Object.fromEntries(clientInfos.map(c => [c.id, c.versions])));
@@ -468,6 +469,24 @@
     isInitializing = false;
   });
 
+  async function refreshClientInfos(force = false) {
+    if (clientInfosRefreshing) return null;
+
+    clientInfosRefreshing = true;
+    try {
+      const infos = await api.refreshClientInfos(force);
+      if (Array.isArray(infos) && infos.length > 0) {
+        clientInfos = infos;
+      }
+      return null;
+    } catch (error) {
+      console.warn('Failed to refresh client infos:', error);
+      return 'Could not check for client updates.';
+    } finally {
+      clientInfosRefreshing = false;
+    }
+  }
+
   // Continue initialization after authentication (called after auth is verified)
   async function continueInitialization() {
     // Fetch client information from backend
@@ -478,6 +497,8 @@
       // Fallback to empty - UI will be limited but won't crash
       clientInfos = [];
     }
+
+    void refreshClientInfos(false);
 
     // Load config from localStorage
     const storedShowLogs = localStorage.getItem('rustatio-show-logs');
@@ -1634,7 +1655,7 @@
       <!-- View content -->
       {#if $viewMode === 'grid'}
         <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <GridView />
+          <GridView {clientInfos} />
         </div>
       {:else if $viewMode === 'watch'}
         <div class="min-h-0 flex-1 overflow-y-auto p-3">
@@ -1708,6 +1729,8 @@
                   targetDownloadRate={$activeInstance.targetDownloadRate}
                   progressiveDurationHours={$activeInstance.progressiveDurationHours}
                   isRunning={$activeInstance.isRunning || false}
+                  onRefreshClientVersions={() => refreshClientInfos(true)}
+                  isRefreshingClientVersions={clientInfosRefreshing}
                   onUpdate={updates => {
                     // Reset cumulative stats if user changes initial values
                     if (
