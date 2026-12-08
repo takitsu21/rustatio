@@ -27,11 +27,17 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if ! curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/client-versions/client-versions.json" -o "$RUNNER_TEMP/client-versions.json"; then
+          url="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/client-versions/client-versions.json"
+          status=$(curl -sS --max-time 30 -o "$RUNNER_TEMP/client-versions.json" -w '%{http_code}' "$url") || status=000
+          if [ "$status" = "404" ]; then
             cp crates/rustatio-core/client-versions.json "$RUNNER_TEMP/client-versions.json"
+          elif [ "$status" != "200" ]; then
+            echo "Failed to fetch current catalog (HTTP $status)" >&2
+            exit 1
           fi
           node scripts/update-client-versions.mjs \
             --current "$RUNNER_TEMP/client-versions.json" \
+            --fallback crates/rustatio-core/client-versions.json \
             --output "$RUNNER_TEMP/next-client-versions.json"
 
       - name: Publish catalog branch
@@ -53,6 +59,15 @@ jobs:
           else
             git checkout --orphan client-versions
             git rm -rf .
+          fi
+
+          if [ -f client-versions.json ]; then
+            current_revision=$(node -e "process.stdout.write(String(JSON.parse(require('fs').readFileSync('client-versions.json','utf8')).revision))")
+            next_revision=$(node -e "process.stdout.write(String(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).revision))" "$RUNNER_TEMP/next-client-versions.json")
+            if [ "$next_revision" -le "$current_revision" ]; then
+              echo "Refusing to publish revision $next_revision over $current_revision" >&2
+              exit 1
+            fi
           fi
 
           cp "$RUNNER_TEMP/next-client-versions.json" client-versions.json
