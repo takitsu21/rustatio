@@ -509,6 +509,25 @@
               onPortInput={() =>
                 autoEnable('client', { port: parseInt(clientPort || '6881', 10) || 6881 })}
             >
+              {#snippet versionFooter()}
+                {@const latest = clientVersions[clientValue]?.[0]}
+                {#if latest && versionValue !== latest}
+                  <div class="mt-1 flex items-center justify-between gap-2 text-[0.6875rem]">
+                    <span class="text-muted-foreground">Latest: {latest}</span>
+                    <button
+                      type="button"
+                      class="font-medium text-primary hover:underline"
+                      onclick={() => {
+                        versionValue = latest;
+                        autoEnable('client', { selectedClientVersion: latest });
+                      }}
+                    >
+                      Use latest
+                    </button>
+                  </div>
+                {/if}
+              {/snippet}
+
               {#snippet portHeaderExtra()}
                 {#if vpnPortSyncVisible}
                   <div class="flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">

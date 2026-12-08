@@ -23,9 +23,12 @@ pub use mcp::{InstancePatch, PatchError};
 pub use peer_listener::{PeerCatalog, PeerListenerService, PeerListenerStatus, PeerLookup};
 pub use proxy::ProxySettings;
 pub use torrent::{
-    ClientConfig, ClientInfo, ClientType, HttpVersion, TorrentError, TorrentFile, TorrentInfo,
-    TorrentSummary,
+    CachedCatalog, CatalogCache, CatalogError, ClientCatalog, ClientConfig, ClientInfo, ClientType,
+    HttpVersion, TorrentError, TorrentFile, TorrentInfo, TorrentSummary, CACHE_TTL_SECS,
+    CATALOG_SCHEMA, DEFAULT_CATALOG_URL,
 };
+#[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
+pub use torrent::{CatalogService, CatalogStatus};
 pub use validation::*;
 
 // Re-export reqwest::Client for downstream crates that need shared HTTP clients

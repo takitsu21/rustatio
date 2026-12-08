@@ -39,6 +39,7 @@
     onScrapeInput = () => {},
     onRefreshBlur = () => {},
     onScrapeBlur = () => {},
+    versionFooter,
     portHeaderExtra,
     portFooter,
   } = $props();
@@ -55,6 +56,7 @@
       <div>
         <Label class="mb-1.5 block text-xs text-muted-foreground">Version</Label>
         <VersionSelect {versions} bind:value={selectedVersion} onchange={onVersionChange} />
+        {@render versionFooter?.()}
       </div>
     {/if}
 

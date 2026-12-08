@@ -5,7 +5,16 @@
   import Checkbox from '$lib/components/ui/checkbox.svelte';
   import InlineHelp from '$lib/components/common/InlineHelp.svelte';
   import { cn } from '$lib/core/utils.js';
-  import { Settings, ArrowUpDown, Clock, Timer, Upload, Download, Lock } from '@lucide/svelte';
+  import {
+    Settings,
+    ArrowUpDown,
+    Clock,
+    Timer,
+    Upload,
+    Download,
+    Lock,
+    RefreshCw,
+  } from '@lucide/svelte';
   import ClientIcon from './ClientIcon.svelte';
   import ClientSelect from './ClientSelect.svelte';
   import VersionSelect from './VersionSelect.svelte';
@@ -37,6 +46,8 @@
     targetDownloadRate,
     progressiveDurationHours,
     isRunning,
+    onRefreshClientVersions = null,
+    isRefreshingClientVersions = false,
     onUpdate,
   } = $props();
 
@@ -118,6 +129,27 @@
     if (onUpdate) {
       onUpdate(values);
     }
+  }
+
+  let latestVersion = $derived(clientVersions[localSelectedClient]?.[0] ?? null);
+  let versionOutdated = $derived(
+    Boolean(latestVersion && localSelectedClientVersion !== latestVersion)
+  );
+  let refreshError = $state('');
+
+  async function refreshVersions() {
+    if (!onRefreshClientVersions || isRefreshingClientVersions) return;
+
+    refreshError = '';
+    const error = await onRefreshClientVersions();
+    if (error) refreshError = error;
+  }
+
+  function useLatestVersion() {
+    if (!latestVersion || isRunning) return;
+
+    localSelectedClientVersion = latestVersion;
+    updateValue('selectedClientVersion', latestVersion);
   }
 
   // Validation constants
@@ -262,7 +294,20 @@
       >
         <ClientIcon clientId={localSelectedClient} size={14} />
         <span>Client</span>
+        <button
+          type="button"
+          class="ml-auto rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
+          aria-label="Refresh client versions"
+          title="Refresh client versions"
+          disabled={isRefreshingClientVersions || !onRefreshClientVersions}
+          onclick={refreshVersions}
+        >
+          <RefreshCw size={12} />
+        </button>
       </div>
+      {#if refreshError}
+        <p class="mb-2 text-[0.6875rem] text-amber-400" role="alert">{refreshError}</p>
+      {/if}
       <div class="border border-border bg-background p-2.5">
         <div class="grid grid-cols-3 gap-3">
           <div>
@@ -290,6 +335,22 @@
               disabled={isRunning}
               onchange={() => updateValue('selectedClientVersion', localSelectedClientVersion)}
             />
+            {#if versionOutdated}
+              <div class="mt-1 flex items-center justify-between gap-2 text-[0.6875rem]">
+                <span class="text-muted-foreground">Latest: {latestVersion}</span>
+                {#if isRunning}
+                  <span class="text-muted-foreground">Stop to update</span>
+                {:else}
+                  <button
+                    type="button"
+                    class="font-medium text-primary hover:underline"
+                    onclick={useLatestVersion}
+                  >
+                    Use latest
+                  </button>
+                {/if}
+              </div>
+            {/if}
           </div>
           <div>
             <div class="mb-1.5 flex items-center justify-between gap-2">

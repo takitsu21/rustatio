@@ -169,7 +169,8 @@ pub async fn set_default_config(
     config: PresetSettings,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let updated: FakerConfig = config.into();
+    let mut updated: FakerConfig = config.into();
+    state.resolve_client_version(&mut updated).await;
     {
         let mut defaults = state.default_config.write().await;
         *defaults = Some(updated);

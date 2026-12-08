@@ -71,6 +71,7 @@ impl Modify for SecurityAddon {
         // Clients
         routes::clients::get_client_types,
         routes::clients::get_client_infos,
+        routes::clients::refresh_client_infos,
         // Network
         routes::network::get_network_status,
         routes::network::get_proxy,
@@ -115,6 +116,7 @@ impl Modify for SecurityAddon {
             routes::network::ProxyTestResponse,
             routes::watch::ReloadAllResponse,
             routes::clients::ClientInfoResponse,
+            routes::clients::CatalogStatusResponse,
             crate::services::InstanceInfo,
             crate::services::LogEvent,
             crate::services::InstanceEvent,

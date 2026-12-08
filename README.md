@@ -266,16 +266,18 @@ upload options, and security notes.
 
 ## Supported Clients
 
-| Client | Latest supported version |
-|--------|--------------------------|
+| Client | Bundled latest version |
+|--------|------------------------|
 | uTorrent | 3.6.0 |
-| qBittorrent | 5.3.0 |
+| qBittorrent | 5.3.1 |
 | Transmission | 4.1.4 |
 | Deluge | 2.2.0 |
 | BitTorrent | 7.11.0 |
-| rTorrent | 0.16.26 |
+| rTorrent | 0.16.28 |
 
 Each client is emulated with its proper peer ID format, User-Agent header, HTTP protocol version, and query parameter ordering; older versions remain selectable in the UI.
+
+Rustatio refreshes the client catalog from the `client-versions` branch when it starts and keeps the result cached for 24 hours. The refresh runs in the background, keeps the last known-good catalog when offline, and can be triggered manually from the client section. Existing instances keep their selected version until you choose the latest one.
 
 ## How It Works
 

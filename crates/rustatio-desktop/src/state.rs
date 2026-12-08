@@ -1,5 +1,5 @@
 use rustatio_core::{
-    primary_tracker_host, FakerConfig, FakerState, FakerStats, InstanceSummary,
+    primary_tracker_host, CatalogService, FakerConfig, FakerState, FakerStats, InstanceSummary,
     PeerListenerService, PeerListenerStatus, ProxySettings, RatioFaker, RatioFakerHandle,
     TorrentInfo, TorrentSummary,
 };
@@ -89,6 +89,7 @@ pub struct InstanceInfo {
 #[derive(Clone)]
 pub struct AppState {
     pub fakers: Arc<RwLock<HashMap<u32, FakerInstance>>>,
+    pub catalog: Arc<CatalogService>,
     pub next_instance_id: Arc<RwLock<u32>>,
     pub config: Arc<RwLock<rustatio_core::AppConfig>>,
     pub http_client: Arc<RwLock<rustatio_core::reqwest::Client>>,
@@ -106,11 +107,18 @@ pub struct AppState {
 }
 
 impl AppState {
+    pub async fn resolve_client_version(&self, config: &mut FakerConfig) {
+        if config.client_version.is_none() {
+            config.client_version = self.catalog.default_version(config.client_type).await;
+        }
+    }
+
     pub async fn build_instance_parts(
         &self,
         torrent: TorrentInfo,
-        config: FakerConfig,
+        mut config: FakerConfig,
     ) -> Result<(Arc<TorrentInfo>, Arc<TorrentSummary>, Arc<RatioFakerHandle>), String> {
+        self.resolve_client_version(&mut config).await;
         let torrent = Arc::new(torrent.without_files());
         let summary = Arc::new(torrent.summary());
         let faker = RatioFaker::new(Arc::clone(&torrent), config, Some(self.http_client().await))
@@ -123,9 +131,10 @@ impl AppState {
         &self,
         id: u32,
         torrent: TorrentInfo,
-        config: FakerConfig,
+        mut config: FakerConfig,
         tags: Vec<String>,
     ) -> Result<Arc<RatioFakerHandle>, String> {
+        self.resolve_client_version(&mut config).await;
         let (torrent, summary, faker) = self.build_instance_parts(torrent, config.clone()).await?;
         self.fakers.write().await.insert(
             id,
@@ -416,8 +425,9 @@ impl AppState {
     pub async fn apply_instance_config(
         &self,
         instance_id: u32,
-        config: FakerConfig,
+        mut config: FakerConfig,
     ) -> Result<(), String> {
+        self.resolve_client_version(&mut config).await;
         let old_config = {
             let mut fakers = self.fakers.write().await;
             let instance = fakers
@@ -524,8 +534,8 @@ mod tests {
     use crate::persistence::{CustomPreset, DefaultPreset};
     use crate::state::{AppState, FakerInstance, InstanceInfo};
     use rustatio_core::{
-        AppConfig, FakerConfig, PeerListenerStatus, PresetSettings, ProxySettings, RatioFaker,
-        RatioFakerHandle, TorrentInfo,
+        AppConfig, CatalogService, FakerConfig, PeerListenerStatus, PresetSettings, ProxySettings,
+        RatioFaker, RatioFakerHandle, TorrentInfo,
     };
     use rustatio_watch::InstanceSource;
     use std::collections::HashMap;
@@ -559,6 +569,7 @@ mod tests {
     fn app_state() -> AppState {
         AppState {
             fakers: Arc::new(RwLock::new(HashMap::new())),
+            catalog: Arc::new(CatalogService::bundled_only()),
             next_instance_id: Arc::new(RwLock::new(1)),
             config: Arc::new(RwLock::new(AppConfig::default())),
             http_client: Arc::new(RwLock::new(rustatio_core::reqwest::Client::new())),

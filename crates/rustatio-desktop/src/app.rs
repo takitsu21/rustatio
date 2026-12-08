@@ -53,11 +53,17 @@ pub fn run() {
         }
     }
 
+    let http_client = Arc::new(RwLock::new(initial_http_client));
     let app_state = AppState {
         fakers: Arc::clone(&fakers_for_exit),
+        catalog: Arc::new(rustatio_core::CatalogService::new_with_client(
+            rustatio_core::CatalogService::default_cache_path(),
+            None,
+            Arc::clone(&http_client),
+        )),
         next_instance_id: Arc::clone(&next_id_for_exit),
         config: Arc::new(RwLock::new(config)),
-        http_client: Arc::new(RwLock::new(initial_http_client)),
+        http_client,
         proxy_settings: Arc::new(RwLock::new(initial_proxy_settings)),
         watch: Arc::new(RwLock::new(None)),
         default_config: Arc::new(RwLock::new(saved_default_config)),
@@ -103,6 +109,7 @@ pub fn run() {
             commands::recover_tracker_faker,
             commands::get_client_types,
             commands::get_client_infos,
+            commands::refresh_client_infos,
             commands::get_network_status,
             commands::get_proxy_settings,
             commands::set_proxy_settings,
@@ -176,6 +183,11 @@ pub fn run() {
                     let status = rx.borrow().clone();
                     *peer_listener_store.write().await = status;
                 }
+            });
+
+            let catalog = Arc::clone(&state_inner.catalog);
+            tauri::async_runtime::spawn(async move {
+                catalog.refresh(false).await;
             });
 
             let saved_instances = saved_instances_map;

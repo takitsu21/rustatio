@@ -20,7 +20,7 @@ pub enum ClientType {
 }
 
 /// Metadata about a torrent client for UI/API display
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClientInfo {
     /// Machine-readable ID (e.g., "qbittorrent")
     pub id: String,
@@ -47,9 +47,21 @@ impl ClientType {
         ]
     }
 
+    /// Stable identifier used by APIs and the catalog.
+    pub const fn id(&self) -> &'static str {
+        match self {
+            Self::UTorrent => "utorrent",
+            Self::QBittorrent => "qbittorrent",
+            Self::Transmission => "transmission",
+            Self::Deluge => "deluge",
+            Self::BitTorrent => "bittorrent",
+            Self::RTorrent => "rtorrent",
+        }
+    }
+
     /// Get all client type IDs as strings
     pub fn all_ids() -> Vec<String> {
-        Self::all().iter().map(|c| c.info().id).collect()
+        Self::all().iter().map(|c| c.id().to_string()).collect()
     }
 
     /// Get all client infos
@@ -59,146 +71,21 @@ impl ClientType {
 
     /// Parse a client type from its string ID
     pub fn from_id(id: &str) -> Option<Self> {
-        Self::all().into_iter().find(|c| c.info().id == id)
+        Self::all().into_iter().find(|c| c.id() == id)
     }
 
     /// Get full metadata for this client type
     pub fn info(&self) -> ClientInfo {
-        match self {
-            Self::UTorrent => ClientInfo {
-                id: "utorrent".to_string(),
-                name: "µTorrent".to_string(),
-                default_version: "3.6.0".to_string(),
-                versions: vec![
-                    "3.6.0".to_string(),
-                    "3.5.5".to_string(),
-                    "3.5.4".to_string(),
-                    "3.5.3".to_string(),
-                    "3.4.9".to_string(),
-                    "3.4.8".to_string(),
-                    "2.2.1".to_string(),
-                ],
+        super::catalog::ClientCatalog::bundled().client(self.id()).cloned().unwrap_or_else(|| {
+            log::error!("Client '{}' is missing from the bundled catalog", self.id());
+            ClientInfo {
+                id: self.id().to_string(),
+                name: self.id().to_string(),
+                default_version: String::new(),
+                versions: Vec::new(),
                 default_port: 6881,
-            },
-            Self::QBittorrent => ClientInfo {
-                id: "qbittorrent".to_string(),
-                name: "qBittorrent".to_string(),
-                default_version: "5.3.1".to_string(),
-                versions: vec![
-                    "5.3.1".to_string(),
-                    "5.3.0".to_string(),
-                    "5.2.4".to_string(),
-                    "5.2.3".to_string(),
-                    "5.2.2".to_string(),
-                    "5.2.1".to_string(),
-                    "5.2.0".to_string(),
-                    "5.1.4".to_string(),
-                    "5.1.3".to_string(),
-                    "5.0.2".to_string(),
-                    "4.6.7".to_string(),
-                    "4.5.5".to_string(),
-                    "4.4.5".to_string(),
-                ],
-                default_port: 6881,
-            },
-            Self::Transmission => ClientInfo {
-                id: "transmission".to_string(),
-                name: "Transmission".to_string(),
-                default_version: "4.1.4".to_string(),
-                versions: vec![
-                    "4.1.4".to_string(),
-                    "4.1.3".to_string(),
-                    "4.1.2".to_string(),
-                    "4.1.1".to_string(),
-                    "4.1.0".to_string(),
-                    "4.0.6".to_string(),
-                    "4.0.5".to_string(),
-                    "4.0.4".to_string(),
-                    "4.0.3".to_string(),
-                    "3.00".to_string(),
-                    "2.94".to_string(),
-                    "2.93".to_string(),
-                ],
-                default_port: 51413,
-            },
-            Self::Deluge => ClientInfo {
-                id: "deluge".to_string(),
-                name: "Deluge".to_string(),
-                default_version: "2.2.0".to_string(),
-                versions: vec![
-                    "2.2.0".to_string(),
-                    "2.1.1".to_string(),
-                    "2.0.5".to_string(),
-                    "2.0.3".to_string(),
-                    "1.3.15".to_string(),
-                ],
-                default_port: 6881,
-            },
-            Self::BitTorrent => ClientInfo {
-                id: "bittorrent".to_string(),
-                name: "BitTorrent".to_string(),
-                default_version: "7.11.0".to_string(),
-                versions: vec![
-                    "7.11.0".to_string(),
-                    "7.10.5".to_string(),
-                    "7.10.4".to_string(),
-                    "7.10.3".to_string(),
-                    "7.10.0".to_string(),
-                    "7.9.9".to_string(),
-                    "7.9.8".to_string(),
-                    "7.9.7".to_string(),
-                ],
-                default_port: 6881,
-            },
-            Self::RTorrent => ClientInfo {
-                id: "rtorrent".to_string(),
-                name: "rTorrent".to_string(),
-                default_version: "0.16.28".to_string(),
-                versions: vec![
-                    "0.16.28".to_string(),
-                    "0.16.27".to_string(),
-                    "0.16.26".to_string(),
-                    "0.16.25".to_string(),
-                    "0.16.24".to_string(),
-                    "0.16.23".to_string(),
-                    "0.16.22".to_string(),
-                    "0.16.21".to_string(),
-                    "0.16.20".to_string(),
-                    "0.16.19".to_string(),
-                    "0.16.18".to_string(),
-                    "0.16.17".to_string(),
-                    "0.16.16".to_string(),
-                    "0.16.15".to_string(),
-                    "0.16.14".to_string(),
-                    "0.16.13".to_string(),
-                    "0.16.12".to_string(),
-                    "0.16.11".to_string(),
-                    "0.16.10".to_string(),
-                    "0.16.9".to_string(),
-                    "0.16.8".to_string(),
-                    "0.16.7".to_string(),
-                    "0.16.6".to_string(),
-                    "0.16.5".to_string(),
-                    "0.16.4".to_string(),
-                    "0.16.2".to_string(),
-                    "0.16.1".to_string(),
-                    "0.16.0".to_string(),
-                    "0.15.7".to_string(),
-                    "0.15.6".to_string(),
-                    "0.15.5".to_string(),
-                    "0.15.4".to_string(),
-                    "0.15.3".to_string(),
-                    "0.15.2".to_string(),
-                    "0.15.1".to_string(),
-                    "0.15.0".to_string(),
-                    "0.10.0".to_string(),
-                    "0.9.8".to_string(),
-                    "0.9.7".to_string(),
-                    "0.9.6".to_string(),
-                ],
-                default_port: 6881,
-            },
-        }
+            }
+        })
     }
 }
 
