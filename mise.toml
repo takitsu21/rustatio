@@ -22,7 +22,7 @@ rust = { version = "latest", components = "rustfmt,clippy", targets = "wasm32-un
 "github:WebAssembly/binaryen" = "latest"
 
 # Git hooks manager + config language
-hk = "2.12.0"
+hk = "2.16.0"
 pkl = "latest"
 
 # Linters for infrastructure files
