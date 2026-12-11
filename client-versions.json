@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "revision": 2,
-  "generated_at": "2026-12-11T19:41:40.754Z",
+  "revision": 3,
+  "generated_at": "2026-12-11T19:49:12Z",
   "clients": [
     {
       "id": "utorrent",
