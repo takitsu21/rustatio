@@ -1,5 +1,30 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { resize, loadWidth, saveWidth } from './width.js';
+
+test('drag distance tracks interface zoom and respects width limits', () => {
+  assert.equal(resize(13, 40, 20, 10, 25), 15);
+  assert.equal(resize(13, -40, 16, 10, 25), 10.5);
+  assert.equal(resize(13, -100, 20, 10, 25), 10);
+  assert.equal(resize(13, 300, 20, 10, 25), 25);
+});
+
+test('width preferences survive reload, reject invalid values and reset independently', () => {
+  const entries = new Map();
+  const storage = {
+    getItem: key => entries.get(key) ?? null,
+    setItem: (key, value) => entries.set(key, value),
+    removeItem: key => entries.delete(key),
+  };
+  saveWidth('sidebar', 15.5, storage);
+  saveWidth('name', 30, storage);
+  assert.equal(loadWidth('sidebar', storage), 15.5);
+  saveWidth('sidebar', null, storage);
+  assert.equal(loadWidth('sidebar', storage), null);
+  assert.equal(loadWidth('name', storage), 30);
+  saveWidth('name', Infinity, storage);
+  assert.equal(loadWidth('name', storage), null);
+});
 
 import {
   ZOOM_DEFAULT,

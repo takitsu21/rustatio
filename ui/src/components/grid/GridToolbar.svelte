@@ -208,7 +208,30 @@
 
 <svelte:window onclick={handleOutside} />
 
-<div class="flex min-h-9 shrink-0 items-center gap-2 border-b border-border bg-card px-2 py-1">
+{#snippet tagSelection()}
+  {#if filteredTags.length > 0}
+    <div class="mx-2 my-1 h-px bg-border"></div>
+    <div class="px-2.5 py-1 text-[0.625rem] uppercase tracking-wider text-muted-foreground">
+      By tag
+    </div>
+    <div class="max-h-40 overflow-y-auto">
+      {#each filteredTags as tag (tag)}
+        <button
+          class={menuItemClass}
+          onclick={() => {
+            gridActions.selectByTag(tag);
+            selectMenuOpen = false;
+            overflowOpen = false;
+          }}>{tag}</button
+        >
+      {/each}
+    </div>
+  {/if}
+{/snippet}
+
+<div
+  class="@container z-30 flex min-h-9 shrink-0 items-center gap-2 border-b border-border bg-card px-2 py-1"
+>
   <!-- Search -->
   <div class="relative min-w-0 max-w-[17.5rem] flex-1">
     <Search size={12} class="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
@@ -266,14 +289,14 @@
   <div class="ml-auto flex min-w-0 shrink-0 items-center gap-1">
     {#if selectionCount > 0}
       <span
-        class="mr-1 hidden whitespace-nowrap tabular-nums text-[0.625rem] text-muted-foreground sm:inline"
+        class="mr-1 hidden whitespace-nowrap tabular-nums text-[0.625rem] text-muted-foreground @min-[26rem]:inline"
       >
         {selectionCount} selected
       </span>
     {/if}
 
-    <!-- Bulk actions (md+; collapsed into the overflow menu below) -->
-    <div class="hidden items-center gap-0.5 md:flex">
+    <!-- Bulk actions collapse into the overflow menu on narrow workspaces. -->
+    <div class="hidden items-center gap-0.5 @min-[34rem]:flex">
       <Button
         onclick={handleStart}
         disabled={!canStart}
@@ -331,13 +354,13 @@
       </Button>
     </div>
 
-    <span class="mx-0.5 hidden h-4 w-px bg-border md:block" aria-hidden="true"></span>
+    <span class="mx-0.5 hidden h-4 w-px bg-border @min-[34rem]:block" aria-hidden="true"></span>
 
     <!-- Tags -->
     <GridTagPopover disabled={selectionCount === 0} />
 
-    <!-- Edit / delete / selection tools (xl+) -->
-    <div class="hidden items-center gap-0.5 xl:flex">
+    <!-- Edit / delete / selection tools -->
+    <div class="hidden items-center gap-0.5 @min-[46rem]:flex">
       <Button
         onclick={onBulkEdit}
         disabled={selectionCount === 0}
@@ -433,32 +456,14 @@
               }}>All paused</button
             >
 
-            {#if filteredTags.length > 0}
-              <div class="mx-2 my-1 h-px bg-border"></div>
-              <div
-                class="px-2.5 py-1 text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-              >
-                By tag
-              </div>
-              <div class="max-h-40 overflow-y-auto">
-                {#each filteredTags as tag (tag)}
-                  <button
-                    class={menuItemClass}
-                    onclick={() => {
-                      gridActions.selectByTag(tag);
-                      selectMenuOpen = false;
-                    }}>{tag}</button
-                  >
-                {/each}
-              </div>
-            {/if}
+            {@render tagSelection()}
           </div>
         {/if}
       </div>
     </div>
 
-    <!-- Overflow (below xl) -->
-    <div class="relative xl:hidden" bind:this={overflowEl}>
+    <!-- Overflow -->
+    <div class="relative @min-[46rem]:hidden" bind:this={overflowEl}>
       <Button
         onclick={handleOverflowClick}
         size="icon"
@@ -529,6 +534,7 @@
           <button class={menuItemClass} onclick={() => runOverflow('select-paused')}
             >All paused</button
           >
+          {@render tagSelection()}
         </div>
       {/if}
     </div>
@@ -542,12 +548,12 @@
     >
       {#snippet children()}
         <Upload size={12} />
-        <span class="hidden sm:inline">Import</span>
+        <span class="hidden @min-[17rem]:inline">Import</span>
       {/snippet}
     </Button>
 
     <span
-      class="ml-1 hidden whitespace-nowrap tabular-nums text-[0.625rem] text-muted-foreground xl:inline"
+      class="ml-1 hidden whitespace-nowrap tabular-nums text-[0.625rem] text-muted-foreground @min-[46rem]:inline"
     >
       {#if isFiltered}
         {visibleCount} / {totalCount}

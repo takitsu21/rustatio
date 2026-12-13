@@ -10,6 +10,8 @@
   import { cn, sameId } from '$lib/core/utils.js';
   import Button from '$lib/components/ui/button.svelte';
   import ConfirmDialog from '../common/ConfirmDialog.svelte';
+  import ResizeHandle from '../common/ResizeHandle.svelte';
+  import { loadWidth } from '$lib/core/width.js';
   import {
     PanelLeftClose,
     Play,
@@ -67,6 +69,14 @@
     return Number.isFinite(value) ? value : 16;
   });
   let rowHeight = $derived(1.75 * rootFontPx);
+  let viewport = $state(window.innerWidth);
+  let preferred = $state(loadWidth('sidebar'));
+  let viewportRem = $derived(viewport / rootFontPx);
+  // Leave room for the filters rail and compact toolbar in grid mode.
+  let maximum = $derived(
+    Math.max(11, Math.min(32, viewportRem * 0.45, isGridMode ? viewportRem - 30 : 32))
+  );
+  let width = $derived(Math.min(maximum, Math.max(11, preferred ?? 13)));
 
   let filteredInstances = $derived.by(() => {
     const query = search.trim().toLowerCase();
@@ -266,6 +276,8 @@
   }
 </script>
 
+<svelte:window bind:innerWidth={viewport} />
+
 <!-- Mobile Overlay -->
 {#if isOpen}
   <button
@@ -276,13 +288,16 @@
 {/if}
 
 <aside
+  style:--sidebar-width="{width}rem"
   class={cn(
-    'flex h-dvh flex-col overflow-hidden border-r border-border bg-card transition-[width,transform] duration-200 ease-out lg:h-screen',
-    'fixed top-0 z-50 lg:sticky lg:z-auto',
+    'flex h-dvh shrink-0 flex-col overflow-hidden border-r border-border bg-card transition-transform duration-200 ease-out lg:h-screen',
+    'fixed top-0 z-50 lg:sticky lg:z-[31]',
     // Mobile: slide in/out
     isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0',
     // Desktop: collapse/expand
-    !isOpen && isCollapsed ? 'w-60 lg:w-12' : 'w-60 lg:w-52'
+    isCompact
+      ? 'w-60 lg:w-12'
+      : 'w-60 lg:w-[var(--sidebar-width)] lg:overflow-clip lg:border-r-0 lg:[overflow-clip-margin:1px]'
   )}
 >
   <!-- Header -->
@@ -630,6 +645,19 @@
       </span>
     </a>
   </div>
+  {#if !isCompact}
+    <div class="hidden lg:contents">
+      <ResizeHandle
+        id="sidebar"
+        label="Instances sidebar width"
+        {width}
+        min={11}
+        max={maximum}
+        rem={rootFontPx}
+        onchange={value => (preferred = value)}
+      />
+    </div>
+  {/if}
 </aside>
 
 <ConfirmDialog
