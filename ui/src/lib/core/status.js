@@ -62,6 +62,38 @@ export function getTrackerIssue(stats) {
   };
 }
 
+export function getGridIssue(summary, instance) {
+  if (summary.actionError) {
+    return { statusType: 'error', statusMessage: summary.actionError, label: summary.actionError };
+  }
+  const { statusType, statusMessage } = summary.statusType ? summary : (instance ?? {});
+  if (statusType === 'error' && statusMessage) {
+    return { statusType, statusMessage, label: statusMessage };
+  }
+
+  const tracker = getTrackerIssue(summary);
+  if (tracker) {
+    return {
+      statusType: tracker.statusType,
+      statusMessage: tracker.statusMessage,
+      label: summary.tracker_error || summary.trackerError,
+    };
+  }
+
+  // The detail view can still hold an old tracker warning after the grid recovers.
+  if (statusType !== 'warning' || !statusMessage) return null;
+  if (!summary.statusType) {
+    const previous = instance?.stats?.tracker_error || instance?.stats?.trackerError;
+    if (
+      statusMessage === instance?.trackerMessage ||
+      (previous && statusMessage.startsWith(previous))
+    ) {
+      return null;
+    }
+  }
+  return { statusType, statusMessage, label: statusMessage };
+}
+
 export function getIdlingStatus(reason) {
   const text = getIdlingReasonText(reason);
 

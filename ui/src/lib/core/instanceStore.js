@@ -985,6 +985,7 @@ export const instanceActions = {
 
       const trackerIssue = getTrackerIssue(gridSummary);
       if (trackerIssue) {
+        instance.trackerMessage = trackerIssue.statusMessage;
         instance.statusMessage = trackerIssue.statusMessage;
         instance.statusType = trackerIssue.statusType;
         instance.statusIcon = trackerIssue.statusIcon;
