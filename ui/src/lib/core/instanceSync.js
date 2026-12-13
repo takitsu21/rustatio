@@ -61,6 +61,7 @@ export function mergeSummary(instance, summary) {
   if (instance.manualStop) next.manualStop = null;
 
   const trackerIssue = getTrackerIssue(summary);
+  next.trackerMessage = trackerIssue?.statusMessage;
   if (trackerIssue) {
     next.statusMessage = trackerIssue.statusMessage;
     next.statusType = trackerIssue.statusType;

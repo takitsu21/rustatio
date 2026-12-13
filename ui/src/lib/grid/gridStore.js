@@ -3,6 +3,7 @@ import { api, getRunMode } from '$lib/api';
 import { normalizeViewMode } from '$lib/core/viewMode.js';
 import { sameId } from '$lib/core/utils.js';
 import { instanceActions } from '$lib/core/instanceStore.js';
+import { applyResult, mergeGridSummary } from './gridUpdates.js';
 import {
   applyAllGridFilters,
   applyBaseGridFilters,
@@ -117,25 +118,79 @@ const pendingStateIds = new Map();
 
 // Preserve optimistic start/stop states until the backend catches up or the TTL expires.
 function reconcileSummary(summary) {
-  const pending = pendingStateIds.get(summary.id);
+  const key = String(summary.id);
+  const pending = pendingStateIds.get(key);
   if (!pending) return summary;
 
   const backendState = summary.state?.toLowerCase();
 
   // Backend caught up to target state — clear pending
   if (backendState === pending.target) {
-    pendingStateIds.delete(summary.id);
+    pendingStateIds.delete(key);
     return summary;
   }
 
   // TTL expired — clear pending, use backend state
   if (Date.now() - pending.ts > PENDING_TTL_MS) {
-    pendingStateIds.delete(summary.id);
+    pendingStateIds.delete(key);
     return summary;
   }
 
   // Still pending — preserve optimistic state
   return { ...summary, state: pending.optimistic };
+}
+
+async function runAction(ids, request, onSuccess) {
+  const result = await request(ids).catch(async error => {
+    const message = error?.message || String(error);
+    recordResult(ids, { failed: ids.map(id => ({ id, error: message })) });
+    await gridActions.fetchSummaries();
+    throw error;
+  });
+  const successful = recordResult(ids, result);
+  await gridActions.fetchSummaries();
+  await onSuccess(successful);
+  return result;
+}
+
+function recordResult(ids, result) {
+  const { updated, successful } = applyResult(get(gridInstances), ids, result);
+  for (const { id } of result.failed) {
+    pendingStateIds.delete(String(id));
+  }
+  gridInstances.set(updated);
+  return successful;
+}
+
+function changeState(ids, request, isRunning, isPaused = false) {
+  return runAction(ids, request, successful =>
+    Promise.all(
+      successful.map(id => instanceActions.syncInstanceState(id, { isRunning, isPaused }))
+    )
+  );
+}
+
+function transition(ids, starting) {
+  const optimistic = starting ? 'starting' : 'stopping';
+  const target = starting ? 'running' : 'stopped';
+  const keys = new Set(ids.map(String));
+  const ts = Date.now();
+  for (const key of keys) pendingStateIds.set(key, { optimistic, target, ts });
+  gridInstances.update(rows =>
+    rows.map(row => (keys.has(String(row.id)) ? { ...row, state: optimistic } : row))
+  );
+  return changeState(ids, starting ? api.gridStart : api.gridStop, starting);
+}
+
+function remove(ids) {
+  return runAction(ids, api.gridDelete, successful => {
+    selectedIds.update(selected => {
+      const next = new Set(selected);
+      for (const id of successful) next.delete(id);
+      return next;
+    });
+    return Promise.all(successful.map(id => instanceActions.removeInstanceFromStore(id)));
+  });
 }
 
 // After grid import, fetch actual backend configs so the standard view shows
@@ -179,7 +234,10 @@ export const gridActions = {
       if (!summaries) return;
 
       // Reconcile pending optimistic states with backend reality
-      gridInstances.set(summaries.map(reconcileSummary));
+      const previous = new Map(get(gridInstances).map(row => [String(row.id), row]));
+      gridInstances.set(
+        summaries.map(row => mergeGridSummary(previous.get(String(row.id)), reconcileSummary(row)))
+      );
     } catch (error) {
       console.error('Failed to fetch summaries:', error);
     } finally {
@@ -202,7 +260,7 @@ export const gridActions = {
       const summary = byId.get(String(inst.id));
       if (!summary) return inst;
       matched = true;
-      return { ...inst, ...summary };
+      return mergeGridSummary(inst, summary);
     });
 
     if (matched) gridInstances.set(next);
@@ -252,20 +310,7 @@ export const gridActions = {
       return inst?.state?.toLowerCase() === 'stopped';
     });
     if (startable.length === 0) return;
-    const idSet = new Set(startable);
-    const now = Date.now();
-    for (const id of startable) {
-      pendingStateIds.set(id, { optimistic: 'starting', target: 'running', ts: now });
-    }
-    gridInstances.update(list =>
-      list.map(i => (idSet.has(i.id) ? { ...i, state: 'starting' } : i))
-    );
-    const result = await api.gridStart(startable);
-    await gridActions.fetchSummaries();
-    for (const id of startable) {
-      instanceActions.syncInstanceState(id, { isRunning: true, isPaused: false });
-    }
-    return result;
+    return transition(startable, true);
   },
 
   gridStop: async () => {
@@ -278,20 +323,7 @@ export const gridActions = {
       return s === 'running' || s === 'idle' || s === 'paused' || s === 'starting';
     });
     if (stoppable.length === 0) return;
-    const idSet = new Set(stoppable);
-    const now = Date.now();
-    for (const id of stoppable) {
-      pendingStateIds.set(id, { optimistic: 'stopping', target: 'stopped', ts: now });
-    }
-    gridInstances.update(list =>
-      list.map(i => (idSet.has(i.id) ? { ...i, state: 'stopping' } : i))
-    );
-    const result = await api.gridStop(stoppable);
-    await gridActions.fetchSummaries();
-    for (const id of stoppable) {
-      instanceActions.syncInstanceState(id, { isRunning: false, isPaused: false });
-    }
-    return result;
+    return transition(stoppable, false);
   },
 
   gridPause: async () => {
@@ -304,12 +336,7 @@ export const gridActions = {
       return s === 'running' || s === 'idle';
     });
     if (pauseable.length === 0) return;
-    const result = await api.gridPause(pauseable);
-    await gridActions.fetchSummaries();
-    for (const id of pauseable) {
-      instanceActions.syncInstanceState(id, { isRunning: true, isPaused: true });
-    }
-    return result;
+    return changeState(pauseable, api.gridPause, true, true);
   },
 
   gridResume: async () => {
@@ -321,28 +348,13 @@ export const gridActions = {
       return inst?.state?.toLowerCase() === 'paused';
     });
     if (resumable.length === 0) return;
-    const result = await api.gridResume(resumable);
-    await gridActions.fetchSummaries();
-    for (const id of resumable) {
-      instanceActions.syncInstanceState(id, { isRunning: true, isPaused: false });
-    }
-    return result;
+    return changeState(resumable, api.gridResume, true);
   },
 
   gridDelete: async () => {
     const ids = gridActions.getSelectedIds();
     if (ids.length === 0) return;
-    const result = await api.gridDelete(ids);
-    selectedIds.update(s => {
-      const next = new Set(s);
-      for (const id of ids) next.delete(id);
-      return next;
-    });
-    for (const id of ids) {
-      instanceActions.removeInstanceFromStore(id);
-    }
-    await gridActions.fetchSummaries();
-    return result;
+    return remove(ids);
   },
 
   gridTag: async (addTags, removeTags) => {
@@ -372,53 +384,11 @@ export const gridActions = {
   },
 
   // Single-instance actions (used by context menu)
-  startInstance: async id => {
-    pendingStateIds.set(id, { optimistic: 'starting', target: 'running', ts: Date.now() });
-    gridInstances.update(instances =>
-      instances.map(i => (sameId(i.id, id) ? { ...i, state: 'starting' } : i))
-    );
-    const result = await api.gridStart([id]);
-    await gridActions.fetchSummaries();
-    instanceActions.syncInstanceState(id, { isRunning: true, isPaused: false });
-    return result;
-  },
-
-  stopInstance: async id => {
-    pendingStateIds.set(id, { optimistic: 'stopping', target: 'stopped', ts: Date.now() });
-    gridInstances.update(instances =>
-      instances.map(i => (sameId(i.id, id) ? { ...i, state: 'stopping' } : i))
-    );
-    const result = await api.gridStop([id]);
-    await gridActions.fetchSummaries();
-    instanceActions.syncInstanceState(id, { isRunning: false, isPaused: false });
-    return result;
-  },
-
-  pauseInstance: async id => {
-    const result = await api.gridPause([id]);
-    await gridActions.fetchSummaries();
-    instanceActions.syncInstanceState(id, { isRunning: true, isPaused: true });
-    return result;
-  },
-
-  resumeInstance: async id => {
-    const result = await api.gridResume([id]);
-    await gridActions.fetchSummaries();
-    instanceActions.syncInstanceState(id, { isRunning: true, isPaused: false });
-    return result;
-  },
-
-  deleteInstance: async id => {
-    const result = await api.gridDelete([id]);
-    selectedIds.update(s => {
-      const next = new Set(s);
-      next.delete(id);
-      return next;
-    });
-    instanceActions.removeInstanceFromStore(id);
-    await gridActions.fetchSummaries();
-    return result;
-  },
+  startInstance: id => transition([id], true),
+  stopInstance: id => transition([id], false),
+  pauseInstance: id => changeState([id], api.gridPause, true, true),
+  resumeInstance: id => changeState([id], api.gridResume, true),
+  deleteInstance: id => remove([id]),
 
   selectByState: state => {
     const all = get(filteredGridInstances);

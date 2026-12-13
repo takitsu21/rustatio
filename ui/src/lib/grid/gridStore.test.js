@@ -1,5 +1,29 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { applyResult, mergeGridSummary } from './gridUpdates.js';
+import { getGridIssue } from '../core/status.js';
+
+test('partial pause failure marks only the failed row and clears on retry', () => {
+  const rows = [{ id: '1' }, { id: '2' }, { id: '3' }];
+  const result = { succeeded: [1], failed: [{ id: 2, error: 'Pause failed' }] };
+  const { updated, successful } = applyResult(rows, ['1', '2'], result);
+  assert.deepEqual(successful, ['1']);
+  assert.equal(getGridIssue(updated[0]), null);
+  assert.equal(getGridIssue(updated[1]).statusMessage, 'Pause failed');
+  assert.equal(updated[2], rows[2]);
+  const pushed = mergeGridSummary(updated[1], { id: '2', state: 'running' });
+  assert.equal(getGridIssue(pushed).statusType, 'error');
+  const retry = applyResult([pushed], ['2'], { succeeded: [2], failed: [] });
+  assert.equal(getGridIssue(retry.updated[0]), null);
+});
+
+test('a healthy SSE summary clears omitted tracker errors and retry times', () => {
+  const row = { id: '1', trackerError: 'Tracker unavailable', trackerRetryAtMs: 1 };
+  const healthy = mergeGridSummary(row, { id: '1', state: 'running' });
+  assert.equal(getGridIssue(healthy), null);
+  const next = mergeGridSummary(healthy, { id: '1', trackerError: 'Tracker unavailable' });
+  assert.equal(getGridIssue(next).statusMessage, 'Tracker unavailable');
+});
 
 import {
   UNTAGGED_FILTER_VALUE,

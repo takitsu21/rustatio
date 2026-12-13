@@ -1,7 +1,9 @@
 <script>
   import { cn, sameId } from '$lib/core/utils.js';
   import { getGridLivePeers, getGridLiveRate } from '$lib/grid/gridMetrics.js';
-  import { getTrackerIssue } from '$lib/core/status.js';
+  import { getGridIssue } from '$lib/core/status.js';
+  import { instances } from '$lib/core/instanceStore.js';
+  import IssueBadge from './IssueBadge.svelte';
   import { formatBytes, formatRate } from '$lib/core/format.js';
   import { getZoom } from '$lib/core/zoomStore.svelte.js';
   import { getWindow } from '$lib/core/virtual.js';
@@ -18,7 +20,6 @@
     Trash2,
     Copy,
     Pencil,
-    AlertTriangle,
     Maximize2,
     Square,
   } from '@lucide/svelte';
@@ -172,9 +173,7 @@
   let offsetY = $derived(view.offsetY);
   let totalHeight = $derived(view.totalHeight);
 
-  function getIssueMessage(instance) {
-    return getTrackerIssue(instance)?.statusMessage || null;
-  }
+  let details = $derived(new Map($instances.map(item => [String(item.id), item])));
 
   function getPrimaryAction(state) {
     switch (state?.toLowerCase()) {
@@ -358,7 +357,7 @@
         {#each visibleData as instance (instance.id)}
           {@const isSelected = $selectedIds.has(instance.id)}
           {@const completionPct = instance.torrentCompletion ?? 100}
-          {@const issueMessage = getIssueMessage(instance)}
+          {@const issue = getGridIssue(instance, details.get(String(instance.id)))}
           {@const liveRateUp = getGridLiveRate(instance.state, instance.currentUploadRate)}
           {@const liveRateDown = getGridLiveRate(instance.state, instance.currentDownloadRate)}
           {@const livePeers = getGridLivePeers(instance.state, instance.seeders, instance.leechers)}
@@ -394,18 +393,12 @@
                 oncontextaction('edit', instance);
               }}
             >
-              <span class="inline-flex max-w-full items-center gap-1.5">
+              <span class="flex items-center gap-1.5">
                 <span class="truncate font-medium text-foreground" title={instance.name}>
                   {instance.name}
                 </span>
-                {#if issueMessage}
-                  <span
-                    class="flex-shrink-0 text-stat-ratio"
-                    title={issueMessage}
-                    aria-label={issueMessage}
-                  >
-                    <AlertTriangle size={11} />
-                  </span>
+                {#if issue}
+                  <IssueBadge {issue} />
                 {/if}
               </span>
             </td>

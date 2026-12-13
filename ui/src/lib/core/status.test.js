@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   formatRetrySeconds,
+  getGridIssue,
   getIdlingReasonText,
   getIdlingStatus,
   getInstanceState,
@@ -10,6 +11,23 @@ import {
   getTrackerIssue,
 } from './status.js';
 import { getGridLivePeers, getGridLiveRate, isGridLiveState } from '../grid/gridMetrics.js';
+
+test('grid badges show actionable messages only, with errors ahead of tracker warnings', () => {
+  const error = { statusType: 'error', statusMessage: 'Authentication failed' };
+  const warning = { statusType: 'warning', statusMessage: 'File missing' };
+  const summary = { trackerError: 'Tracker unavailable', trackerRetryAtMs: 1 };
+  assert.deepEqual(getGridIssue(summary, error), { ...error, label: error.statusMessage });
+  assert.deepEqual(getGridIssue({}, warning), { ...warning, label: warning.statusMessage });
+  assert.deepEqual(getGridIssue(summary), {
+    statusType: 'warning',
+    label: 'Tracker unavailable',
+    statusMessage: 'Tracker unavailable, retrying now',
+  });
+  assert.equal(getGridIssue({}, { stats: summary, ...getTrackerIssue(summary) }), null);
+  assert.equal(getGridIssue({}, { ...warning, trackerMessage: warning.statusMessage }), null);
+  assert.equal(getGridIssue({}, { statusType: 'running', statusMessage: 'Running' }), null);
+  assert.equal(getGridIssue({ statusType: 'error' }), null);
+});
 
 test('getIdlingReasonText handles snake_case and camelCase reasons', () => {
   assert.equal(getIdlingReasonText('no_leechers'), 'No leechers available');
