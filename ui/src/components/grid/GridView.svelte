@@ -37,6 +37,7 @@
   }
 
   let filtersVisible = $state(loadFiltersVisible());
+  let available = $state(0);
 
   function toggleFilters() {
     filtersVisible = !filtersVisible;
@@ -181,12 +182,10 @@
   });
 </script>
 
-<div class="flex min-h-0 flex-1">
+<div class="flex min-h-0 flex-1" bind:clientWidth={available}>
   <!-- Filters rail (desktop) -->
   {#if filtersVisible}
-    <div class="hidden min-h-0 lg:flex">
-      <GridFiltersPanel />
-    </div>
+    <GridFiltersPanel {available} />
   {/if}
 
   <!-- Workspace -->

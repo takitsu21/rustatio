@@ -8,6 +8,8 @@
   import { getZoom } from '$lib/core/zoomStore.svelte.js';
   import { getWindow } from '$lib/core/virtual.js';
   import ConfirmDialog from '../common/ConfirmDialog.svelte';
+  import ResizeHandle from '../common/ResizeHandle.svelte';
+  import { loadWidth } from '$lib/core/width.js';
   import StatusBadge from '../common/StatusBadge.svelte';
   import { selectedIds, gridActions, gridSort } from '$lib/grid/gridStore.js';
   import TagBadge from './TagBadge.svelte';
@@ -155,9 +157,11 @@
   let scrollContainer = $state(null);
   let scrollTop = $state(0);
   let containerHeight = $state(0);
+  let containerWidth = $state(0);
 
   function onScroll(e) {
     scrollTop = e.target.scrollTop;
+    if (e.target.scrollLeft === 0) deferPin = false;
   }
 
   let view = $derived(
@@ -193,19 +197,68 @@
 
   const columns = [
     { id: 'select', header: '', width: 1.5, sortable: false },
-    { id: 'name', header: 'Name', width: 14, sortable: true },
+    { id: 'name', header: 'Name', width: 14, min: 7, sortable: true },
     { id: 'state', header: 'State', width: 5, sortable: true },
     { id: 'progress', header: 'Progress', width: 5.75, sortable: true },
     { id: 'totalSize', header: 'Size', width: 4.25, sortable: true },
     { id: 'uploaded', header: 'UL', width: 4.25, sortable: true },
     { id: 'downloaded', header: 'DL', width: 4.25, sortable: true },
-    { id: 'ratio', header: 'Ratio', width: 3, sortable: true },
+    { id: 'ratio', header: 'Ratio', width: 4, sortable: true },
     { id: 'currentUploadRate', header: 'UL Rate', width: 4.75, sortable: true },
     { id: 'currentDownloadRate', header: 'DL Rate', width: 4.75, sortable: true },
     { id: 'seeders', header: 'S/L', width: 3.5, sortable: true },
     { id: 'tags', header: 'Tags', width: 4.75, sortable: false },
     { id: 'actions', header: '', width: 3, sortable: false },
   ];
+
+  const fields = columns.filter(col => col.header);
+  const base = fields.reduce((sum, col) => sum + col.width, 0);
+  const fixed = columns[0].width + columns.at(-1).width;
+  const max = 64;
+  let preferences = $state(Object.fromEntries(fields.map(col => [col.id, loadWidth(col.id)])));
+  // Scale defaults independently of overrides so dragging never shifts earlier dividers.
+  let scale = $derived(Math.max(1, (containerWidth / rootFontPx - fixed) / base));
+  let widths = $derived(
+    columns.map(col => {
+      if (!col.header) return col.width;
+      const value = preferences[col.id] ?? col.width * scale;
+      return Math.min(max, Math.max(col.min ?? col.width, value));
+    })
+  );
+  let totalWidth = $derived(widths.reduce((sum, width) => sum + width, 0));
+  let fits = $derived((widths[1] + 8) * rootFontPx < containerWidth);
+  let dragPin = $state(null);
+  let deferPin = $state(false);
+  let dragWidth = $state(0);
+  let pinName = $derived(dragPin ?? (fits && !deferPin));
+  let pinnedWidth = $derived(widths[0] + (pinName ? widths[1] : 0));
+
+  function resizeColumn(id, value) {
+    const pinned = pinName;
+    preferences[id] = value;
+    if (id === 'name' && pinned && !pinName) scrollContainer.scrollLeft = 0;
+    // Re-pinning while scrolled would move the divider by the entire scroll offset.
+    if (id === 'name' && !pinned && fits && scrollContainer.scrollLeft > 0) deferPin = true;
+  }
+
+  function startResize(id) {
+    // Keep the browser from reducing scrollLeft as the table shrinks.
+    dragWidth = scrollContainer.scrollLeft + containerWidth;
+    if (id === 'name') dragPin = pinName;
+  }
+
+  function finishResize() {
+    // Align the scrolling column with its sticky position before unpinning.
+    if (dragPin && !fits) scrollContainer.scrollLeft = 0;
+    dragPin = null;
+    dragWidth = 0;
+  }
+
+  function reveal(event) {
+    if (event.target.matches(':focus-visible')) {
+      event.target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }
 
   function setItemSelected(id, shouldSelect) {
     selectedIds.update(s => {
@@ -300,42 +353,75 @@
 <div
   bind:this={scrollContainer}
   bind:clientHeight={containerHeight}
+  bind:clientWidth={containerWidth}
+  style:scroll-padding-inline-start="{pinnedWidth}rem"
   class="min-h-0 min-w-0 flex-1 overflow-auto"
   onscroll={onScroll}
 >
-  <table class="w-full table-fixed border-separate border-spacing-0 text-xs">
+  <table
+    class="min-w-full table-fixed border-separate border-spacing-0 text-xs"
+    style:min-width={dragWidth ? `${dragWidth}px` : undefined}
+    style:width="{totalWidth}rem"
+  >
     <thead class="sticky top-0 z-20">
       <tr>
-        {#each columns as col (col.id)}
+        {#each columns as col, index (col.id)}
           <th
+            onfocusin={col.id === 'select' || (col.id === 'name' && pinName) ? undefined : reveal}
+            ongotpointercapture={() => startResize(col.id)}
+            onlostpointercapture={finishResize}
             class={cn(
               'whitespace-nowrap border-b border-border bg-card px-2 py-1 text-left text-[0.625rem] font-semibold uppercase tracking-wider text-muted-foreground',
-              col.sortable && 'cursor-pointer select-none hover:text-foreground',
-              col.id === 'select' && 'sticky left-0 z-30',
-              col.id === 'name' && 'sticky left-[1.5rem] z-30 border-r'
+              col.id === 'select'
+                ? 'sticky left-0 z-30'
+                : col.id === 'name' && pinName
+                  ? 'sticky left-[1.5rem] z-30'
+                  : 'relative'
             )}
-            style="width: {col.width}rem"
-            onclick={() => handleSort(col)}
+            style:width={col.id === 'actions' ? 'auto' : `${widths[index]}rem`}
+            aria-sort={col.sortable && $gridSort.column === col.id
+              ? $gridSort.direction === 'asc'
+                ? 'ascending'
+                : 'descending'
+              : undefined}
           >
             {#if col.id === 'select'}
               <input
                 type="checkbox"
+                aria-label="Select all instances"
                 checked={allSelected}
                 indeterminate={someSelected}
                 onchange={handleSelectAll}
                 class="h-3.5 w-3.5 cursor-pointer rounded-none border-input accent-primary"
               />
             {:else if col.header}
-              <div class="flex items-center gap-1">
-                <span>{col.header}</span>
-                {#if $gridSort.column === col.id && $gridSort.direction === 'asc'}
-                  <ArrowUp size={11} />
-                {:else if $gridSort.column === col.id && $gridSort.direction === 'desc'}
-                  <ArrowDown size={11} />
-                {:else if col.sortable}
-                  <ArrowUpDown size={11} class="opacity-30" />
-                {/if}
-              </div>
+              {#if col.sortable}
+                <button
+                  type="button"
+                  class="flex w-full cursor-pointer select-none items-center gap-1 uppercase tracking-inherit hover:text-foreground"
+                  onclick={() => handleSort(col)}
+                >
+                  <span>{col.header}</span>
+                  {#if $gridSort.column === col.id && $gridSort.direction === 'asc'}
+                    <ArrowUp size={11} />
+                  {:else if $gridSort.column === col.id && $gridSort.direction === 'desc'}
+                    <ArrowDown size={11} />
+                  {:else}
+                    <ArrowUpDown size={11} class="opacity-30" />
+                  {/if}
+                </button>
+              {:else}
+                {col.header}
+              {/if}
+              <ResizeHandle
+                id={col.id}
+                label="{col.header} column width"
+                width={widths[index]}
+                min={col.min ?? col.width}
+                {max}
+                rem={rootFontPx}
+                onchange={value => resizeColumn(col.id, value)}
+              />
             {/if}
           </th>
         {/each}
@@ -386,7 +472,8 @@
 
             <!-- Name -->
             <td
-              class="sticky left-[1.5rem] z-10 select-none overflow-hidden whitespace-nowrap border-b border-r border-border/60 bg-inherit px-2 py-1"
+              class:sticky={pinName}
+              class="left-[1.5rem] z-10 select-none overflow-hidden whitespace-nowrap border-b border-r border-border/60 bg-inherit px-2 py-1"
               ondblclick={e => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -411,7 +498,7 @@
             <!-- Progress -->
             <td class="whitespace-nowrap border-b border-border/60 px-2 py-1">
               <div class="flex items-center gap-1.5" title="{completionPct.toFixed(1)}%">
-                <div class="h-1.5 min-w-0 flex-1 bg-muted">
+                <div class="h-1.5 min-w-8 max-w-28 flex-1 bg-muted">
                   <div
                     class={cn(
                       'h-full',
@@ -484,7 +571,7 @@
 
             <!-- Tags -->
             <td class="whitespace-nowrap border-b border-border/60 px-2 py-1">
-              <div class="flex max-w-[4.25rem] items-center gap-0.5 overflow-hidden">
+              <div class="flex items-center gap-0.5 overflow-hidden">
                 {#each (instance.tags || []).slice(0, 2) as tag (tag)}
                   <TagBadge {tag} compact />
                 {/each}

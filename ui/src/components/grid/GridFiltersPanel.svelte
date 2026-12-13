@@ -1,7 +1,10 @@
 <script>
-  let { mobile = false, showHeader = true } = $props();
+  let { mobile = false, showHeader = true, available = 0 } = $props();
 
   import { cn } from '$lib/core/utils.js';
+  import { loadWidth } from '$lib/core/width.js';
+  import { getZoom } from '$lib/core/zoomStore.svelte.js';
+  import ResizeHandle from '../common/ResizeHandle.svelte';
   import Input from '$lib/components/ui/input.svelte';
   import Checkbox from '$lib/components/ui/checkbox.svelte';
   import TagBadge from './TagBadge.svelte';
@@ -15,6 +18,16 @@
   import { UNTAGGED_FILTER_VALUE, clearAllGridFilters } from '$lib/grid/gridFilters.js';
   import { getGridStateMeta } from '$lib/grid/gridFilterOptions.js';
   import { Search, ChevronDown, Circle, Pause, Moon, Square, LoaderCircle } from '@lucide/svelte';
+
+  let preferred = $state(loadWidth('filters'));
+  let rem = $derived.by(() => {
+    getZoom();
+    return parseFloat(getComputedStyle(document.documentElement).fontSize);
+  });
+  // Reserve half the remaining space or 24rem for the toolbar when possible.
+  let space = $derived(available / rem);
+  let maximum = $derived(Math.max(11, Math.min(32, space / 2, space - 24)));
+  let width = $derived(Math.min(maximum, Math.max(11, preferred ?? 15)));
 
   const iconMap = {
     circle: Circle,
@@ -89,11 +102,8 @@
 </script>
 
 <div
-  class={cn(
-    'w-full',
-    !mobile &&
-      'lg:flex lg:w-60 lg:flex-shrink-0 lg:flex-col lg:border-r lg:border-border lg:bg-card'
-  )}
+  style:width={mobile ? undefined : `${width}rem`}
+  class={mobile ? 'w-full' : 'relative z-30 hidden min-h-0 shrink-0 flex-col bg-card lg:flex'}
 >
   <div class={cn('flex min-h-0 flex-col', !mobile && 'lg:flex-1')}>
     {#if showHeader}
@@ -297,4 +307,15 @@
       </section>
     </div>
   </div>
+  {#if !mobile}
+    <ResizeHandle
+      id="filters"
+      label="Filters panel width"
+      {width}
+      min={11}
+      max={maximum}
+      {rem}
+      onchange={value => (preferred = value)}
+    />
+  {/if}
 </div>
