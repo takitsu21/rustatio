@@ -823,7 +823,9 @@
     instanceActions.updateInstance(instanceId, {
       isRunning: false,
       updateInterval: null,
-      statusMessage: 'Stopped automatically - condition met',
+      statusMessage: stats.stop_condition_met
+        ? 'Stopped automatically - condition met'
+        : 'Ready to start a new session',
       statusType: 'success',
       statusIcon: null,
       cumulativeUploaded,
@@ -944,7 +946,7 @@
     return setInterval(async () => {
       const instance = getInstance(instanceId);
 
-      if (!instance || !instance.isRunning) {
+      if (!instance || !instance.isRunning || instance.manualStop) {
         devLog('log', 'Update skipped - not running');
         return;
       }
@@ -957,6 +959,8 @@
       try {
         await api.updateFaker(instanceId);
         const stats = await api.getStats(instanceId);
+        const current = getInstance(instanceId);
+        if (!current?.isRunning || current.manualStop) return;
 
         const updates = {
           stats,
@@ -997,7 +1001,7 @@
       async () => {
         const instance = getInstance(instanceId);
 
-        if (!instance || !instance.isRunning || instance.isPaused) {
+        if (!instance || !instance.isRunning || instance.isPaused || instance.manualStop) {
           return;
         }
 
@@ -1007,7 +1011,8 @@
               ? await api.updateStatsOnly(instanceId)
               : await api.getStats(instanceId);
 
-          if (stats && instance.isRunning) {
+          const current = getInstance(instanceId);
+          if (stats && current?.isRunning && !current.manualStop) {
             const updates = {
               stats,
               ...getStatusFromStats(stats),
@@ -1203,6 +1208,7 @@
 
       // Update instance status
       instanceActions.updateInstance($activeInstance.id, {
+        manualStop: null,
         isRunning: true,
         isPaused: false,
         statusMessage: 'Actively faking ratio...',
@@ -1238,8 +1244,11 @@
       return;
     }
 
+    const { id: instanceId, stats, manualStop } = $activeInstance;
+    if (manualStop === 'pending') return;
     try {
-      instanceActions.updateInstance($activeInstance.id, {
+      instanceActions.updateInstance(instanceId, {
+        manualStop: 'pending',
         statusMessage: 'Stopping faker...',
         statusType: 'running',
       });
@@ -1247,26 +1256,20 @@
       // Get final stats from backend before stopping to save cumulative totals
       let finalStats = null;
       try {
-        finalStats = await api.getStats($activeInstance.id);
+        finalStats = await api.getStats(instanceId);
       } catch (error) {
         console.warn('Failed to get final stats before stopping:', error);
-        finalStats = $activeInstance.stats; // Fallback to current stats
+        finalStats = stats;
       }
 
-      await api.stopFaker($activeInstance.id);
-
-      // Clear intervals
-      if ($activeInstance.updateInterval) {
-        clearInterval($activeInstance.updateInterval);
-      }
-      // Clear live stats if this instance owns it
-      if (sameId(activeLiveStatsInstanceId, $activeInstance.id)) {
-        stopLiveStats();
-      }
+      await api.stopFaker(instanceId);
+      clearInstanceIntervals(instanceId);
 
       // Save cumulative stats for next session
       const updates = {
+        manualStop: getInstance(instanceId)?.manualStop === 'pending' ? 'confirmed' : null,
         isRunning: false,
+        isPaused: false,
         updateInterval: null,
         statusMessage: 'Stopped successfully - Stats available for review',
         statusType: 'success',
@@ -1280,9 +1283,7 @@
       }
 
       // Update instance - keep stats visible for review
-      instanceActions.updateInstance($activeInstance.id, updates);
-
-      const instanceId = $activeInstance.id;
+      instanceActions.updateInstance(instanceId, updates);
       setTimeout(() => {
         // Only update status if the instance is not running
         const instance = $instances.find(i => sameId(i.id, instanceId));
@@ -1295,7 +1296,8 @@
         }
       }, 2000);
     } catch (error) {
-      instanceActions.updateInstance($activeInstance.id, {
+      instanceActions.updateInstance(instanceId, {
+        manualStop: null,
         statusMessage: 'Failed to stop: ' + error,
         statusType: 'error',
         statusIcon: null,

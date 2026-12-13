@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { mergeSummary } from './instanceSync.js';
+import { getInstanceState } from './status.js';
 
 function baseInstance(overrides = {}) {
   return {
@@ -134,6 +135,20 @@ test('mergeSummary treats idling instances as running', () => {
   assert.equal(next.stats.state, 'Running');
   assert.equal(next.stats.is_idling, true);
   assert.equal(next.stats.idling_reason, 'no_leechers');
+});
+
+test('late idle updates cannot undo a manual stop or block a new session', () => {
+  const idle = summary({ state: 'idle', isIdling: true, idlingReason: 'no_leechers' });
+  const pending = { ...mergeSummary(baseInstance(), idle), manualStop: 'pending' };
+  assert.equal(getInstanceState(pending), 'stopping');
+  assert.equal(mergeSummary(pending, idle), pending);
+
+  const stopped = baseInstance({ manualStop: 'confirmed' });
+  assert.equal(mergeSummary(stopped, idle), stopped);
+  assert.equal(mergeSummary(stopped, summary({ state: 'stopping' })), stopped);
+  const restarted = mergeSummary(stopped, summary({ state: 'running' }));
+  assert.equal(getInstanceState(restarted), 'running');
+  assert.equal(getInstanceState(mergeSummary(restarted, idle)), 'idle');
 });
 
 test('mergeSummary copies stop condition fields', () => {

@@ -90,6 +90,7 @@ export function getStatusFromStats(stats) {
  */
 export function getInstanceState(instance) {
   if (!instance) return 'stopped';
+  if (instance.manualStop === 'pending') return 'stopping';
   if (instance.isRunning) {
     if (instance.isPaused) return 'paused';
     if (instance.stats?.is_idling) return 'idle';

@@ -874,6 +874,10 @@ impl RatioFaker {
         log_info!("Stopping ratio faker");
 
         self.stats.state = FakerState::Stopping;
+        self.stats.is_idling = false;
+        self.stats.idling_reason = None;
+        self.stats.current_upload_rate = 0.0;
+        self.stats.current_download_rate = 0.0;
 
         Some(AnnouncePlan {
             tracker_client: Arc::clone(&self.tracker_client),
@@ -964,7 +968,10 @@ impl RatioFaker {
         let elapsed = now.duration_since(self.last_update);
         self.last_update = now;
 
-        if self.stats.tracker_error.is_some() {
+        // A scheduler tick can already be queued when a manual stop takes the lock.
+        if self.stats.tracker_error.is_some()
+            || matches!(self.stats.state, FakerState::Stopping | FakerState::Stopped)
+        {
             self.stats.current_upload_rate = 0.0;
             self.stats.current_download_rate = 0.0;
             return UpdateOutcome {
@@ -1800,7 +1807,9 @@ impl RatioFakerHandle {
     pub async fn stop(&self) -> Result<()> {
         let plan = {
             let mut guard = self.inner.lock().await;
-            guard.begin_stop()
+            let plan = guard.begin_stop();
+            self.stats_tx.send_replace(guard.stats_snapshot());
+            plan
         };
 
         if let Some(plan) = plan {
@@ -2665,7 +2674,7 @@ mod tests {
     }
 
     #[test]
-    fn stop_result_clears_current_rates() {
+    fn stopping_clears_rates_and_prevents_late_ticks_from_restoring_idle() -> Result<()> {
         let torrent = Arc::new(TorrentInfo {
             info_hash: [16u8; 20],
             announce: "https://tracker.test/announce".to_string(),
@@ -2682,11 +2691,17 @@ mod tests {
             files: Vec::new(),
         });
 
-        let faker = RatioFaker::new(torrent, FakerConfig::default(), None);
-        assert!(faker.is_ok());
-        let mut faker = faker.unwrap_or_else(|_| panic!("failed to create faker"));
-
+        let config = FakerConfig { idle_when_no_leechers: true, ..FakerConfig::default() };
+        let mut faker = RatioFaker::new(torrent, config, None)?;
         faker.stats.state = FakerState::Running;
+        faker.stats.announce_count = 1;
+        faker.tick(Instant::now());
+        assert!(faker.stats.is_idling);
+        assert!(faker.begin_stop().is_some());
+        faker.tick(Instant::now());
+        assert!(matches!(faker.stats.state, FakerState::Stopping));
+        assert!(!faker.stats.is_idling);
+        assert!(faker.stats.idling_reason.is_none());
         faker.stats.current_upload_rate = 42.0;
         faker.stats.current_download_rate = 24.0;
 
@@ -2697,5 +2712,8 @@ mod tests {
         assert!(matches!(faker.stats.state, FakerState::Stopped));
         assert_eq!(faker.stats.current_upload_rate, 0.0);
         assert_eq!(faker.stats.current_download_rate, 0.0);
+        faker.tick(Instant::now());
+        assert!(!faker.stats.is_idling);
+        Ok(())
     }
 }
