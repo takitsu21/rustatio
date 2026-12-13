@@ -16,7 +16,8 @@
 
   let state = $derived(getInstanceState(instance));
   let hasTorrent = $derived(Boolean(instance?.torrent));
-  let isRunning = $derived(Boolean(instance?.isRunning));
+  let stopping = $derived(state === 'stopping');
+  let isRunning = $derived(Boolean(instance?.isRunning) && !stopping);
   let isPaused = $derived(Boolean(instance?.isPaused));
   let name = $derived(instance?.torrent?.name || instance?.torrentPath || 'No torrent selected');
   let statusMessage = $derived(instance?.statusMessage || 'Select a torrent file to begin');
@@ -52,7 +53,7 @@
   <div class="ml-auto flex shrink-0 items-center gap-1">
     <Button
       onclick={startFaking}
-      disabled={isRunning || !hasTorrent}
+      disabled={isRunning || stopping || !hasTorrent}
       size="icon"
       variant="outline"
       class="h-6 w-6 text-stat-upload"
@@ -67,6 +68,7 @@
     {#if isPaused}
       <Button
         onclick={resumeFaking}
+        disabled={stopping}
         size="icon"
         variant="outline"
         class="h-6 w-6 text-stat-upload"

@@ -48,11 +48,17 @@ export function mergeSummary(instance, summary) {
   if (!summary) return instance;
 
   const state = summary.state?.toLowerCase();
+  // The stop response can arrive before earlier summaries on the event stream.
+  if (instance.manualStop === 'pending' && state !== 'stopped') return instance;
+  if (instance.manualStop === 'confirmed' && (state === 'idle' || state === 'stopping')) {
+    return instance;
+  }
   const isRunning =
     state === 'running' || state === 'starting' || state === 'paused' || state === 'idle';
   const isPaused = state === 'paused';
 
   const next = { ...instance, isRunning, isPaused };
+  if (instance.manualStop) next.manualStop = null;
 
   const trackerIssue = getTrackerIssue(summary);
   if (trackerIssue) {
@@ -106,6 +112,7 @@ export function mergeSummary(instance, summary) {
   next.completionPercent = summary.torrentCompletion;
 
   const unchanged =
+    instance.manualStop === next.manualStop &&
     instance.isRunning === next.isRunning &&
     instance.isPaused === next.isPaused &&
     instance.statusMessage === next.statusMessage &&
