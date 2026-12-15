@@ -270,12 +270,6 @@ impl AppConfig {
             config
         }
     }
-
-    /// Create an example config file content
-    pub fn example_toml() -> String {
-        let config = Self::default();
-        toml::to_string_pretty(&config).unwrap_or_default()
-    }
 }
 
 #[cfg(test)]
@@ -443,14 +437,6 @@ mod tests {
 
         set_env("HOME", current_home.as_deref());
         set_env("XDG_CONFIG_HOME", current_xdg.as_deref());
-        Ok(())
-    }
-
-    #[test]
-    fn test_example_toml_parses() -> Result<()> {
-        let text = AppConfig::example_toml();
-        let parsed: AppConfig = toml::from_str(&text).map_err(ConfigError::TomlError)?;
-        assert_eq!(parsed.client.default_port, 6881);
         Ok(())
     }
 

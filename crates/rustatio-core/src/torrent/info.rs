@@ -178,136 +178,38 @@ impl TorrentInfo {
         log_trace!("Parsing torrent data ({} bytes)", data.len());
 
         let value = bencode::parse(data)?;
-
-        let serde_bencode::value::Value::Dict(dict) = &value else {
-            log_error!("Invalid torrent: root is not a dictionary");
-            return Err(TorrentError::InvalidStructure("Root is not a dictionary".into()));
-        };
-
-        // Extract announce-list (optional)
-        let announce_list = parse_announce_list(dict);
-
-        let announce = parse_announce_url(dict, announce_list.as_ref())?;
-
-        // Extract info dictionary
-        let info_dict = dict
-            .get(b"info".as_ref())
-            .and_then(|v| match v {
-                serde_bencode::value::Value::Dict(d) => Some(d),
-                _ => None,
-            })
-            .ok_or_else(|| TorrentError::InvalidStructure("Missing info dictionary".into()))?;
-
-        // Calculate info_hash (SHA1 of bencoded info dict)
-        let info_hash = calculate_info_hash(data)?;
-
-        // Extract name
-        let name = bencode::get_string(info_dict, "name")?;
-
-        // Extract piece length
-        let piece_length = bencode::get_int(info_dict, "piece length")? as u64;
-
-        // Extract pieces length only (avoid cloning piece hash data)
-        let pieces_len = bencode::get_bytes_len(info_dict, "pieces")?;
-        let num_pieces = pieces_len / 20;
-
-        // Determine if single-file or multi-file
-        let (is_single_file, total_size, files, file_count) = if let Ok(length) =
-            bencode::get_int(info_dict, "length")
-        {
-            // Single file torrent
-            (
-                true,
-                length as u64,
-                vec![TorrentFile { path: vec![name.clone()], length: length as u64 }],
-                1,
-            )
-        } else if let Some(files_list) = info_dict.get(b"files".as_ref()).and_then(|v| match v {
-            serde_bencode::value::Value::List(l) => Some(l),
-            _ => None,
-        }) {
-            // Multi-file torrent
-            let mut files = Vec::new();
-            let mut total = 0u64;
-            let mut count = 0usize;
-
-            for file_val in files_list {
-                let serde_bencode::value::Value::Dict(file_dict) = file_val else {
-                    return Err(TorrentError::InvalidStructure("Invalid file entry".into()));
-                };
-
-                let length = bencode::get_int(file_dict, "length")? as u64;
-
-                let path = file_dict
-                    .get(b"path".as_ref())
-                    .and_then(|v| match v {
-                        serde_bencode::value::Value::List(l) => Some(l),
-                        _ => None,
-                    })
-                    .ok_or_else(|| TorrentError::InvalidStructure("Invalid file path".into()))?
-                    .iter()
-                    .filter_map(|p| match p {
-                        serde_bencode::value::Value::Bytes(b) => {
-                            Some(String::from_utf8_lossy(b).to_string())
-                        }
-                        _ => None,
-                    })
-                    .collect();
-
-                files.push(TorrentFile { path, length });
-                total += length;
-                count += 1;
-            }
-
-            (false, total, files, count)
-        } else {
-            return Err(TorrentError::InvalidStructure(
-                "Neither 'length' nor 'files' found in info dictionary".into(),
-            ));
-        };
-
-        // Extract optional fields
-        let creation_date = dict.get(b"creation date".as_ref()).and_then(|v| match v {
-            serde_bencode::value::Value::Int(i) => Some(*i),
-            _ => None,
-        });
-        let comment = dict.get(b"comment".as_ref()).and_then(|v| match v {
-            serde_bencode::value::Value::Bytes(b) => Some(String::from_utf8_lossy(b).to_string()),
-            _ => None,
-        });
-        let created_by = dict.get(b"created by".as_ref()).and_then(|v| match v {
-            serde_bencode::value::Value::Bytes(b) => Some(String::from_utf8_lossy(b).to_string()),
-            _ => None,
-        });
+        let parsed = ParsedTorrent::parse(data, &value)?;
+        let files =
+            parse_files(parsed.info, parsed.is_single_file, &parsed.name, parsed.total_size)?;
 
         log_debug!(
             "Parsed torrent: name='{}', size={} bytes, pieces={}, tracker={}",
-            name,
-            total_size,
-            num_pieces,
-            announce
+            parsed.name,
+            parsed.total_size,
+            parsed.num_pieces,
+            parsed.announce
         );
         log_trace!(
             "Info hash: {}",
-            info_hash.iter().fold(String::new(), |mut acc, b| {
+            parsed.info_hash.iter().fold(String::new(), |mut acc, b| {
                 let _ = write!(acc, "{b:02x}");
                 acc
             })
         );
 
         Ok(Self {
-            info_hash,
-            announce,
-            announce_list,
-            name,
-            total_size,
-            piece_length,
-            num_pieces,
-            creation_date,
-            comment,
-            created_by,
-            is_single_file,
-            file_count,
+            info_hash: parsed.info_hash,
+            announce: parsed.announce,
+            announce_list: parsed.announce_list,
+            name: parsed.name,
+            total_size: parsed.total_size,
+            piece_length: parsed.piece_length,
+            num_pieces: parsed.num_pieces,
+            creation_date: parsed.creation_date,
+            comment: parsed.comment,
+            created_by: parsed.created_by,
+            is_single_file: parsed.is_single_file,
+            file_count: parsed.file_count,
             files,
         })
     }
@@ -372,23 +274,35 @@ impl TorrentInfo {
     }
 }
 
-impl TorrentSummary {
-    /// Parse a torrent summary from raw bytes (skips file list allocation)
-    pub fn from_bytes(data: &[u8]) -> Result<Self> {
-        log_trace!("Parsing torrent summary ({} bytes)", data.len());
+struct ParsedTorrent<'a> {
+    info: &'a BencodeDict,
+    info_hash: [u8; 20],
+    announce: String,
+    announce_list: Option<Vec<Vec<String>>>,
+    name: String,
+    total_size: u64,
+    piece_length: u64,
+    num_pieces: usize,
+    creation_date: Option<i64>,
+    comment: Option<String>,
+    created_by: Option<String>,
+    is_single_file: bool,
+    file_count: usize,
+}
 
-        let value = bencode::parse(data)?;
-
-        let dict = Self::root_dict(&value)?;
+impl<'a> ParsedTorrent<'a> {
+    fn parse(data: &[u8], value: &'a serde_bencode::value::Value) -> Result<Self> {
+        let dict = TorrentSummary::root_dict(value)?;
         let announce_list = parse_announce_list(dict);
         let announce = parse_announce_url(dict, announce_list.as_ref())?;
-        let info_dict = Self::info_dict(dict)?;
+        let info = TorrentSummary::info_dict(dict)?;
         let info_hash = calculate_info_hash(data)?;
-        let (name, piece_length, num_pieces) = Self::basic_info(info_dict)?;
-        let (is_single_file, total_size, file_count) = Self::files_summary(info_dict)?;
-        let (creation_date, comment, created_by) = Self::optional_fields(dict);
+        let (name, piece_length, num_pieces) = TorrentSummary::basic_info(info)?;
+        let (is_single_file, total_size, file_count) = TorrentSummary::files_summary(info)?;
+        let (creation_date, comment, created_by) = TorrentSummary::optional_fields(dict);
 
         Ok(Self {
+            info,
             info_hash,
             announce,
             announce_list,
@@ -401,6 +315,79 @@ impl TorrentSummary {
             created_by,
             is_single_file,
             file_count,
+        })
+    }
+}
+
+fn parse_files(
+    info: &BencodeDict,
+    is_single_file: bool,
+    name: &str,
+    total_size: u64,
+) -> Result<Vec<TorrentFile>> {
+    if is_single_file {
+        return Ok(vec![TorrentFile { path: vec![name.to_string()], length: total_size }]);
+    }
+
+    let Some(files_list) = info.get(b"files".as_ref()).and_then(|value| match value {
+        serde_bencode::value::Value::List(list) => Some(list),
+        _ => None,
+    }) else {
+        return Err(TorrentError::InvalidStructure(
+            "Neither 'length' nor 'files' found in info dictionary".into(),
+        ));
+    };
+
+    let mut files = Vec::with_capacity(files_list.len());
+    for file_val in files_list {
+        let serde_bencode::value::Value::Dict(file_dict) = file_val else {
+            return Err(TorrentError::InvalidStructure("Invalid file entry".into()));
+        };
+
+        let length = bencode::get_int(file_dict, "length")? as u64;
+        let path = file_dict
+            .get(b"path".as_ref())
+            .and_then(|value| match value {
+                serde_bencode::value::Value::List(list) => Some(list),
+                _ => None,
+            })
+            .ok_or_else(|| TorrentError::InvalidStructure("Invalid file path".into()))?
+            .iter()
+            .filter_map(|part| match part {
+                serde_bencode::value::Value::Bytes(bytes) => {
+                    Some(String::from_utf8_lossy(bytes).to_string())
+                }
+                _ => None,
+            })
+            .collect();
+
+        files.push(TorrentFile { path, length });
+    }
+
+    Ok(files)
+}
+
+impl TorrentSummary {
+    /// Parse a torrent summary from raw bytes (skips file list allocation)
+    pub fn from_bytes(data: &[u8]) -> Result<Self> {
+        log_trace!("Parsing torrent summary ({} bytes)", data.len());
+
+        let value = bencode::parse(data)?;
+        let parsed = ParsedTorrent::parse(data, &value)?;
+
+        Ok(Self {
+            info_hash: parsed.info_hash,
+            announce: parsed.announce,
+            announce_list: parsed.announce_list,
+            name: parsed.name,
+            total_size: parsed.total_size,
+            piece_length: parsed.piece_length,
+            num_pieces: parsed.num_pieces,
+            creation_date: parsed.creation_date,
+            comment: parsed.comment,
+            created_by: parsed.created_by,
+            is_single_file: parsed.is_single_file,
+            file_count: parsed.file_count,
         })
     }
 
@@ -496,36 +483,81 @@ impl TorrentSummary {
     }
 }
 
-/// Calculate the SHA1 `info_hash` from torrent bytes
-fn calculate_info_hash(torrent_data: &[u8]) -> Result<[u8; 20]> {
-    // Parse the torrent to find the info dictionary
-    let value = bencode::parse(torrent_data)?;
-    let serde_bencode::value::Value::Dict(_dict) = &value else {
+fn missing_info_error() -> TorrentError {
+    TorrentError::InvalidStructure("Could not find info dictionary".into())
+}
+
+fn parse_bencode_bytes(data: &[u8], start: usize) -> Option<(&[u8], usize)> {
+    let rest = data.get(start..)?;
+    let colon = rest.iter().position(|&byte| byte == b':')?;
+    let length_text = std::str::from_utf8(&rest[..colon]).ok()?;
+    if length_text.is_empty() || !length_text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let length: usize = length_text.parse().ok()?;
+    let value_start = start + colon + 1;
+    let end = value_start.checked_add(length)?;
+    let value = data.get(value_start..end)?;
+    Some((value, end))
+}
+
+fn skip_bencode_value(data: &[u8], start: usize) -> Option<usize> {
+    match *data.get(start)? {
+        b'i' => {
+            let end = data.get(start + 1..)?.iter().position(|&byte| byte == b'e')?;
+            Some(start + 1 + end + 1)
+        }
+        b'l' => {
+            let mut cursor = start + 1;
+            loop {
+                if *data.get(cursor)? == b'e' {
+                    return Some(cursor + 1);
+                }
+                cursor = skip_bencode_value(data, cursor)?;
+            }
+        }
+        b'd' => {
+            let mut cursor = start + 1;
+            loop {
+                if *data.get(cursor)? == b'e' {
+                    return Some(cursor + 1);
+                }
+                let (_, next) = parse_bencode_bytes(data, cursor)?;
+                cursor = skip_bencode_value(data, next)?;
+            }
+        }
+        b'0'..=b'9' => {
+            let (_, end) = parse_bencode_bytes(data, start)?;
+            Some(end)
+        }
+        _ => None,
+    }
+}
+
+fn raw_info_bytes(data: &[u8]) -> Result<&[u8]> {
+    if data.first() != Some(&b'd') {
         return Err(TorrentError::InvalidStructure("Root is not a dictionary".into()));
-    };
+    }
 
-    // We need to find the raw bytes of the info dictionary in the original data
-    // This is a bit tricky because we need the exact bencoded representation
+    let mut cursor = 1;
+    loop {
+        if data.get(cursor) == Some(&b'e') || data.get(cursor).is_none() {
+            return Err(missing_info_error());
+        }
+        let (key, next) = parse_bencode_bytes(data, cursor).ok_or_else(missing_info_error)?;
+        let start = next;
+        cursor = skip_bencode_value(data, start).ok_or_else(missing_info_error)?;
+        if key == b"info" {
+            return Ok(&data[start..cursor]);
+        }
+    }
+}
 
-    // Find "4:info" in the data to locate the info dict
-    let info_marker = b"4:info";
-    let info_start = torrent_data
-        .windows(info_marker.len())
-        .position(|window| window == info_marker)
-        .ok_or_else(|| TorrentError::InvalidStructure("Could not find info dictionary".into()))?
-        + info_marker.len();
-
-    // Parse just the info dictionary to get its bencoded representation
-    let info_value =
-        serde_bencode::from_bytes::<serde_bencode::value::Value>(&torrent_data[info_start..])
-            .map_err(|e| BencodeError::ParseError(e.to_string()))?;
-
-    let info_bytes = serde_bencode::to_bytes(&info_value)
-        .map_err(|e| BencodeError::ParseError(e.to_string()))?;
-
-    // Calculate SHA1
+/// Calculate the SHA1 `info_hash` from raw torrent bytes
+fn calculate_info_hash(torrent_data: &[u8]) -> Result<[u8; 20]> {
+    let info_bytes = raw_info_bytes(torrent_data)?;
     let mut hasher = Sha1::new();
-    hasher.update(&info_bytes);
+    hasher.update(info_bytes);
     let result = hasher.finalize();
 
     let mut hash = [0u8; 20];
@@ -984,6 +1016,27 @@ mod tests {
         let res = info_hash(&data);
 
         assert!(matches!(res, Err(TorrentError::InvalidStructure(_))));
+        Ok(())
+    }
+
+    #[test]
+    fn info_hash_uses_raw_info_bytes_not_reencoded_dict() -> Result<()> {
+        let data = b"d8:announce7:x4:info4:infod4:name8:file.txt6:lengthi123e12:piece lengthi16384e6:pieces20:01234567890123456789ee";
+        let raw_info =
+            b"d4:name8:file.txt6:lengthi123e12:piece lengthi16384e6:pieces20:01234567890123456789e";
+
+        let mut hasher = Sha1::new();
+        hasher.update(raw_info);
+        let digest = hasher.finalize();
+        let mut expected = [0u8; 20];
+        expected.copy_from_slice(&digest);
+
+        let torrent = TorrentInfo::from_bytes(data)?;
+        let summary = TorrentSummary::from_bytes(data)?;
+
+        assert_eq!(torrent.info_hash, expected);
+        assert_eq!(summary.info_hash, expected);
+        assert_eq!(torrent.name, "file.txt");
         Ok(())
     }
 }

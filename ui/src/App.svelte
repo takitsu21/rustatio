@@ -25,6 +25,10 @@
   import { getPausedStatus, getRunningStatus, getStatusFromStats } from './lib/core/status.js';
   import { sameId } from './lib/core/utils.js';
   import { createVisibilityCheck, statsMode } from './lib/core/viewMode.js';
+  import { devLog } from './lib/core/devLog.js';
+  import { formatBytes as formatBytesBase } from './lib/core/format.js';
+  import { getForwardedPort, isNetworkConfigured } from './lib/core/network.js';
+  import { getVpnPortSyncEnabled } from './components/common/vpnPortSync.js';
 
   // Import components
   import Header from './components/layout/Header.svelte';
@@ -107,25 +111,6 @@
 
   // Settings dialog
   let showSettings = $state(false);
-
-  // Development logging helper - only logs in development mode
-  function devLog(level, ...args) {
-    if (import.meta.env.DEV) {
-      console[level](...args);
-    }
-  }
-
-  function getForwardedPort(status) {
-    return status?.forwarded_port ?? status?.forwardedPort ?? null;
-  }
-
-  function isNetworkConfigured(status) {
-    return status?.configured !== false;
-  }
-
-  function getVpnPortSyncEnabled(status) {
-    return isNetworkConfigured(status) && (status?.vpn_port_sync_enabled ?? true);
-  }
 
   // Store cleanup functions
   let unsubActiveInstance = null;
@@ -986,6 +971,29 @@
   // Polling Intervals
   // =============================================================================
 
+  function applyStatsUpdate(
+    instanceId,
+    stats,
+    { includeStatus = true, includeCompletion = true } = {}
+  ) {
+    const updates = { stats };
+
+    if (includeStatus) {
+      Object.assign(updates, getStatusFromStats(stats));
+    }
+
+    if (includeCompletion && stats.torrent_completion !== undefined) {
+      updates.completionPercent = stats.torrent_completion;
+    }
+
+    // Sync backend's effective ratio to frontend
+    if (stats.effective_stop_at_ratio != null) {
+      updates.effectiveStopAtRatio = stats.effective_stop_at_ratio;
+    }
+
+    instanceActions.updateInstance(instanceId, updates);
+  }
+
   // Create tracker announce interval. Only WASM calls this; desktop and
   // server advance fakers in their backend schedulers.
   function createTrackerAnnounceInterval(instanceId, intervalMs) {
@@ -1008,21 +1016,7 @@
         const current = getInstance(instanceId);
         if (!current?.isRunning || current.manualStop) return;
 
-        const updates = {
-          stats,
-          ...getStatusFromStats(stats),
-        };
-
-        if (stats.torrent_completion !== undefined) {
-          updates.completionPercent = stats.torrent_completion;
-        }
-
-        // Sync backend's effective ratio to frontend
-        if (stats.effective_stop_at_ratio != null) {
-          updates.effectiveStopAtRatio = stats.effective_stop_at_ratio;
-        }
-
-        instanceActions.updateInstance(instanceId, updates);
+        applyStatsUpdate(instanceId, stats);
 
         if (await handlePostStopDelete(instanceId, stats)) {
           return;
@@ -1059,21 +1053,7 @@
 
           const current = getInstance(instanceId);
           if (stats && current?.isRunning && !current.manualStop) {
-            const updates = {
-              stats,
-              ...getStatusFromStats(stats),
-            };
-
-            if (stats.torrent_completion !== undefined) {
-              updates.completionPercent = stats.torrent_completion;
-            }
-
-            // Sync backend's effective ratio to frontend
-            if (stats.effective_stop_at_ratio != null) {
-              updates.effectiveStopAtRatio = stats.effective_stop_at_ratio;
-            }
-
-            instanceActions.updateInstance(instanceId, updates);
+            applyStatsUpdate(instanceId, stats);
 
             if (await handlePostStopDelete(instanceId, stats)) {
               return;
@@ -1270,12 +1250,10 @@
 
       // Get initial stats
       const initialStats = await api.getStats($activeInstance.id);
-      const initialUpdates = { stats: initialStats };
-      // Sync backend's effective ratio to frontend on start
-      if (initialStats.effective_stop_at_ratio != null) {
-        initialUpdates.effectiveStopAtRatio = initialStats.effective_stop_at_ratio;
-      }
-      instanceActions.updateInstance($activeInstance.id, initialUpdates);
+      applyStatsUpdate($activeInstance.id, initialStats, {
+        includeStatus: false,
+        includeCompletion: false,
+      });
     } catch (error) {
       instanceActions.updateInstance($activeInstance.id, {
         statusMessage: 'Failed to start: ' + error,
@@ -1598,13 +1576,9 @@
     }
   }
 
-  // Format bytes
+  // Format bytes (two decimal places for the detail view)
   function formatBytes(bytes) {
-    if (bytes === 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+    return formatBytesBase(bytes, 2);
   }
 
   // Format duration

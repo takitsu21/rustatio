@@ -15,9 +15,11 @@ schemars = "1"
 base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 nanoid = "0.5"
+async-trait = "0.1"
 
 [dev-dependencies]
 tempfile = "=3.27.0"
+tokio = { version = "1.48", features = ["macros", "rt", "sync"] }
 
 [lints]
 workspace = true

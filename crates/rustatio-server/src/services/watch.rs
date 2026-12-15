@@ -1,80 +1,14 @@
 use crate::services::lifecycle::InstanceLifecycle;
-use crate::services::persistence::InstanceSource;
 use crate::services::state::AppState;
+use crate::util::env::{env_bool, parse_bool};
 use rustatio_watch::{
-    EngineConfig, InstanceSource as WatchSource, InstanceState, NewInstance, WatchEngine,
+    EngineConfig, InstanceSource, InstanceState, NewInstance, WatchEngine,
     WatchService as EngineWatchService,
 };
-use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Arc;
-use utoipa::ToSchema;
 
-fn env_bool(name: &str, default: bool) -> bool {
-    std::env::var(name).map_or(default, |v| v.eq_ignore_ascii_case("true") || v == "1")
-}
-
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct WatchStatus {
-    pub enabled: bool,
-    pub watch_dir: String,
-    pub auto_start: bool,
-    pub file_count: usize,
-    pub loaded_count: usize,
-}
-
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct WatchedFile {
-    pub filename: String,
-    pub path: String,
-    pub status: WatchedFileStatus,
-    pub info_hash: Option<String>,
-    pub name: Option<String>,
-    pub size: u64,
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq, Eq, ToSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum WatchedFileStatus {
-    Pending,
-    Loaded,
-    Invalid,
-}
-
-impl From<rustatio_watch::WatchStatus> for WatchStatus {
-    fn from(status: rustatio_watch::WatchStatus) -> Self {
-        Self {
-            enabled: status.enabled,
-            watch_dir: status.watch_dir,
-            auto_start: status.auto_start,
-            file_count: status.file_count,
-            loaded_count: status.loaded_count,
-        }
-    }
-}
-
-impl From<rustatio_watch::WatchedFileStatus> for WatchedFileStatus {
-    fn from(status: rustatio_watch::WatchedFileStatus) -> Self {
-        match status {
-            rustatio_watch::WatchedFileStatus::Pending => Self::Pending,
-            rustatio_watch::WatchedFileStatus::Loaded => Self::Loaded,
-            rustatio_watch::WatchedFileStatus::Invalid => Self::Invalid,
-        }
-    }
-}
-
-impl From<rustatio_watch::WatchedFile> for WatchedFile {
-    fn from(file: rustatio_watch::WatchedFile) -> Self {
-        Self {
-            filename: file.filename,
-            path: file.path,
-            status: file.status.into(),
-            info_hash: file.info_hash,
-            name: file.name,
-            size: file.size,
-        }
-    }
-}
+pub use rustatio_watch::{WatchStatus, WatchedFile, WatchedFileStatus};
 
 #[derive(Debug, Clone)]
 pub struct WatchConfig {
@@ -84,7 +18,7 @@ pub struct WatchConfig {
     pub max_depth: u32,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WatchDisabledReason {
     ExplicitlyDisabled,
     DirectoryNotFound,
@@ -110,21 +44,12 @@ impl WatchConfig {
             }
         };
 
-        let (enabled, disabled_reason) = std::env::var("WATCH_ENABLED").map_or_else(
-            |_| auto_detect(),
-            |val| {
-                let val_lower = val.to_lowercase();
-                if val_lower == "false" || val == "0" {
-                    (false, Some(WatchDisabledReason::ExplicitlyDisabled))
-                } else if val_lower == "true" || val == "1" {
-                    (true, None)
-                } else if val.is_empty() {
-                    auto_detect()
-                } else {
-                    (true, None)
-                }
-            },
-        );
+        let (enabled, disabled_reason) = match std::env::var("WATCH_ENABLED") {
+            Err(_) => auto_detect(),
+            Ok(value) if value.trim().is_empty() => auto_detect(),
+            Ok(value) if parse_bool(&value) => (true, None),
+            Ok(_) => (false, Some(WatchDisabledReason::ExplicitlyDisabled)),
+        };
 
         (Self { watch_dir: watch_path, auto_start, enabled, max_depth }, disabled_reason)
     }
@@ -149,20 +74,9 @@ impl WatchEngine for ServerWatchEngine {
             .map(|inst| InstanceState {
                 id: inst.id,
                 info_hash: inst.torrent.info_hash,
-                source: match inst.source {
-                    InstanceSource::Manual => WatchSource::Manual,
-                    InstanceSource::WatchFolder => WatchSource::WatchFolder,
-                },
-                state: match inst.stats.state {
-                    rustatio_core::FakerState::Paused => "paused",
-                    _ if inst.stats.is_idling => "idle",
-                    rustatio_core::FakerState::Idle => "idle",
-                    rustatio_core::FakerState::Starting => "starting",
-                    rustatio_core::FakerState::Running => "running",
-                    rustatio_core::FakerState::Stopping => "stopping",
-                    rustatio_core::FakerState::Stopped => "stopped",
-                }
-                .to_string(),
+                source: inst.source,
+                state: rustatio_core::faker_state_label(inst.stats.state, inst.stats.is_idling)
+                    .to_string(),
                 name: inst.torrent.name.clone(),
             })
             .collect()
@@ -187,32 +101,20 @@ impl WatchEngine for ServerWatchEngine {
         self.state.delete_instance_by_info_hash(info_hash).await
     }
 
-    async fn find_instance_by_info_hash(&self, info_hash: &[u8; 20]) -> Option<String> {
-        self.state.find_instance_by_info_hash(info_hash).await
-    }
-
     async fn update_instance_source_by_info_hash(
         &self,
         info_hash: &[u8; 20],
-        source: WatchSource,
+        source: InstanceSource,
     ) -> Result<(), String> {
-        let mapped = match source {
-            WatchSource::Manual => InstanceSource::Manual,
-            WatchSource::WatchFolder => InstanceSource::WatchFolder,
-        };
-        self.state.update_instance_source_by_info_hash(info_hash, mapped).await
+        self.state.update_instance_source_by_info_hash(info_hash, source).await
     }
 
     async fn update_instance_sources_by_info_hash(
         &self,
         info_hashes: &[[u8; 20]],
-        source: WatchSource,
+        source: InstanceSource,
     ) -> Result<(), String> {
-        let mapped = match source {
-            WatchSource::Manual => InstanceSource::Manual,
-            WatchSource::WatchFolder => InstanceSource::WatchFolder,
-        };
-        self.state.update_instance_sources_by_info_hash(info_hashes, mapped).await
+        self.state.update_instance_sources_by_info_hash(info_hashes, source).await
     }
 
     async fn default_config(&self) -> Option<rustatio_core::FakerConfig> {
@@ -224,78 +126,73 @@ impl WatchEngine for ServerWatchEngine {
     }
 }
 
-pub struct WatchServiceWrapper {
-    inner: EngineWatchService<ServerWatchEngine>,
-}
+pub type WatchService = EngineWatchService<ServerWatchEngine>;
 
-impl WatchServiceWrapper {
-    pub fn new(config: WatchConfig, state: AppState) -> Self {
-        let engine = Arc::new(ServerWatchEngine::new(state));
-        let inner = EngineWatchService::new(
-            EngineConfig {
-                watch_dir: config.watch_dir,
-                auto_start: config.auto_start,
-                enabled: config.enabled,
-                max_depth: config.max_depth,
-            },
-            engine,
-        );
-        Self { inner }
-    }
-
-    pub fn config(&self) -> WatchConfig {
-        let config = self.inner.config();
-        WatchConfig {
+pub fn new_watch_service(config: WatchConfig, state: AppState) -> WatchService {
+    let engine = Arc::new(ServerWatchEngine::new(state));
+    EngineWatchService::new(
+        EngineConfig {
             watch_dir: config.watch_dir,
             auto_start: config.auto_start,
             enabled: config.enabled,
             max_depth: config.max_depth,
-        }
-    }
-
-    pub fn set_max_depth(&mut self, depth: u32) {
-        self.inner.set_max_depth(depth);
-    }
-
-    pub fn set_auto_start(&mut self, enabled: bool) {
-        self.inner.set_auto_start(enabled);
-    }
-
-    pub fn start(&mut self) -> Result<(), String> {
-        self.inner.start()
-    }
-
-    pub fn resume(&mut self) -> Result<(), String> {
-        self.inner.resume()
-    }
-
-    pub async fn stop(&mut self) {
-        self.inner.stop().await;
-    }
-
-    pub async fn get_status(&self) -> WatchStatus {
-        self.inner.get_status().await.into()
-    }
-
-    pub async fn list_files(&self) -> Vec<WatchedFile> {
-        self.inner.list_files().await.into_iter().map(Into::into).collect()
-    }
-
-    pub async fn reload_file(&self, filename: &str) -> Result<(), String> {
-        self.inner.reload_file(filename).await
-    }
-
-    pub async fn reload_all(&self) -> Result<u32, String> {
-        self.inner.reload_all().await
-    }
-
-    pub async fn delete_file(&self, filename: &str) -> Result<(), String> {
-        self.inner.delete_file(filename).await
-    }
-
-    pub async fn remove_info_hash(&self, info_hash: &[u8; 20]) {
-        self.inner.remove_info_hash(info_hash).await;
-    }
+        },
+        engine,
+    )
 }
 
-pub type WatchService = WatchServiceWrapper;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Mutex, OnceLock};
+
+    fn env_lock() -> &'static Mutex<()> {
+        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+        LOCK.get_or_init(|| Mutex::new(()))
+    }
+
+    #[test]
+    fn watch_enabled_preserves_flag_and_auto_detect_semantics() -> anyhow::Result<()> {
+        let guard = env_lock().lock();
+        assert!(guard.is_ok(), "failed to acquire env mutex");
+        let previous_enabled = std::env::var("WATCH_ENABLED").ok();
+        let previous_dir = std::env::var("WATCH_DIR").ok();
+        let temp = tempfile::tempdir()?;
+        std::env::set_var("WATCH_DIR", temp.path());
+
+        std::env::set_var("WATCH_ENABLED", "off");
+        let (config, reason) = WatchConfig::from_env();
+        assert!(!config.enabled);
+        assert_eq!(reason, Some(WatchDisabledReason::ExplicitlyDisabled));
+
+        std::env::set_var("WATCH_ENABLED", "0");
+        let (config, reason) = WatchConfig::from_env();
+        assert!(!config.enabled);
+        assert_eq!(reason, Some(WatchDisabledReason::ExplicitlyDisabled));
+
+        std::env::set_var("WATCH_ENABLED", "");
+        let (config, reason) = WatchConfig::from_env();
+        assert!(config.enabled);
+        assert_eq!(reason, None);
+
+        std::env::set_var("WATCH_ENABLED", "YES");
+        let (config, reason) = WatchConfig::from_env();
+        assert!(config.enabled);
+        assert_eq!(reason, None);
+
+        std::env::set_var("WATCH_ENABLED", "unexpected");
+        let (config, reason) = WatchConfig::from_env();
+        assert!(!config.enabled);
+        assert_eq!(reason, Some(WatchDisabledReason::ExplicitlyDisabled));
+
+        match previous_enabled {
+            Some(value) => std::env::set_var("WATCH_ENABLED", value),
+            None => std::env::remove_var("WATCH_ENABLED"),
+        }
+        match previous_dir {
+            Some(value) => std::env::set_var("WATCH_DIR", value),
+            None => std::env::remove_var("WATCH_DIR"),
+        }
+        Ok(())
+    }
+}

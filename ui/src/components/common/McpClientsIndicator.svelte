@@ -1,16 +1,27 @@
 <script>
   import { onMount } from 'svelte';
   import { PlugZap } from '@lucide/svelte';
-  import { api, getRunMode } from '$lib/api.js';
   import { isClientActive } from '$lib/mcp.js';
+  import {
+    getMcpNow,
+    getMcpState,
+    isMcpDesktop,
+    isMcpSupported,
+    refreshMcpStatus,
+    subscribeMcpPolling,
+  } from './mcpStatus.svelte.js';
 
-  const isDesktop = getRunMode() === 'desktop';
-  const supported = getRunMode() !== 'wasm';
+  const isDesktop = isMcpDesktop();
+  const supported = isMcpSupported();
 
-  let enabled = $state(false);
-  let running = $state(false);
-  let clients = $state([]);
-  let now = $state(Date.now());
+  const state = $derived(getMcpState());
+  const now = $derived(getMcpNow());
+  const enabled = $derived(Boolean(state?.enabled));
+  const running = $derived(Boolean(isDesktop ? state?.status?.running : state?.running));
+  const clients = $derived.by(() => {
+    const connected = isDesktop ? state?.status?.clients : state?.clients;
+    return Array.isArray(connected) ? connected : [];
+  });
   const active = $derived(clients.filter(client => isClientActive(client.lastSeen, now)));
 
   const label = $derived.by(() => {
@@ -27,28 +38,10 @@
       .join(', ')}`;
   });
 
-  async function refresh() {
-    if (!supported) return;
-
-    try {
-      const state = await api.getMcpStatus();
-      enabled = Boolean(state?.enabled);
-      running = Boolean(isDesktop ? state?.status?.running : state?.running);
-      const connected = isDesktop ? state?.status?.clients : state?.clients;
-      clients = Array.isArray(connected) ? connected : [];
-    } catch {
-      // The indicator is informational; keep the last known state.
-    } finally {
-      now = Date.now();
-    }
-  }
-
   onMount(() => {
     if (!supported) return;
-
-    refresh();
-    const timer = setInterval(refresh, 5000);
-    return () => clearInterval(timer);
+    refreshMcpStatus();
+    return subscribeMcpPolling();
   });
 </script>
 

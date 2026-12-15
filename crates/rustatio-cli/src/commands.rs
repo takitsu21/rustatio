@@ -119,7 +119,6 @@ pub async fn run(cli: Cli) -> Result<()> {
                 target_download,
                 progressive_duration,
                 post_stop_action,
-                json_mode: json,
                 stats_interval: interval,
                 save_session: save_session && !no_save_session,
                 info_hash: info_hash.clone(),
@@ -127,11 +126,7 @@ pub async fn run(cli: Cli) -> Result<()> {
                 torrent_size: torrent_info.total_size,
             };
 
-            if json {
-                runner::run_json_mode(config).await?;
-            } else {
-                tui::run_tui_mode(config).await?;
-            }
+            launch(config, torrent_info, json).await?;
         }
 
         Commands::Resume {
@@ -197,6 +192,7 @@ pub async fn run(cli: Cli) -> Result<()> {
                 _ => cli::ClientArg::Qbittorrent,
             };
 
+            let torrent_info = runner::load_torrent(&torrent_path)?;
             let config = RunnerConfig {
                 torrent_path,
                 client,
@@ -209,32 +205,15 @@ pub async fn run(cli: Cli) -> Result<()> {
                 initial_downloaded: session.downloaded,
                 stop_ratio: stop_ratio.or(session.stop_at_ratio),
                 stop_uploaded: stop_uploaded.or(session.stop_at_uploaded_gb),
-                stop_downloaded: None,
-                stop_time: None,
-                idle_when_no_leechers: false,
-                idle_when_no_seeders: false,
-                post_stop_action: cli::PostStopActionArg::Idle,
-                no_randomize: false,
-                random_range: 20.0,
-                randomize_ratio: false,
-                random_ratio_range: 10.0,
-                progressive: false,
-                target_upload: None,
-                target_download: None,
-                progressive_duration: 1.0,
-                json_mode: json,
                 stats_interval: interval,
                 save_session: !no_save_session,
                 info_hash: session.info_hash.clone(),
                 torrent_name: session.torrent_name.clone(),
                 torrent_size: session.torrent_size,
+                ..RunnerConfig::default()
             };
 
-            if json {
-                runner::run_json_mode(config).await?;
-            } else {
-                tui::run_tui_mode(config).await?;
-            }
+            launch(config, torrent_info, json).await?;
         }
 
         Commands::Info { torrent, json } => {
@@ -468,6 +447,19 @@ pub async fn run(cli: Cli) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Dispatch a configured run to the requested output mode.
+async fn launch(
+    config: RunnerConfig,
+    torrent: rustatio_core::TorrentInfo,
+    json: bool,
+) -> Result<()> {
+    if json {
+        runner::run_json_mode(config, torrent).await
+    } else {
+        tui::run_tui_mode(config, torrent).await
+    }
 }
 
 /// Load configuration from file or use defaults

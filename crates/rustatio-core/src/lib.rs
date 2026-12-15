@@ -5,6 +5,8 @@ pub mod logger;
 pub mod mcp;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod peer_listener;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod persistence;
 pub mod protocol;
 pub mod proxy;
 pub mod torrent;
@@ -17,7 +19,9 @@ pub use config::{AppConfig, ClientSettings, ConfigError, FakerSettings, UiSettin
 #[cfg(not(target_arch = "wasm32"))]
 pub use faker::RatioFakerHandle;
 pub use faker::{
-    FakerConfig, FakerError, FakerState, FakerStats, PostStopAction, PresetSettings, RatioFaker,
+    apply_runtime_stats, faker_state_label, should_retry_tracker, source_label, stats_dirty,
+    tracker_error_is_retryable, FakerConfig, FakerError, FakerState, FakerStats, PostStopAction,
+    PresetSettings, RatioFaker, TRACKER_NOT_FOUND, TRACKER_UNAVAILABLE,
 };
 pub use grid::{primary_tracker_host, GridImportSettings, GridMode, InstanceSummary};
 pub use mcp::{InstancePatch, PatchError};
@@ -26,8 +30,8 @@ pub use peer_listener::{PeerCatalog, PeerListenerService, PeerListenerStatus, Pe
 pub use proxy::ProxySettings;
 pub use torrent::{
     CachedCatalog, CatalogCache, CatalogError, ClientCatalog, ClientConfig, ClientInfo, ClientType,
-    HttpVersion, TorrentError, TorrentFile, TorrentInfo, TorrentSummary, CACHE_TTL_SECS,
-    CATALOG_SCHEMA, DEFAULT_CATALOG_URL,
+    TorrentError, TorrentFile, TorrentInfo, TorrentSummary, CACHE_TTL_SECS, CATALOG_SCHEMA,
+    DEFAULT_CATALOG_URL,
 };
 #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
 pub use torrent::{CatalogService, CatalogStatus};

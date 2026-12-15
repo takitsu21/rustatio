@@ -96,6 +96,52 @@ export function createBulkEditState(instances = []) {
   };
 }
 
+const SECTION_KEYS = {
+  client: ['selectedClient', 'selectedClientVersion', 'port', 'vpnPortSync'],
+  rates: ['uploadRate', 'downloadRate'],
+  initial: ['completionPercent'],
+  timing: ['updateIntervalSeconds', 'scrapeInterval'],
+  randomization: ['randomizeRates', 'randomRangePercent'],
+  progressive: [
+    'progressiveRatesEnabled',
+    'targetUploadRate',
+    'targetDownloadRate',
+    'progressiveDurationHours',
+  ],
+  stopConditions: [
+    'stopAtRatioEnabled',
+    'stopAtRatio',
+    'randomizeRatio',
+    'randomRatioRangePercent',
+    'stopAtUploadedEnabled',
+    'stopAtUploadedGB',
+    'stopAtDownloadedEnabled',
+    'stopAtDownloadedGB',
+    'stopAtSeedTimeEnabled',
+    'stopAtSeedTimeHours',
+    'idleWhenNoLeechers',
+    'idleWhenNoSeeders',
+    'postStopAction',
+  ],
+};
+
+const RATIO_KEYS = [
+  'stopAtRatioEnabled',
+  'stopAtRatio',
+  'randomizeRatio',
+  'randomRatioRangePercent',
+];
+
+function pickDefined(settings, keys) {
+  const picked = {};
+  for (const key of keys) {
+    if (settings[key] != null) {
+      picked[key] = settings[key];
+    }
+  }
+  return picked;
+}
+
 export function applyPresetToBulkState(state, preset) {
   if (!preset?.settings) {
     return state;
@@ -105,140 +151,20 @@ export function applyPresetToBulkState(state, preset) {
   const next = cloneBulkEditState(state);
   next.selectedPresetId = preset.id || '';
 
-  if (
-    settings.selectedClient != null ||
-    settings.selectedClientVersion != null ||
-    settings.port != null ||
-    settings.vpnPortSync != null
-  ) {
-    next.sections.client.apply = true;
-    next.sections.client.value = {
-      ...next.sections.client.value,
-      ...(settings.selectedClient != null ? { selectedClient: settings.selectedClient } : {}),
-      ...(settings.selectedClientVersion != null
-        ? { selectedClientVersion: settings.selectedClientVersion }
-        : {}),
-      ...(settings.port != null ? { port: settings.port } : {}),
-      ...(settings.vpnPortSync != null ? { vpnPortSync: settings.vpnPortSync } : {}),
-    };
-  }
+  for (const [sectionName, keys] of Object.entries(SECTION_KEYS)) {
+    const picked = pickDefined(settings, keys);
+    if (Object.keys(picked).length === 0) {
+      continue;
+    }
+    if (sectionName === 'stopConditions' && RATIO_KEYS.some(key => picked[key] !== undefined)) {
+      picked.effectiveStopAtRatio = null;
+    }
 
-  if (settings.uploadRate != null || settings.downloadRate != null) {
-    next.sections.rates.apply = true;
-    next.sections.rates.value = {
-      ...next.sections.rates.value,
-      ...(settings.uploadRate != null ? { uploadRate: settings.uploadRate } : {}),
-      ...(settings.downloadRate != null ? { downloadRate: settings.downloadRate } : {}),
-    };
-  }
-
-  if (settings.completionPercent != null) {
-    next.sections.initial.apply = true;
-    next.sections.initial.value = {
-      ...next.sections.initial.value,
-      completionPercent: settings.completionPercent,
-    };
-  }
-
-  if (settings.updateIntervalSeconds != null || settings.scrapeInterval != null) {
-    next.sections.timing.apply = true;
-    next.sections.timing.value = {
-      ...next.sections.timing.value,
-      ...(settings.updateIntervalSeconds != null
-        ? { updateIntervalSeconds: settings.updateIntervalSeconds }
-        : {}),
-      ...(settings.scrapeInterval != null ? { scrapeInterval: settings.scrapeInterval } : {}),
-    };
-  }
-
-  if (settings.randomizeRates != null || settings.randomRangePercent != null) {
-    next.sections.randomization.apply = true;
-    next.sections.randomization.value = {
-      ...next.sections.randomization.value,
-      ...(settings.randomizeRates != null ? { randomizeRates: settings.randomizeRates } : {}),
-      ...(settings.randomRangePercent != null
-        ? { randomRangePercent: settings.randomRangePercent }
-        : {}),
-    };
-  }
-
-  if (
-    settings.progressiveRatesEnabled != null ||
-    settings.targetUploadRate != null ||
-    settings.targetDownloadRate != null ||
-    settings.progressiveDurationHours != null
-  ) {
-    next.sections.progressive.apply = true;
-    next.sections.progressive.value = {
-      ...next.sections.progressive.value,
-      ...(settings.progressiveRatesEnabled != null
-        ? { progressiveRatesEnabled: settings.progressiveRatesEnabled }
-        : {}),
-      ...(settings.targetUploadRate != null ? { targetUploadRate: settings.targetUploadRate } : {}),
-      ...(settings.targetDownloadRate != null
-        ? { targetDownloadRate: settings.targetDownloadRate }
-        : {}),
-      ...(settings.progressiveDurationHours != null
-        ? { progressiveDurationHours: settings.progressiveDurationHours }
-        : {}),
-    };
-  }
-
-  if (
-    settings.stopAtRatioEnabled != null ||
-    settings.stopAtRatio != null ||
-    settings.randomizeRatio != null ||
-    settings.randomRatioRangePercent != null ||
-    settings.stopAtUploadedEnabled != null ||
-    settings.stopAtUploadedGB != null ||
-    settings.stopAtDownloadedEnabled != null ||
-    settings.stopAtDownloadedGB != null ||
-    settings.stopAtSeedTimeEnabled != null ||
-    settings.stopAtSeedTimeHours != null ||
-    settings.idleWhenNoLeechers != null ||
-    settings.idleWhenNoSeeders != null ||
-    settings.postStopAction != null
-  ) {
-    next.sections.stopConditions.apply = true;
-    next.sections.stopConditions.value = {
-      ...next.sections.stopConditions.value,
-      ...(settings.stopAtRatioEnabled != null
-        ? { stopAtRatioEnabled: settings.stopAtRatioEnabled }
-        : {}),
-      ...(settings.stopAtRatio != null ? { stopAtRatio: settings.stopAtRatio } : {}),
-      ...(settings.randomizeRatio != null ? { randomizeRatio: settings.randomizeRatio } : {}),
-      ...(settings.randomRatioRangePercent != null
-        ? { randomRatioRangePercent: settings.randomRatioRangePercent }
-        : {}),
-      ...(settings.stopAtRatioEnabled != null ||
-      settings.stopAtRatio != null ||
-      settings.randomizeRatio != null ||
-      settings.randomRatioRangePercent != null
-        ? { effectiveStopAtRatio: null }
-        : {}),
-      ...(settings.stopAtUploadedEnabled != null
-        ? { stopAtUploadedEnabled: settings.stopAtUploadedEnabled }
-        : {}),
-      ...(settings.stopAtUploadedGB != null ? { stopAtUploadedGB: settings.stopAtUploadedGB } : {}),
-      ...(settings.stopAtDownloadedEnabled != null
-        ? { stopAtDownloadedEnabled: settings.stopAtDownloadedEnabled }
-        : {}),
-      ...(settings.stopAtDownloadedGB != null
-        ? { stopAtDownloadedGB: settings.stopAtDownloadedGB }
-        : {}),
-      ...(settings.stopAtSeedTimeEnabled != null
-        ? { stopAtSeedTimeEnabled: settings.stopAtSeedTimeEnabled }
-        : {}),
-      ...(settings.stopAtSeedTimeHours != null
-        ? { stopAtSeedTimeHours: settings.stopAtSeedTimeHours }
-        : {}),
-      ...(settings.idleWhenNoLeechers != null
-        ? { idleWhenNoLeechers: settings.idleWhenNoLeechers }
-        : {}),
-      ...(settings.idleWhenNoSeeders != null
-        ? { idleWhenNoSeeders: settings.idleWhenNoSeeders }
-        : {}),
-      ...(settings.postStopAction != null ? { postStopAction: settings.postStopAction } : {}),
+    const section = next.sections[sectionName];
+    section.apply = true;
+    section.value = {
+      ...section.value,
+      ...picked,
     };
   }
 
@@ -248,23 +174,17 @@ export function applyPresetToBulkState(state, preset) {
 export function mergeBulkSectionsIntoInstance(instance, sections) {
   const merged = { ...instance };
 
-  if (sections.client.apply) {
-    Object.assign(merged, sections.client.value);
-  }
-  if (sections.rates.apply) {
-    Object.assign(merged, sections.rates.value);
-  }
-  if (sections.initial.apply) {
-    Object.assign(merged, sections.initial.value);
-  }
-  if (sections.timing.apply) {
-    Object.assign(merged, sections.timing.value);
-  }
-  if (sections.randomization.apply) {
-    Object.assign(merged, sections.randomization.value);
-  }
-  if (sections.progressive.apply) {
-    Object.assign(merged, sections.progressive.value);
+  for (const sectionName of [
+    'client',
+    'rates',
+    'initial',
+    'timing',
+    'randomization',
+    'progressive',
+  ]) {
+    if (sections[sectionName]?.apply) {
+      Object.assign(merged, sections[sectionName].value);
+    }
   }
   if (sections.stopConditions.apply) {
     const { effectiveStopAtRatio, ...stopConditionValues } = sections.stopConditions.value;

@@ -1,11 +1,6 @@
 //! Shared tool metadata and JSON input schemas.
 
-use crate::inputs::{
-    AddTorrentInput, BatchInput, BrowsePathsInput, DeleteInstancesInput, DeletePresetInput,
-    DeleteWatchFileInput, GetInstanceInput, GetLogsInput, ListInstancesInput, PresetInput,
-    SetDefaultPresetInput, UpdateDefaultConfigInput, UpdateInstancesInput, WatchConfigInput,
-    WatchFileInput,
-};
+use crate::inputs;
 use schemars::JsonSchema;
 use serde_json::{json, Value};
 
@@ -220,24 +215,39 @@ pub const TOOLS: &[ToolSpec] = &[
     },
 ];
 
+/// Look up the metadata for a tool by its stable MCP name.
+pub fn tool(name: &str) -> Option<&'static ToolSpec> {
+    TOOLS.iter().find(|spec| spec.name == name)
+}
+
+/// Description for a tool, sourced from the shared catalog.
+pub fn tool_description(name: &str) -> &'static str {
+    tool(name).map_or("", |spec| spec.description)
+}
+
+/// JSON input schema for a named tool, sourced from the shared input types.
+pub fn tool_schema(name: &str) -> Value {
+    tool(name).map_or_else(|| input_schema(InputKind::None), |spec| input_schema(spec.input))
+}
+
 pub fn input_schema(kind: InputKind) -> Value {
     match kind {
         InputKind::None => json!({"type": "object", "properties": {}}),
-        InputKind::ListInstances => schema::<ListInstancesInput>(),
-        InputKind::GetInstance => schema::<GetInstanceInput>(),
-        InputKind::AddTorrent => schema::<AddTorrentInput>(),
-        InputKind::Batch => schema::<BatchInput>(),
-        InputKind::UpdateInstances => schema::<UpdateInstancesInput>(),
-        InputKind::DeleteInstances => schema::<DeleteInstancesInput>(),
-        InputKind::GetLogs => schema::<GetLogsInput>(),
-        InputKind::WatchFile => schema::<WatchFileInput>(),
-        InputKind::DeleteWatchFile => schema::<DeleteWatchFileInput>(),
-        InputKind::WatchConfig => schema::<WatchConfigInput>(),
-        InputKind::UpdateDefaultConfig => schema::<UpdateDefaultConfigInput>(),
-        InputKind::BrowsePaths => schema::<BrowsePathsInput>(),
-        InputKind::Preset => schema::<PresetInput>(),
-        InputKind::DeletePreset => schema::<DeletePresetInput>(),
-        InputKind::SetDefaultPreset => schema::<SetDefaultPresetInput>(),
+        InputKind::ListInstances => schema::<inputs::ListInstancesInput>(),
+        InputKind::GetInstance => schema::<inputs::GetInstanceInput>(),
+        InputKind::AddTorrent => schema::<inputs::AddTorrentInput>(),
+        InputKind::Batch => schema::<inputs::BatchInput>(),
+        InputKind::UpdateInstances => schema::<inputs::UpdateInstancesInput>(),
+        InputKind::DeleteInstances => schema::<inputs::DeleteInstancesInput>(),
+        InputKind::GetLogs => schema::<inputs::GetLogsInput>(),
+        InputKind::WatchFile => schema::<inputs::WatchFileInput>(),
+        InputKind::DeleteWatchFile => schema::<inputs::DeleteWatchFileInput>(),
+        InputKind::WatchConfig => schema::<inputs::WatchConfigInput>(),
+        InputKind::UpdateDefaultConfig => schema::<inputs::UpdateDefaultConfigInput>(),
+        InputKind::BrowsePaths => schema::<inputs::BrowsePathsInput>(),
+        InputKind::Preset => schema::<inputs::PresetInput>(),
+        InputKind::DeletePreset => schema::<inputs::DeletePresetInput>(),
+        InputKind::SetDefaultPreset => schema::<inputs::SetDefaultPresetInput>(),
     }
 }
 
@@ -247,7 +257,7 @@ fn schema<T: JsonSchema>() -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{input_schema, InputKind, TOOLS};
+    use super::{input_schema, tool, tool_description, tool_schema, InputKind, TOOLS};
 
     #[test]
     fn catalog_contains_unique_named_tools() {
@@ -267,5 +277,17 @@ mod tests {
             assert_eq!(schema.get("type"), Some(&serde_json::json!("object")));
         }
         assert_eq!(input_schema(InputKind::None).get("type"), Some(&serde_json::json!("object")));
+    }
+
+    #[test]
+    fn catalog_lookups_match_tool_specs() {
+        for spec in TOOLS {
+            let found = tool(spec.name);
+            assert!(found.is_some_and(|found| found.name == spec.name));
+            assert_eq!(tool_description(spec.name), spec.description);
+            assert_eq!(tool_schema(spec.name), input_schema(spec.input));
+        }
+        assert!(tool("missing_tool").is_none());
+        assert_eq!(tool_description("missing_tool"), "");
     }
 }

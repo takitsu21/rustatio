@@ -18,7 +18,7 @@ pub(super) async fn track_activity(
     next: axum::middleware::Next,
 ) -> Response {
     let session = header_string(request.headers(), "mcp-session-id");
-    let user_agent = header_string(request.headers(), header::USER_AGENT.as_str());
+    let user_agent = user_agent(request.headers());
     let is_json_post = request.method() == Method::POST
         && header_string(request.headers(), header::CONTENT_TYPE.as_str())
             .is_some_and(|value| value.starts_with("application/json"));
@@ -50,8 +50,12 @@ pub(super) async fn track_activity(
     next.run(Request::from_parts(parts, Body::from(bytes))).await
 }
 
-fn header_string(headers: &HeaderMap, name: &str) -> Option<String> {
+pub(super) fn header_string(headers: &HeaderMap, name: &str) -> Option<String> {
     headers.get(name).and_then(|value| value.to_str().ok()).map(str::to_string)
+}
+
+pub(super) fn user_agent(headers: &HeaderMap) -> Option<String> {
+    header_string(headers, header::USER_AGENT.as_str())
 }
 
 /// Read `clientInfo` from a JSON-RPC initialize or a stateless request's `_meta`.

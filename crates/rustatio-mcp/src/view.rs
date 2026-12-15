@@ -28,26 +28,39 @@ pub fn sanitize_stats(stats: &FakerStats) -> Result<Value, String> {
     Ok(value)
 }
 
-fn paginate<T>(items: Vec<T>, offset: u32, limit: u32) -> (Vec<T>, bool) {
-    let total = items.len();
-    let offset = usize::try_from(offset).unwrap_or(usize::MAX);
-    let limit = usize::try_from(limit).unwrap_or(usize::MAX);
-    let page: Vec<T> = items.into_iter().skip(offset).take(limit).collect();
-    let has_more = offset.saturating_add(page.len()) < total;
+fn trimmed_filter(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|value| !value.is_empty())
+}
 
-    (page, has_more)
+fn clamp_limit(limit: Option<u32>, default: u32, max: u32) -> u32 {
+    limit.unwrap_or(default).clamp(1, max)
+}
+
+fn page_value<T: serde::Serialize>(key: &str, items: Vec<T>, offset: u32, limit: u32) -> Value {
+    let total = items.len();
+    let start = usize::try_from(offset).unwrap_or(usize::MAX);
+    let count = usize::try_from(limit).unwrap_or(usize::MAX);
+    let page: Vec<T> = items.into_iter().skip(start).take(count).collect();
+    let has_more = start.saturating_add(page.len()) < total;
+    let mut value = serde_json::Map::new();
+    value.insert(key.to_string(), json!(page));
+    value.insert("total".to_string(), json!(total));
+    value.insert("offset".to_string(), json!(offset));
+    value.insert("limit".to_string(), json!(limit));
+    value.insert("has_more".to_string(), json!(has_more));
+    Value::Object(value)
 }
 
 /// Filter, sort, and paginate compact instance summaries.
 pub fn list_value(mut instances: Vec<InstanceSummary>, input: &ListInstancesInput) -> Value {
-    if let Some(state) = input.state.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+    if let Some(state) = trimmed_filter(input.state.as_deref()) {
         instances.retain(|instance| instance.state.eq_ignore_ascii_case(state));
     }
-    if let Some(name) = input.name.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+    if let Some(name) = trimmed_filter(input.name.as_deref()) {
         let name = name.to_lowercase();
         instances.retain(|instance| instance.name.to_lowercase().contains(&name));
     }
-    if let Some(tag) = input.tag.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+    if let Some(tag) = trimmed_filter(input.tag.as_deref()) {
         instances.retain(|instance| {
             instance.tags.iter().any(|instance_tag| instance_tag.eq_ignore_ascii_case(tag))
         });
@@ -57,48 +70,26 @@ pub fn list_value(mut instances: Vec<InstanceSummary>, input: &ListInstancesInpu
         right.created_at.cmp(&left.created_at).then_with(|| left.name.cmp(&right.name))
     });
 
-    let total = instances.len();
-    let limit = input.limit.unwrap_or(DEFAULT_LIST_LIMIT).clamp(1, MAX_LIST_LIMIT);
-    let offset = input.offset.unwrap_or(0);
-    let (page, has_more) = paginate(instances, offset, limit);
-
-    json!({
-        "instances": page,
-        "total": total,
-        "offset": offset,
-        "limit": limit,
-        "has_more": has_more,
-    })
+    let limit = clamp_limit(input.limit, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT);
+    page_value("instances", instances, input.offset.unwrap_or(0), limit)
 }
 
 /// Filter and paginate recent in-memory log records, newest first.
 pub fn log_value(input: &GetLogsInput) -> Value {
     let mut records = recent_logs();
 
-    if let Some(level) = input.level.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+    if let Some(level) = trimmed_filter(input.level.as_deref()) {
         records.retain(|record| record.level.eq_ignore_ascii_case(level));
     }
-    if let Some(contains) =
-        input.contains.as_deref().map(str::trim).filter(|value| !value.is_empty())
-    {
+    if let Some(contains) = trimmed_filter(input.contains.as_deref()) {
         let contains = contains.to_lowercase();
         records.retain(|record| record.message.to_lowercase().contains(&contains));
     }
 
     records.reverse();
 
-    let total = records.len();
-    let limit = input.limit.unwrap_or(DEFAULT_LOG_LIMIT).clamp(1, MAX_LOG_LIMIT);
-    let offset = input.offset.unwrap_or(0);
-    let (page, has_more) = paginate(records, offset, limit);
-
-    json!({
-        "logs": page,
-        "total": total,
-        "offset": offset,
-        "limit": limit,
-        "has_more": has_more,
-    })
+    let limit = clamp_limit(input.limit, DEFAULT_LOG_LIMIT, MAX_LOG_LIMIT);
+    page_value("logs", records, input.offset.unwrap_or(0), limit)
 }
 
 /// List directories and `.torrent` files below a host path.

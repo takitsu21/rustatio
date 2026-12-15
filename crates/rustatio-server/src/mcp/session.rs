@@ -124,9 +124,7 @@ fn initialize_details(message: &ClientJsonRpcMessage) -> Option<(String, String,
     let user_agent = initialize
         .extensions
         .get::<axum::http::request::Parts>()
-        .and_then(|parts| parts.headers.get(axum::http::header::USER_AGENT))
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_string);
+        .and_then(|parts| super::activity::user_agent(&parts.headers));
 
     Some((
         initialize.params.client_info.name.clone(),

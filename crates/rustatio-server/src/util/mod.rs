@@ -1,5 +1,6 @@
 //! Utilities module - logging and static file serving.
 
+pub mod env;
 pub mod logging;
 pub mod static_files;
 

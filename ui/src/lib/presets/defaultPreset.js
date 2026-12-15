@@ -1,4 +1,5 @@
 import { api } from '$lib/api.js';
+import { readStorageJson, writeStorageJson, removeStorageItem } from '$lib/core/storage.js';
 import { normalizePreset } from '$lib/presets/customPreset.js';
 
 const DEFAULT_PRESET_KEY = 'rustatio-default-preset';
@@ -11,13 +12,8 @@ function loadLocalDefaultPreset() {
     return null;
   }
 
-  try {
-    const stored = localStorage.getItem(DEFAULT_PRESET_KEY);
-    if (!stored) return null;
-    return normalizePreset(JSON.parse(stored));
-  } catch {
-    return null;
-  }
+  const stored = readStorageJson(DEFAULT_PRESET_KEY, null);
+  return stored ? normalizePreset(stored) : null;
 }
 
 function saveLocalDefaultPreset(preset) {
@@ -26,9 +22,9 @@ function saveLocalDefaultPreset(preset) {
   }
 
   if (preset) {
-    localStorage.setItem(DEFAULT_PRESET_KEY, JSON.stringify(preset));
+    writeStorageJson(DEFAULT_PRESET_KEY, preset);
   } else {
-    localStorage.removeItem(DEFAULT_PRESET_KEY);
+    removeStorageItem(DEFAULT_PRESET_KEY);
   }
 }
 

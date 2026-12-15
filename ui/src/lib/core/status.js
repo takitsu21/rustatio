@@ -104,6 +104,42 @@ export function getIdlingStatus(reason) {
   };
 }
 
+export function getRuntimeStatus({
+  trackerIssue = null,
+  isPaused = false,
+  idleStatus = null,
+  isRunning = false,
+  runningMessage = 'Actively faking ratio...',
+  pausedMessage = 'Paused',
+  readyMessage = 'Ready to start faking',
+  includeReady = true,
+} = {}) {
+  if (trackerIssue) {
+    return {
+      statusMessage: trackerIssue.statusMessage,
+      statusType: trackerIssue.statusType,
+      statusIcon: trackerIssue.statusIcon,
+    };
+  }
+  if (isPaused) {
+    return getPausedStatus(pausedMessage);
+  }
+  if (idleStatus) {
+    return idleStatus;
+  }
+  if (isRunning) {
+    return getRunningStatus(runningMessage);
+  }
+  if (!includeReady) {
+    return null;
+  }
+  return {
+    statusMessage: readyMessage,
+    statusType: 'idle',
+    statusIcon: null,
+  };
+}
+
 export function getStatusFromStats(stats) {
   const trackerIssue = getTrackerIssue(stats);
   if (trackerIssue) {

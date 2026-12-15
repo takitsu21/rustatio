@@ -1,6 +1,6 @@
 use crate::paths::relative_watch_path;
 use crate::scan::{is_torrent_file, scan_torrent_paths};
-use crate::types::{EngineConfig, WatchStatus, WatchedFile, WatchedFileStatus};
+use crate::types::{EngineConfig, InstanceSource, WatchStatus, WatchedFile, WatchedFileStatus};
 use async_trait::async_trait;
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use rustatio_core::TorrentSummary;
@@ -9,12 +9,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use tokio::sync::{mpsc, RwLock};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InstanceSource {
-    Manual,
-    WatchFolder,
-}
 
 #[derive(Clone)]
 pub struct InstanceState {
@@ -38,7 +32,6 @@ pub trait WatchEngine: Send + Sync {
     async fn create_instance(&self, instance: NewInstance) -> Result<(), String>;
     async fn start_instance(&self, id: &str) -> Result<(), String>;
     async fn delete_instance_by_info_hash(&self, info_hash: &[u8; 20]) -> Result<(), String>;
-    async fn find_instance_by_info_hash(&self, info_hash: &[u8; 20]) -> Option<String>;
     async fn update_instance_source_by_info_hash(
         &self,
         info_hash: &[u8; 20],
@@ -84,40 +77,6 @@ fn resolve_watch_file(watch_dir: &Path, filename: &str) -> Result<(PathBuf, Path
     Ok((canonical_file, relative))
 }
 
-struct HashDetachCtx<'a, E: WatchEngine> {
-    engine: &'a Arc<E>,
-    loaded_hashes: &'a Arc<RwLock<HashSet<[u8; 20]>>>,
-    path_to_hash: &'a Arc<RwLock<HashMap<PathBuf, [u8; 20]>>>,
-}
-
-impl<E: WatchEngine> HashDetachCtx<'_, E> {
-    async fn detach(
-        &self,
-        relative: Option<&PathBuf>,
-        info_hash: &[u8; 20],
-        set_manual_source: bool,
-    ) {
-        if let Some(path) = relative {
-            self.path_to_hash.write().await.remove(path);
-        }
-        self.loaded_hashes.write().await.remove(info_hash);
-
-        if set_manual_source {
-            if let Err(e) = self
-                .engine
-                .update_instance_source_by_info_hash(info_hash, InstanceSource::Manual)
-                .await
-            {
-                tracing::warn!("Failed to update instance source: {}", e);
-            }
-        }
-
-        if let Err(e) = self.engine.delete_instance_by_info_hash(info_hash).await {
-            tracing::warn!("Failed to delete instance by info hash: {}", e);
-        }
-    }
-}
-
 impl<E: WatchEngine + 'static> WatchService<E> {
     pub fn new(config: EngineConfig, engine: Arc<E>) -> Self {
         let auto_start = config.auto_start;
@@ -146,11 +105,6 @@ impl<E: WatchEngine + 'static> WatchService<E> {
     pub fn set_auto_start(&mut self, enabled: bool) {
         self.config.auto_start = enabled;
         self.auto_start.store(enabled, Ordering::Relaxed);
-    }
-
-    pub async fn init_from_state(&self) {
-        init_instances(&self.engine, &self.loaded_hashes, self.auto_start.load(Ordering::Relaxed))
-            .await;
     }
 
     pub fn start(&mut self) -> Result<(), String> {
@@ -281,40 +235,25 @@ impl<E: WatchEngine + 'static> WatchService<E> {
         files
     }
 
+    fn context(&self) -> WatchContext<E> {
+        WatchContext {
+            auto_start: Arc::clone(&self.auto_start),
+            engine: Arc::clone(&self.engine),
+            loaded_hashes: Arc::clone(&self.loaded_hashes),
+            path_to_hash: Arc::clone(&self.path_to_hash),
+            watch_dir: self.config.watch_dir.clone(),
+        }
+    }
+
     pub async fn reload_file(&self, filename: &str) -> Result<(), String> {
         let (canonical_file, relative) = resolve_watch_file(&self.config.watch_dir, filename)?;
-        let detach = HashDetachCtx {
-            engine: &self.engine,
-            loaded_hashes: &self.loaded_hashes,
-            path_to_hash: &self.path_to_hash,
-        };
+        let context = self.context();
 
-        let info_hash = {
-            let path_to_hash = self.path_to_hash.read().await;
-            path_to_hash.get(&relative).copied()
-        };
-
-        if let Some(hash) = info_hash {
-            detach.detach(Some(&relative), &hash, false).await;
+        if let Some(hash) = context.hash_for_relative(&relative).await {
+            context.detach(Some(&relative), &hash, false).await;
         }
 
-        let context = WatchContext {
-            auto_start: &self.auto_start,
-            engine: &self.engine,
-            loaded_hashes: &self.loaded_hashes,
-            path_to_hash: &self.path_to_hash,
-            watch_dir: &self.config.watch_dir,
-        };
-
-        if let Some(hash) = process_torrent_file(&canonical_file, &context).await? {
-            if let Err(e) = self
-                .engine
-                .update_instance_source_by_info_hash(&hash, InstanceSource::WatchFolder)
-                .await
-            {
-                tracing::warn!("Failed to update instance source: {}", e);
-            }
-        }
+        context.process_and_update_source(&canonical_file).await?;
 
         tracing::info!("Reloaded torrent file: {}", filename);
         Ok(())
@@ -328,20 +267,10 @@ impl<E: WatchEngine + 'static> WatchService<E> {
         let entries = scan_torrent_paths(&self.config.watch_dir, self.config.max_depth)
             .map_err(|e| format!("Failed to read watch directory: {e}"))?;
 
-        let context = WatchContext {
-            auto_start: &self.auto_start,
-            engine: &self.engine,
-            loaded_hashes: &self.loaded_hashes,
-            path_to_hash: &self.path_to_hash,
-            watch_dir: &self.config.watch_dir,
-        };
-        let detach = HashDetachCtx {
-            engine: &self.engine,
-            loaded_hashes: &self.loaded_hashes,
-            path_to_hash: &self.path_to_hash,
-        };
-
+        let context = self.context();
+        let mut updates = Vec::new();
         let mut count = 0;
+
         for path in entries {
             let Ok(data) = std::fs::read(&path) else {
                 continue;
@@ -356,24 +285,20 @@ impl<E: WatchEngine + 'static> WatchService<E> {
 
             if already_loaded {
                 let relative = relative_watch_path(&self.config.watch_dir, &path).ok();
-                detach.detach(relative.as_ref(), &info_hash, false).await;
+                context.detach(relative.as_ref(), &info_hash, false).await;
             }
 
             match process_torrent_file(&path, &context).await {
                 Ok(Some(hash)) => {
-                    if let Err(e) = self
-                        .engine
-                        .update_instance_source_by_info_hash(&hash, InstanceSource::WatchFolder)
-                        .await
-                    {
-                        tracing::warn!("Failed to update instance source: {}", e);
-                    }
+                    updates.push(hash);
                     count += 1;
                 }
                 Ok(None) => count += 1,
                 Err(e) => tracing::warn!("Failed to process {:?}: {}", path, e),
             }
         }
+
+        context.update_watch_sources(&updates).await;
 
         if count > 0 {
             tracing::info!("Reloaded {} torrent(s) from watch folder", count);
@@ -384,21 +309,13 @@ impl<E: WatchEngine + 'static> WatchService<E> {
 
     pub async fn delete_file(&self, filename: &str) -> Result<(), String> {
         let (canonical_file, relative) = resolve_watch_file(&self.config.watch_dir, filename)?;
-        let detach = HashDetachCtx {
-            engine: &self.engine,
-            loaded_hashes: &self.loaded_hashes,
-            path_to_hash: &self.path_to_hash,
-        };
-
-        let info_hash = {
-            let path_to_hash = self.path_to_hash.read().await;
-            path_to_hash.get(&relative).copied()
-        };
+        let context = self.context();
+        let info_hash = context.hash_for_relative(&relative).await;
 
         std::fs::remove_file(&canonical_file).map_err(|e| format!("Failed to delete file: {e}"))?;
 
         if let Some(hash) = info_hash {
-            detach.detach(Some(&relative), &hash, true).await;
+            context.detach(Some(&relative), &hash, true).await;
         }
 
         Ok(())
@@ -412,12 +329,75 @@ impl<E: WatchEngine + 'static> WatchService<E> {
     }
 }
 
-struct WatchContext<'a, E: WatchEngine> {
-    auto_start: &'a Arc<AtomicBool>,
-    engine: &'a Arc<E>,
-    loaded_hashes: &'a Arc<RwLock<HashSet<[u8; 20]>>>,
-    path_to_hash: &'a Arc<RwLock<HashMap<PathBuf, [u8; 20]>>>,
-    watch_dir: &'a Path,
+struct WatchContext<E: WatchEngine> {
+    auto_start: Arc<AtomicBool>,
+    engine: Arc<E>,
+    loaded_hashes: Arc<RwLock<HashSet<[u8; 20]>>>,
+    path_to_hash: Arc<RwLock<HashMap<PathBuf, [u8; 20]>>>,
+    watch_dir: PathBuf,
+}
+
+impl<E: WatchEngine> WatchContext<E> {
+    async fn hash_for_relative(&self, relative: &PathBuf) -> Option<[u8; 20]> {
+        self.path_to_hash.read().await.get(relative).copied()
+    }
+
+    async fn detach(&self, relative: Option<&PathBuf>, info_hash: &[u8; 20], manual: bool) {
+        if let Some(path) = relative {
+            self.path_to_hash.write().await.remove(path);
+        }
+        self.loaded_hashes.write().await.remove(info_hash);
+
+        if manual {
+            if let Err(e) = self
+                .engine
+                .update_instance_source_by_info_hash(info_hash, InstanceSource::Manual)
+                .await
+            {
+                tracing::warn!("Failed to update instance source: {}", e);
+            }
+        }
+
+        if let Err(e) = self.engine.delete_instance_by_info_hash(info_hash).await {
+            tracing::warn!("Failed to delete instance by info hash: {}", e);
+        }
+    }
+
+    async fn update_watch_source(&self, info_hash: &[u8; 20]) {
+        if let Err(e) = self
+            .engine
+            .update_instance_source_by_info_hash(info_hash, InstanceSource::WatchFolder)
+            .await
+        {
+            tracing::warn!("Failed to update instance source: {}", e);
+        }
+    }
+
+    async fn update_watch_sources(&self, hashes: &[[u8; 20]]) {
+        if hashes.is_empty() {
+            return;
+        }
+
+        let mut updates = hashes.to_vec();
+        updates.sort_unstable();
+        updates.dedup();
+
+        if let Err(e) = self
+            .engine
+            .update_instance_sources_by_info_hash(&updates, InstanceSource::WatchFolder)
+            .await
+        {
+            tracing::warn!("Failed to update instance sources: {}", e);
+        }
+    }
+
+    async fn process_and_update_source(&self, path: &Path) -> Result<Option<[u8; 20]>, String> {
+        let info_hash = process_torrent_file(path, self).await?;
+        if let Some(hash) = info_hash {
+            self.update_watch_source(&hash).await;
+        }
+        Ok(info_hash)
+    }
 }
 
 async fn init_instances<E: WatchEngine>(
@@ -450,8 +430,8 @@ async fn init_instances<E: WatchEngine>(
     }
 }
 
-async fn scan_watch_dir<E: WatchEngine>(context: &WatchContext<'_, E>, max_depth: u32) {
-    let entries = match scan_torrent_paths(context.watch_dir, max_depth) {
+async fn scan_watch_dir<E: WatchEngine>(context: &WatchContext<E>, max_depth: u32) {
+    let entries = match scan_torrent_paths(&context.watch_dir, max_depth) {
         Ok(entries) => entries,
         Err(e) => {
             tracing::warn!("Failed to scan watch directory: {}", e);
@@ -460,7 +440,6 @@ async fn scan_watch_dir<E: WatchEngine>(context: &WatchContext<'_, E>, max_depth
     };
 
     let mut updates = Vec::new();
-
     for path in entries {
         match process_torrent_file(&path, context).await {
             Ok(Some(info_hash)) => updates.push(info_hash),
@@ -469,25 +448,12 @@ async fn scan_watch_dir<E: WatchEngine>(context: &WatchContext<'_, E>, max_depth
         }
     }
 
-    if updates.is_empty() {
-        return;
-    }
-
-    updates.sort_unstable();
-    updates.dedup();
-
-    if let Err(e) = context
-        .engine
-        .update_instance_sources_by_info_hash(&updates, InstanceSource::WatchFolder)
-        .await
-    {
-        tracing::warn!("Failed to update instance sources: {}", e);
-    }
+    context.update_watch_sources(&updates).await;
 }
 
 async fn process_torrent_file<E: WatchEngine>(
     path: &Path,
-    context: &WatchContext<'_, E>,
+    context: &WatchContext<E>,
 ) -> Result<Option<[u8; 20]>, String> {
     let auto_start = context.auto_start.load(Ordering::Relaxed);
     let data = std::fs::read(path).map_err(|e| format!("Failed to read torrent file: {e}"))?;
@@ -501,7 +467,7 @@ async fn process_torrent_file<E: WatchEngine>(
         let hashes = context.loaded_hashes.read().await;
         if hashes.contains(&info_hash) {
             let canonical_path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-            if let Ok(relative) = relative_watch_path(context.watch_dir, &canonical_path) {
+            if let Ok(relative) = relative_watch_path(&context.watch_dir, &canonical_path) {
                 context.path_to_hash.write().await.insert(relative, info_hash);
             }
 
@@ -524,7 +490,7 @@ async fn process_torrent_file<E: WatchEngine>(
     context.loaded_hashes.write().await.insert(info_hash);
 
     let canonical_path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let relative = relative_watch_path(context.watch_dir, &canonical_path)?;
+    let relative = relative_watch_path(&context.watch_dir, &canonical_path)?;
     context.path_to_hash.write().await.insert(relative, info_hash);
 
     tracing::info!("Loaded torrent '{}' from watch folder as instance", torrent.name);
@@ -549,6 +515,16 @@ pub struct WatchRunner<E: WatchEngine> {
 }
 
 impl<E: WatchEngine> WatchRunner<E> {
+    fn context(&self) -> WatchContext<E> {
+        WatchContext {
+            auto_start: Arc::clone(&self.auto_start),
+            engine: Arc::clone(&self.engine),
+            loaded_hashes: Arc::clone(&self.loaded_hashes),
+            path_to_hash: Arc::clone(&self.path_to_hash),
+            watch_dir: self.watch_dir.clone(),
+        }
+    }
+
     async fn run(mut self, startup: bool) -> Result<(), String> {
         init_instances(
             &self.engine,
@@ -557,13 +533,7 @@ impl<E: WatchEngine> WatchRunner<E> {
         )
         .await;
 
-        let context = WatchContext {
-            auto_start: &self.auto_start,
-            engine: &self.engine,
-            loaded_hashes: &self.loaded_hashes,
-            path_to_hash: &self.path_to_hash,
-            watch_dir: &self.watch_dir,
-        };
+        let context = self.context();
         let scan = scan_watch_dir(&context, self.max_depth.load(Ordering::Relaxed));
         tokio::pin!(scan);
 
@@ -589,76 +559,55 @@ impl<E: WatchEngine> WatchRunner<E> {
             .map_err(|e| format!("Failed to watch directory: {e}"))?;
 
         loop {
-            tokio::select! {
-                _ = self.shutdown_rx.recv() => {
-                    break;
-                }
-                Some(event) = rx.recv() => {
-                    if matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_)) {
-                        for path in event.paths {
-                            let max_depth = self.max_depth.load(Ordering::Relaxed);
-                            if is_torrent_file(&path)
-                                && crate::paths::is_within_depth(&self.watch_dir, &path, max_depth, false)
-                            {
-                                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            let event = tokio::select! {
+                _ = self.shutdown_rx.recv() => break,
+                Some(event) = rx.recv() => event,
+            };
 
-                                let context = WatchContext {
-                                    auto_start: &self.auto_start,
-                                    engine: &self.engine,
-                                    loaded_hashes: &self.loaded_hashes,
-                                    path_to_hash: &self.path_to_hash,
-                                    watch_dir: &self.watch_dir,
-                                };
-
-                                match process_torrent_file(&path, &context).await {
-                                    Ok(Some(hash)) => {
-                                        if let Err(e) = context
-                                            .engine
-                                            .update_instance_source_by_info_hash(
-                                                &hash,
-                                                InstanceSource::WatchFolder,
-                                            )
-                                            .await
-                                        {
-                                            tracing::warn!("Failed to update instance source: {}", e);
-                                        }
-                                    }
-                                    Ok(None) => {}
-                                    Err(e) => {
-                                        tracing::warn!("Failed to process {:?}: {}", path, e);
-                                    }
-                                }
-                            }
-                        }
-                    } else if matches!(event.kind, EventKind::Remove(_)) {
-                        let detach = HashDetachCtx {
-                            engine: &self.engine,
-                            loaded_hashes: &self.loaded_hashes,
-                            path_to_hash: &self.path_to_hash,
-                        };
-
-                        for path in event.paths {
-                            let (info_hash, matched_path) = {
-                                let mapping = self.path_to_hash.read().await;
-                                let relative = relative_watch_path(&self.watch_dir, &path).ok();
-
-                                relative.map_or((None, None), |relative| {
-                                    mapping.get(&relative).map_or((None, None), |&hash| {
-                                        (Some(hash), Some(relative.clone()))
-                                    })
-                                })
-                            };
-
-                            if let Some(hash) = info_hash {
-                                detach.detach(matched_path.as_ref(), &hash, true).await;
-                            }
-                        }
-                    }
-                }
-            }
+            self.handle_event(event).await;
         }
 
         Ok(())
+    }
+
+    async fn handle_event(&self, event: Event) {
+        if matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_)) {
+            self.handle_changed_paths(event.paths).await;
+        } else if matches!(event.kind, EventKind::Remove(_)) {
+            self.handle_removed_paths(event.paths).await;
+        }
+    }
+
+    async fn handle_changed_paths(&self, paths: Vec<PathBuf>) {
+        let context = self.context();
+        let max_depth = self.max_depth.load(Ordering::Relaxed);
+
+        for path in paths {
+            if !is_torrent_file(&path)
+                || !crate::paths::is_within_depth(&self.watch_dir, &path, max_depth, false)
+            {
+                continue;
+            }
+
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+            if let Err(e) = context.process_and_update_source(&path).await {
+                tracing::warn!("Failed to process {:?}: {}", path, e);
+            }
+        }
+    }
+
+    async fn handle_removed_paths(&self, paths: Vec<PathBuf>) {
+        let context = self.context();
+
+        for path in paths {
+            let Ok(relative) = relative_watch_path(&self.watch_dir, &path) else {
+                continue;
+            };
+            if let Some(hash) = context.hash_for_relative(&relative).await {
+                context.detach(Some(&relative), &hash, true).await;
+            }
+        }
     }
 }
 
@@ -714,15 +663,6 @@ mod tests {
             Ok(())
         }
 
-        async fn find_instance_by_info_hash(&self, info_hash: &[u8; 20]) -> Option<String> {
-            self.instances
-                .read()
-                .await
-                .iter()
-                .find(|inst| inst.info_hash == *info_hash)
-                .map(|inst| inst.id.clone())
-        }
-
         async fn update_instance_source_by_info_hash(
             &self,
             info_hash: &[u8; 20],
@@ -765,64 +705,37 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn init_from_state_starts_stopped_watch_instances_when_auto_start_enabled(
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let temp = TempDir::new()?;
-        let engine = MockEngine::with_instances(vec![watch_instance("w1", "stopped")]);
-        let config = EngineConfig {
-            watch_dir: temp.path().to_path_buf(),
-            auto_start: true,
-            enabled: true,
-            max_depth: 1,
-        };
+    async fn init(engine: &MockEngine, auto_start: bool) {
+        let engine = Arc::new(engine.clone());
+        let hashes = Arc::new(RwLock::new(HashSet::new()));
+        init_instances(&engine, &hashes, auto_start).await;
+    }
 
-        let service = WatchService::new(config, Arc::new(engine.clone()));
-        service.init_from_state().await;
+    #[tokio::test]
+    async fn init_state_starts_stopped_watch_instances_when_auto_start_enabled() {
+        let engine = MockEngine::with_instances(vec![watch_instance("w1", "stopped")]);
+        init(&engine, true).await;
 
         let started = engine.started_ids().await;
         assert_eq!(started, vec!["w1".to_string()]);
-        Ok(())
     }
 
     #[tokio::test]
-    async fn init_from_state_does_not_restart_running_watch_instances(
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let temp = TempDir::new()?;
+    async fn init_state_does_not_restart_running_watch_instances() {
         let engine = MockEngine::with_instances(vec![watch_instance("w1", "running")]);
-        let config = EngineConfig {
-            watch_dir: temp.path().to_path_buf(),
-            auto_start: true,
-            enabled: true,
-            max_depth: 1,
-        };
-
-        let service = WatchService::new(config, Arc::new(engine.clone()));
-        service.init_from_state().await;
+        init(&engine, true).await;
 
         let started = engine.started_ids().await;
         assert_eq!(started, Vec::<String>::new());
-        Ok(())
     }
 
     #[tokio::test]
-    async fn init_from_state_does_not_start_when_auto_start_is_disabled(
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let temp = TempDir::new()?;
+    async fn init_state_does_not_start_when_auto_start_is_disabled() {
         let engine = MockEngine::with_instances(vec![watch_instance("w1", "stopped")]);
-        let config = EngineConfig {
-            watch_dir: temp.path().to_path_buf(),
-            auto_start: false,
-            enabled: true,
-            max_depth: 1,
-        };
-
-        let service = WatchService::new(config, Arc::new(engine.clone()));
-        service.init_from_state().await;
+        init(&engine, false).await;
 
         let started = engine.started_ids().await;
         assert_eq!(started, Vec::<String>::new());
-        Ok(())
     }
 
     fn torrent_bytes() -> Vec<u8> {
@@ -856,11 +769,11 @@ mod tests {
         let auto_start = Arc::new(AtomicBool::new(false));
 
         let context = WatchContext {
-            auto_start: &auto_start,
-            engine: &engine,
-            loaded_hashes: &hashes,
-            path_to_hash: &paths,
-            watch_dir: temp.path(),
+            auto_start: Arc::clone(&auto_start),
+            engine: Arc::clone(&engine),
+            loaded_hashes: Arc::clone(&hashes),
+            path_to_hash: Arc::clone(&paths),
+            watch_dir: temp.path().to_path_buf(),
         };
         scan_watch_dir(&context, 2).await;
 
@@ -871,6 +784,31 @@ mod tests {
         drop(updates);
 
         assert_eq!(paths.read().await.len(), 2, "both files must be mapped");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn watch_context_batches_and_dedups_source_updates(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let engine = Arc::new(MockEngine::default());
+        let hashes = Arc::new(RwLock::new(HashSet::new()));
+        let paths = Arc::new(RwLock::new(HashMap::new()));
+        let auto_start = Arc::new(AtomicBool::new(false));
+        let context = WatchContext {
+            auto_start: Arc::clone(&auto_start),
+            engine: Arc::clone(&engine),
+            loaded_hashes: Arc::clone(&hashes),
+            path_to_hash: Arc::clone(&paths),
+            watch_dir: PathBuf::from("."),
+        };
+
+        let hash = [9u8; 20];
+        context.update_watch_sources(&[hash, hash]).await;
+
+        let updates = engine.bulk_updates.read().await;
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0].0, vec![hash]);
+        assert_eq!(updates[0].1, InstanceSource::WatchFolder);
         Ok(())
     }
 

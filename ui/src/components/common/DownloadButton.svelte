@@ -14,56 +14,69 @@
   let showDropdown = $state(false);
   let latestVersion = $state(null);
   let downloadOptions = $state([]);
+  let versionPromise = null;
 
   onMount(async () => {
     os = detectOS();
     downloadType = getDownloadType(os);
 
-    // Fetch latest version
+    // Fetch latest version once and reuse it for the default URL and options
     latestVersion = await fetchLatestVersion();
-
-    // Set download URL and options
-    downloadUrl = await getDirectDownloadUrl(os, downloadType);
-    downloadOptions = getDownloadOptions();
+    downloadUrl = getDirectDownloadUrl(os, downloadType, latestVersion);
+    downloadOptions = getDownloadOptions(latestVersion);
   });
 
-  async function fetchLatestVersion() {
-    try {
-      const response = await fetch(
-        'https://api.github.com/repos/takitsu21/rustatio/releases/latest'
-      );
-      const data = await response.json();
-      return data.tag_name; // Returns version like "v0.4.0"
-    } catch (error) {
-      console.error('Failed to fetch latest version:', error);
-      return null;
+  function fetchLatestVersion() {
+    if (!versionPromise) {
+      versionPromise = (async () => {
+        try {
+          const response = await fetch(
+            'https://api.github.com/repos/takitsu21/rustatio/releases/latest'
+          );
+          const data = await response.json();
+          return data.tag_name; // Returns version like "v0.4.0"
+        } catch (error) {
+          console.error('Failed to fetch latest version:', error);
+          return null;
+        }
+      })();
     }
+    return versionPromise;
   }
 
-  async function getDirectDownloadUrl(os, type) {
-    const version = await fetchLatestVersion();
+  function getReleaseAssets(version) {
+    if (!version) return null;
+    const versionNumber = version.replace('v', '');
+    const base = `${GITHUB_REPO}/releases/download/${version}`;
+    return {
+      windows: `${base}/Rustatio_${versionNumber}_x64-setup.exe`,
+      macos: `${base}/Rustatio_${versionNumber}_x64.dmg`,
+      debian: `${base}/Rustatio_${versionNumber}_amd64.deb`,
+      fedora: `${base}/Rustatio_${versionNumber}_x86_64.rpm`,
+      linux: `${base}/Rustatio_${versionNumber}_amd64.AppImage`,
+    };
+  }
 
-    if (!version) {
+  function getDirectDownloadUrl(os, type, version) {
+    const assets = getReleaseAssets(version);
+
+    if (!assets) {
       // Fallback to releases page if we can't get version
       return `${GITHUB_REPO}/releases/latest`;
     }
 
-    // Direct download URLs for latest release
-    // Pattern: Rustatio_<version>_<arch>.<ext>
-    const versionNumber = version.replace('v', ''); // Remove 'v' prefix: "0.4.0"
-
     switch (os) {
       case 'windows':
-        return `${GITHUB_REPO}/releases/download/${version}/Rustatio_${versionNumber}_x64-setup.exe`;
+        return assets.windows;
       case 'macos':
-        return `${GITHUB_REPO}/releases/download/${version}/Rustatio_${versionNumber}_x64.dmg`;
+        return assets.macos;
       case 'linux':
         if (type === 'deb') {
-          return `${GITHUB_REPO}/releases/download/${version}/Rustatio_${versionNumber}_amd64.deb`;
+          return assets.debian;
         } else if (type === 'rpm') {
-          return `${GITHUB_REPO}/releases/download/${version}/Rustatio_${versionNumber}_x86_64.rpm`;
+          return assets.fedora;
         }
-        return `${GITHUB_REPO}/releases/download/${version}/Rustatio_${versionNumber}_amd64.AppImage`;
+        return assets.linux;
       default:
         return `${GITHUB_REPO}/releases/latest`;
     }
@@ -111,39 +124,16 @@
     window.location.href = downloadUrl;
   }
 
-  function getDownloadOptions() {
-    if (!latestVersion) {
-      return [];
-    }
-
-    const versionNumber = latestVersion.replace('v', '');
+  function getDownloadOptions(version) {
+    const assets = getReleaseAssets(version);
+    if (!assets) return [];
 
     return [
-      {
-        label: 'Windows (.exe)',
-        os: 'windows',
-        url: `${GITHUB_REPO}/releases/download/${latestVersion}/Rustatio_${versionNumber}_x64-setup.exe`,
-      },
-      {
-        label: 'macOS (.dmg)',
-        os: 'macos',
-        url: `${GITHUB_REPO}/releases/download/${latestVersion}/Rustatio_${versionNumber}_x64.dmg`,
-      },
-      {
-        label: 'Debian/Ubuntu (.deb)',
-        os: 'debian',
-        url: `${GITHUB_REPO}/releases/download/${latestVersion}/Rustatio_${versionNumber}_amd64.deb`,
-      },
-      {
-        label: 'Fedora/RHEL (.rpm)',
-        os: 'fedora',
-        url: `${GITHUB_REPO}/releases/download/${latestVersion}/Rustatio_${versionNumber}_x86_64.rpm`,
-      },
-      {
-        label: 'Linux (AppImage)',
-        os: 'linux',
-        url: `${GITHUB_REPO}/releases/download/${latestVersion}/Rustatio_${versionNumber}_amd64.AppImage`,
-      },
+      { label: 'Windows (.exe)', os: 'windows', url: assets.windows },
+      { label: 'macOS (.dmg)', os: 'macos', url: assets.macos },
+      { label: 'Debian/Ubuntu (.deb)', os: 'debian', url: assets.debian },
+      { label: 'Fedora/RHEL (.rpm)', os: 'fedora', url: assets.fedora },
+      { label: 'Linux (AppImage)', os: 'linux', url: assets.linux },
     ];
   }
 </script>

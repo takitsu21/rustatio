@@ -3,7 +3,12 @@ import { api } from '$lib/api';
 import { getDefaultPreset } from '$lib/presets/defaultPreset.js';
 import { normalizePreset } from '$lib/presets/customPreset.js';
 import { getRunMode } from '$lib/api.js';
-import { getIdlingStatus, getStatusFromStats, getTrackerIssue } from '$lib/core/status.js';
+import {
+  getIdlingStatus,
+  getRuntimeStatus,
+  getStatusFromStats,
+  getTrackerIssue,
+} from '$lib/core/status.js';
 import { mergeSummary } from '$lib/core/instanceSync.js';
 import { hydrateInstances } from '$lib/core/instanceHydration.js';
 import {
@@ -39,6 +44,8 @@ export function computeEffectiveRatio(stopAtRatio, randomizeRatio, randomRatioRa
 
 // Create default instance state
 function createDefaultInstance(id, defaults = {}) {
+  const pick = (key, fallback) => (defaults[key] !== undefined ? defaults[key] : fallback);
+
   return {
     id: normalizeId(id),
 
@@ -56,33 +63,28 @@ function createDefaultInstance(id, defaults = {}) {
     updateInterval: null,
 
     // Cumulative stats (preserved across sessions, not editable by user)
-    cumulativeUploaded: defaults.cumulativeUploaded !== undefined ? defaults.cumulativeUploaded : 0,
-    cumulativeDownloaded:
-      defaults.cumulativeDownloaded !== undefined ? defaults.cumulativeDownloaded : 0,
+    cumulativeUploaded: pick('cumulativeUploaded', 0),
+    cumulativeDownloaded: pick('cumulativeDownloaded', 0),
 
     // Form values
     selectedClient: defaults.selectedClient || 'qbittorrent',
     selectedClientVersion: defaults.selectedClientVersion || null,
-    uploadRate: defaults.uploadRate !== undefined ? defaults.uploadRate : 50,
-    downloadRate: defaults.downloadRate !== undefined ? defaults.downloadRate : 100,
-    port: defaults.port !== undefined ? defaults.port : 6881,
-    vpnPortSync: defaults.vpnPortSync !== undefined ? defaults.vpnPortSync : false,
-    completionPercent: defaults.completionPercent !== undefined ? defaults.completionPercent : 0,
-    initialUploaded: defaults.initialUploaded !== undefined ? defaults.initialUploaded : 0,
-    initialDownloaded: defaults.initialDownloaded !== undefined ? defaults.initialDownloaded : 0,
-    randomizeRates: defaults.randomizeRates !== undefined ? defaults.randomizeRates : true,
-    randomRangePercent:
-      defaults.randomRangePercent !== undefined ? defaults.randomRangePercent : 20,
-    updateIntervalSeconds:
-      defaults.updateIntervalSeconds !== undefined ? defaults.updateIntervalSeconds : 5,
+    uploadRate: pick('uploadRate', 50),
+    downloadRate: pick('downloadRate', 100),
+    port: pick('port', 6881),
+    vpnPortSync: pick('vpnPortSync', false),
+    completionPercent: pick('completionPercent', 0),
+    initialUploaded: pick('initialUploaded', 0),
+    initialDownloaded: pick('initialDownloaded', 0),
+    randomizeRates: pick('randomizeRates', true),
+    randomRangePercent: pick('randomRangePercent', 20),
+    updateIntervalSeconds: pick('updateIntervalSeconds', 5),
 
     // Stop conditions
-    stopAtRatioEnabled:
-      defaults.stopAtRatioEnabled !== undefined ? defaults.stopAtRatioEnabled : false,
-    stopAtRatio: defaults.stopAtRatio !== undefined ? defaults.stopAtRatio : 2.0,
-    randomizeRatio: defaults.randomizeRatio !== undefined ? defaults.randomizeRatio : false,
-    randomRatioRangePercent:
-      defaults.randomRatioRangePercent !== undefined ? defaults.randomRatioRangePercent : 10,
+    stopAtRatioEnabled: pick('stopAtRatioEnabled', false),
+    stopAtRatio: pick('stopAtRatio', 2.0),
+    randomizeRatio: pick('randomizeRatio', false),
+    randomRatioRangePercent: pick('randomRatioRangePercent', 10),
     effectiveStopAtRatio:
       defaults.effectiveStopAtRatio !== undefined
         ? defaults.effectiveStopAtRatio
@@ -93,36 +95,26 @@ function createDefaultInstance(id, defaults = {}) {
               defaults.randomRatioRangePercent ?? 10
             )
           : null,
-    stopAtUploadedEnabled:
-      defaults.stopAtUploadedEnabled !== undefined ? defaults.stopAtUploadedEnabled : false,
-    stopAtUploadedGB: defaults.stopAtUploadedGB !== undefined ? defaults.stopAtUploadedGB : 10,
-    stopAtDownloadedEnabled:
-      defaults.stopAtDownloadedEnabled !== undefined ? defaults.stopAtDownloadedEnabled : false,
-    stopAtDownloadedGB:
-      defaults.stopAtDownloadedGB !== undefined ? defaults.stopAtDownloadedGB : 10,
-    stopAtSeedTimeEnabled:
-      defaults.stopAtSeedTimeEnabled !== undefined ? defaults.stopAtSeedTimeEnabled : false,
-    stopAtSeedTimeHours:
-      defaults.stopAtSeedTimeHours !== undefined ? defaults.stopAtSeedTimeHours : 24,
-    idleWhenNoLeechers:
-      defaults.idleWhenNoLeechers !== undefined ? defaults.idleWhenNoLeechers : false,
-    idleWhenNoSeeders:
-      defaults.idleWhenNoSeeders !== undefined ? defaults.idleWhenNoSeeders : false,
+    stopAtUploadedEnabled: pick('stopAtUploadedEnabled', false),
+    stopAtUploadedGB: pick('stopAtUploadedGB', 10),
+    stopAtDownloadedEnabled: pick('stopAtDownloadedEnabled', false),
+    stopAtDownloadedGB: pick('stopAtDownloadedGB', 10),
+    stopAtSeedTimeEnabled: pick('stopAtSeedTimeEnabled', false),
+    stopAtSeedTimeHours: pick('stopAtSeedTimeHours', 24),
+    idleWhenNoLeechers: pick('idleWhenNoLeechers', false),
+    idleWhenNoSeeders: pick('idleWhenNoSeeders', false),
 
     // Post stop action
-    postStopAction: defaults.postStopAction !== undefined ? defaults.postStopAction : 'idle',
+    postStopAction: pick('postStopAction', 'idle'),
 
     // Scrape interval
-    scrapeInterval: defaults.scrapeInterval !== undefined ? defaults.scrapeInterval : 60,
+    scrapeInterval: pick('scrapeInterval', 60),
 
     // Progressive rates
-    progressiveRatesEnabled:
-      defaults.progressiveRatesEnabled !== undefined ? defaults.progressiveRatesEnabled : false,
-    targetUploadRate: defaults.targetUploadRate !== undefined ? defaults.targetUploadRate : 100,
-    targetDownloadRate:
-      defaults.targetDownloadRate !== undefined ? defaults.targetDownloadRate : 200,
-    progressiveDurationHours:
-      defaults.progressiveDurationHours !== undefined ? defaults.progressiveDurationHours : 1,
+    progressiveRatesEnabled: pick('progressiveRatesEnabled', false),
+    targetUploadRate: pick('targetUploadRate', 100),
+    targetDownloadRate: pick('targetDownloadRate', 200),
+    progressiveDurationHours: pick('progressiveDurationHours', 1),
 
     // Status
     statusMessage: 'Select a torrent file to begin',
@@ -297,10 +289,9 @@ function updateActiveInstanceStore() {
   }
 }
 
-function buildInstanceDefaultsFromServer(serverInst) {
+function buildInstanceConfigDefaultsFromServer(serverInst) {
   const config = serverInst.config || serverInst;
   return {
-    source: serverInst.source || 'manual',
     selectedClient: config.client_type,
     selectedClientVersion: config.client_version,
     uploadRate: config.upload_rate,
@@ -310,8 +301,6 @@ function buildInstanceDefaultsFromServer(serverInst) {
     completionPercent: config.completion_percent,
     initialUploaded: bytesToMB(config.initial_uploaded),
     initialDownloaded: bytesToMB(config.initial_downloaded),
-    cumulativeUploaded: bytesToMB(serverInst.stats.uploaded),
-    cumulativeDownloaded: bytesToMB(serverInst.stats.downloaded),
     randomizeRates: config.randomize_rates,
     randomRangePercent: config.random_range_percent,
     stopAtRatioEnabled: config.stop_at_ratio !== null,
@@ -336,6 +325,15 @@ function buildInstanceDefaultsFromServer(serverInst) {
   };
 }
 
+function buildInstanceDefaultsFromServer(serverInst) {
+  return {
+    source: serverInst.source || 'manual',
+    ...buildInstanceConfigDefaultsFromServer(serverInst),
+    cumulativeUploaded: bytesToMB(serverInst.stats.uploaded),
+    cumulativeDownloaded: bytesToMB(serverInst.stats.downloaded),
+  };
+}
+
 function buildRestoredInstance(serverInst, statusMessage = 'restored from server') {
   const instance = createDefaultInstance(
     serverInst.id,
@@ -352,28 +350,26 @@ function buildRestoredInstance(serverInst, statusMessage = 'restored from server
   instance.isPaused = flags.isPaused;
 
   const trackerIssue = getTrackerIssue(serverInst.stats);
-  if (trackerIssue) {
-    instance.statusMessage = trackerIssue.statusMessage;
-    instance.statusType = trackerIssue.statusType;
-    instance.statusIcon = trackerIssue.statusIcon;
-  } else if (instance.isPaused) {
-    instance.statusMessage = `Paused - ${statusMessage}`;
-    instance.statusType = 'paused';
-    instance.statusIcon = 'pause';
-  } else if (flags.isIdling) {
+  let idleStatus = null;
+  if (flags.isIdling) {
     const derived = getStatusFromStats(serverInst.stats);
-    instance.statusMessage = derived.statusMessage || 'Idling';
-    instance.statusType = derived.statusType || 'idle';
-    instance.statusIcon = derived.statusIcon || null;
-  } else if (instance.isRunning) {
-    instance.statusMessage = `Running - ${statusMessage}`;
-    instance.statusType = 'running';
-    instance.statusIcon = 'rocket';
-  } else {
-    instance.statusMessage = 'Ready to start faking';
-    instance.statusType = 'idle';
-    instance.statusIcon = null;
+    idleStatus = {
+      statusMessage: derived.statusMessage || 'Idling',
+      statusType: derived.statusType || 'idle',
+      statusIcon: derived.statusIcon || null,
+    };
   }
+  Object.assign(
+    instance,
+    getRuntimeStatus({
+      trackerIssue,
+      isPaused: instance.isPaused,
+      idleStatus,
+      isRunning: instance.isRunning,
+      pausedMessage: `Paused - ${statusMessage}`,
+      runningMessage: `Running - ${statusMessage}`,
+    })
+  );
 
   return instance;
 }
@@ -393,26 +389,22 @@ function buildMergedInstance(serverInst) {
   instance.isRunning = flags.isRunning;
   instance.isPaused = flags.isPaused;
 
-  if (instance.isPaused) {
-    instance.statusMessage = 'Paused - added from watch folder';
-    instance.statusType = 'paused';
-    instance.statusIcon = 'pause';
-  } else if (flags.isIdling) {
-    const status = serverInst.stats?.is_idling
+  const idleStatus = flags.isIdling
+    ? serverInst.stats?.is_idling
       ? getStatusFromStats(serverInst.stats)
-      : getIdlingStatus();
-    instance.statusMessage = status.statusMessage;
-    instance.statusType = status.statusType;
-    instance.statusIcon = status.statusIcon;
-  } else if (instance.isRunning) {
-    instance.statusMessage = 'Running - added from watch folder';
-    instance.statusType = 'running';
-    instance.statusIcon = 'rocket';
-  } else {
-    instance.statusMessage = 'Ready to start - added from watch folder';
-    instance.statusType = 'idle';
-    instance.statusIcon = null;
-  }
+      : getIdlingStatus()
+    : null;
+  Object.assign(
+    instance,
+    getRuntimeStatus({
+      isPaused: instance.isPaused,
+      idleStatus,
+      isRunning: instance.isRunning,
+      pausedMessage: 'Paused - added from watch folder',
+      runningMessage: 'Running - added from watch folder',
+      readyMessage: 'Ready to start - added from watch folder',
+    })
+  );
 
   return instance;
 }
@@ -897,39 +889,10 @@ export const instanceActions = {
     if (serverInst) {
       if (existing) {
         // Update existing instance with actual backend config
-        const serverDefaults = buildInstanceDefaultsFromServer(serverInst);
-        instanceActions.updateInstance(normalizedId, {
-          selectedClient: serverDefaults.selectedClient,
-          selectedClientVersion: serverDefaults.selectedClientVersion,
-          uploadRate: serverDefaults.uploadRate,
-          downloadRate: serverDefaults.downloadRate,
-          port: serverDefaults.port,
-          vpnPortSync: serverDefaults.vpnPortSync,
-          completionPercent: serverDefaults.completionPercent,
-          initialUploaded: serverDefaults.initialUploaded,
-          initialDownloaded: serverDefaults.initialDownloaded,
-          randomizeRates: serverDefaults.randomizeRates,
-          randomRangePercent: serverDefaults.randomRangePercent,
-          progressiveRatesEnabled: serverDefaults.progressiveRatesEnabled,
-          targetUploadRate: serverDefaults.targetUploadRate,
-          targetDownloadRate: serverDefaults.targetDownloadRate,
-          progressiveDurationHours: serverDefaults.progressiveDurationHours,
-          stopAtRatioEnabled: serverDefaults.stopAtRatioEnabled,
-          stopAtRatio: serverDefaults.stopAtRatio,
-          randomizeRatio: serverDefaults.randomizeRatio,
-          randomRatioRangePercent: serverDefaults.randomRatioRangePercent,
-          effectiveStopAtRatio: serverDefaults.effectiveStopAtRatio,
-          stopAtUploadedEnabled: serverDefaults.stopAtUploadedEnabled,
-          stopAtUploadedGB: serverDefaults.stopAtUploadedGB,
-          stopAtDownloadedEnabled: serverDefaults.stopAtDownloadedEnabled,
-          stopAtDownloadedGB: serverDefaults.stopAtDownloadedGB,
-          stopAtSeedTimeEnabled: serverDefaults.stopAtSeedTimeEnabled,
-          stopAtSeedTimeHours: serverDefaults.stopAtSeedTimeHours,
-          idleWhenNoLeechers: serverDefaults.idleWhenNoLeechers,
-          idleWhenNoSeeders: serverDefaults.idleWhenNoSeeders,
-          postStopAction: serverDefaults.postStopAction,
-          scrapeInterval: serverDefaults.scrapeInterval,
-        });
+        instanceActions.updateInstance(
+          normalizedId,
+          buildInstanceConfigDefaultsFromServer(serverInst)
+        );
         if (
           gridSummary?.source &&
           (gridSummary.source === 'watch_folder' || gridSummary.source === 'manual')
@@ -986,20 +949,22 @@ export const instanceActions = {
       const trackerIssue = getTrackerIssue(gridSummary);
       if (trackerIssue) {
         instance.trackerMessage = trackerIssue.statusMessage;
-        instance.statusMessage = trackerIssue.statusMessage;
-        instance.statusType = trackerIssue.statusType;
-        instance.statusIcon = trackerIssue.statusIcon;
-      } else if (instance.isPaused) {
-        instance.statusMessage = 'Paused';
-        instance.statusType = 'paused';
-        instance.statusIcon = 'pause';
-      } else if (summaryState === 'idle') {
-        const status = gridSummary?.isIdling ? getStatusFromStats(gridSummary) : getIdlingStatus();
+      }
+      const idleStatus =
+        summaryState === 'idle'
+          ? gridSummary?.isIdling
+            ? getStatusFromStats(gridSummary)
+            : getIdlingStatus()
+          : null;
+      const status = getRuntimeStatus({
+        trackerIssue,
+        isPaused: instance.isPaused,
+        idleStatus,
+        isRunning: instance.isRunning,
+        includeReady: false,
+      });
+      if (status) {
         Object.assign(instance, status);
-      } else if (instance.isRunning) {
-        instance.statusMessage = 'Actively faking ratio...';
-        instance.statusType = 'running';
-        instance.statusIcon = 'rocket';
       } else if (instance.torrent) {
         instance.statusMessage = 'Ready to start faking';
         instance.statusType = 'idle';
@@ -1082,23 +1047,14 @@ export const instanceActions = {
     if (isPaused !== undefined) updates.isPaused = isPaused;
     if (stats !== undefined) updates.stats = stats;
 
-    const trackerIssue = getTrackerIssue(stats);
-    if (trackerIssue) {
-      updates.statusMessage = trackerIssue.statusMessage;
-      updates.statusType = trackerIssue.statusType;
-      updates.statusIcon = trackerIssue.statusIcon;
-    } else if (isPaused) {
-      updates.statusMessage = 'Paused';
-      updates.statusType = 'paused';
-      updates.statusIcon = 'pause';
-    } else if (isRunning) {
-      updates.statusMessage = 'Actively faking ratio...';
-      updates.statusType = 'running';
-      updates.statusIcon = 'rocket';
-    } else if (isRunning === false) {
-      updates.statusMessage = 'Ready to start faking';
-      updates.statusType = 'idle';
-      updates.statusIcon = null;
+    const status = getRuntimeStatus({
+      trackerIssue: getTrackerIssue(stats),
+      isPaused,
+      isRunning,
+      includeReady: isRunning === false,
+    });
+    if (status) {
+      Object.assign(updates, status);
     }
 
     instanceActions.updateInstance(id, updates);

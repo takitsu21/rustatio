@@ -97,11 +97,8 @@ pub struct AnnounceEvent {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
-#[allow(dead_code)]
 pub enum AnnounceType {
     Started,
-    Periodic,
-    Stopped,
 }
 
 #[derive(Debug, Serialize)]
@@ -220,7 +217,6 @@ pub struct StoppedEvent {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
-#[allow(dead_code)]
 pub enum StopReason {
     UserCommand,
     UserInterrupt,
@@ -228,7 +224,6 @@ pub enum StopReason {
     TargetUploaded,
     TargetDownloaded,
     TargetSeedTime,
-    NoLeechers,
     Error,
 }
 

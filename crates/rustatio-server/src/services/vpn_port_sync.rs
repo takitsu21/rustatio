@@ -1,6 +1,6 @@
 use super::state::AppState;
-use crate::services::GluetunAuth;
-use serde::Deserialize;
+use crate::services::gluetun::GluetunClient;
+use crate::util::env::env_bool;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
@@ -17,15 +17,9 @@ pub struct VpnPortSyncConfig {
     pub interval: Duration,
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-struct GluetunPortForward {
-    port: u16,
-}
-
 impl VpnPortSyncConfig {
     pub fn from_env() -> Self {
-        let enabled = std::env::var("VPN_PORT_SYNC")
-            .is_ok_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"));
+        let enabled = env_bool("VPN_PORT_SYNC", false);
 
         let interval = std::env::var("VPN_PORT_SYNC_INTERVAL_SECONDS")
             .ok()
@@ -71,8 +65,7 @@ async fn sync_loop(
     config: VpnPortSyncConfig,
     mut shutdown_rx: mpsc::Receiver<()>,
 ) {
-    let auth = GluetunAuth::from_env();
-    let client = match reqwest::Client::builder().timeout(Duration::from_secs(2)).build() {
+    let client = match GluetunClient::from_env(Duration::from_secs(2)) {
         Ok(client) => client,
         Err(err) => {
             tracing::error!("VPN port sync failed to build HTTP client: {}", err);
@@ -87,7 +80,7 @@ async fn sync_loop(
         tokio::select! {
             _ = shutdown_rx.recv() => break,
             _ = ticker.tick() => {
-                if let Err(err) = sync_once(&state, &client, &auth).await {
+                if let Err(err) = sync_once(&state, &client).await {
                     tracing::debug!("VPN port sync skipped update: {}", err);
                 }
             }
@@ -95,12 +88,11 @@ async fn sync_loop(
     }
 }
 
-async fn sync_once(
-    state: &AppState,
-    client: &reqwest::Client,
-    auth: &GluetunAuth,
-) -> Result<(), String> {
-    let port = fetch_forwarded_port(client, auth).await?;
+async fn sync_once(state: &AppState, client: &GluetunClient) -> Result<(), String> {
+    let port = client
+        .fetch_forwarded_port()
+        .await?
+        .ok_or_else(|| "Gluetun has no forwarded port available yet".to_string())?;
     if state.current_forwarded_port() == Some(port) {
         return Ok(());
     }
@@ -119,43 +111,9 @@ async fn sync_once(
     Ok(())
 }
 
-async fn fetch_forwarded_port(client: &reqwest::Client, auth: &GluetunAuth) -> Result<u16, String> {
-    let response = auth
-        .get(client, "/v1/portforward")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to query Gluetun port forward endpoint: {e}"))?;
-
-    if !response.status().is_success() {
-        return Err(format!("Gluetun port forward endpoint returned HTTP {}", response.status()));
-    }
-
-    let payload = response
-        .json::<GluetunPortForward>()
-        .await
-        .map_err(|e| format!("Failed to parse Gluetun port forward response: {e}"))?;
-
-    normalize_port(payload.port)
-        .ok_or_else(|| "Gluetun has no forwarded port available yet".to_string())
-}
-
-const fn normalize_port(port: u16) -> Option<u16> {
-    if port == 0 {
-        None
-    } else {
-        Some(port)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn normalize_port_ignores_zero() {
-        assert_eq!(normalize_port(0), None);
-        assert_eq!(normalize_port(51413), Some(51413));
-    }
 
     #[test]
     fn config_defaults_to_disabled() {

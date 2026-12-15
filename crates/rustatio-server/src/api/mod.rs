@@ -8,6 +8,8 @@ mod openapi;
 
 pub use openapi::ApiDoc;
 
+mod delete;
+
 use std::sync::Arc;
 use tokio::sync::RwLock;
 

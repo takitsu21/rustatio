@@ -1,7 +1,5 @@
 use super::instance::FakerInstance;
-use super::lifecycle::InstanceLifecycle;
 use super::state::AppState;
-use rustatio_core::logger::set_instance_context_str;
 use rustatio_core::{FakerState, RatioFakerHandle};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -120,43 +118,28 @@ async fn update_instances(
         let before = faker.stats_snapshot();
         let should_update = matches!(before.state, FakerState::Running);
         let should_retry = matches!(before.state, FakerState::Stopped)
-            && before.tracker_error.as_deref() == Some("Tracker unavailable")
+            && faker.can_retry_tracker().await
             && faker.tracker_retry_due_now().await;
 
         if !should_update && !should_retry {
             continue;
         }
 
-        let label = {
-            let guard = instances.read().await;
-            guard
-                .get(&id)
-                .map(|instance| instance.summary.name.clone())
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| id.clone())
-        };
-        set_instance_context_str(Some(&label));
         let result = if should_retry {
-            state.recover_tracker_instance(&id).await.map(|_| ())
+            state.recover_tracker_runtime(&id).await.map(|_| ())
         } else {
-            faker.update().await.map_err(|e| e.to_string())
+            state.update_instance_runtime(&id).await.map(|_| ())
         };
         if let Err(e) = result {
             let action = if should_retry { "tracker recovery" } else { "update" };
             tracing::warn!("Scheduler: {} failed for instance {}: {}", action, id, e);
             continue;
         }
-
-        let after = faker.stats_snapshot();
-        {
-            let mut guard = instances.write().await;
-            if let Some(instance) = guard.get_mut(&id) {
-                instance.cumulative_uploaded = after.uploaded;
-                instance.cumulative_downloaded = after.downloaded;
-                instance.config.completion_percent = after.torrent_completion;
-            }
+        if should_retry {
+            state.refresh_peer_listener_port().await;
         }
 
+        let after = faker.stats_snapshot();
         if std::mem::discriminant(&after.state) != std::mem::discriminant(&before.state)
             || after.stop_condition_met != before.stop_condition_met
             || after.is_idling != before.is_idling
@@ -171,4 +154,68 @@ async fn update_instances(
     }
 
     (dirty, updated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::events::EventBroadcaster;
+    use rustatio_core::{FakerConfig, TorrentInfo, TRACKER_UNAVAILABLE};
+
+    fn torrent(port: u16) -> TorrentInfo {
+        TorrentInfo {
+            info_hash: [9; 20],
+            announce: format!("http://127.0.0.1:{port}/announce"),
+            announce_list: None,
+            name: "retry".to_string(),
+            total_size: 1024,
+            piece_length: 256,
+            num_pieces: 4,
+            creation_date: None,
+            comment: None,
+            created_by: None,
+            is_single_file: true,
+            file_count: 1,
+            files: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn tracker_retry_leaves_save_and_emit_to_scheduler() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().to_string_lossy().to_string();
+        let state = AppState::new(&path);
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let port = listener.local_addr()?.port();
+        drop(listener);
+
+        state
+            .create_instance("retry", torrent(port), FakerConfig::default())
+            .await
+            .map_err(anyhow::Error::msg)?;
+        {
+            let instances = state.instances.read().await;
+            let instance = instances.get("retry").ok_or_else(|| anyhow::anyhow!("missing"))?;
+            let mut stats = instance.faker.stats_snapshot();
+            stats.state = FakerState::Stopped;
+            stats.tracker_error = Some(TRACKER_UNAVAILABLE.to_string());
+            stats.tracker_retry_attempt = 1;
+            stats.tracker_retry_at_ms = Some(0);
+            instance.faker.restore_snapshot(stats).await;
+        }
+
+        let state_file = temp.path().join("state.json");
+        tokio::fs::remove_file(&state_file).await?;
+        let mut events = state.subscribe_instance_events();
+
+        let (_, updated) = update_instances(&state, &state.instances).await;
+        assert_eq!(updated, vec!["retry".to_string()]);
+        assert!(!state_file.exists(), "retry update must not persist before scheduler decides");
+        assert!(
+            matches!(events.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)),
+            "retry update must not emit before scheduler"
+        );
+        Ok(())
+    }
 }

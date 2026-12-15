@@ -1,28 +1,95 @@
-use crate::state::{
-    allocate_id, now_millis, put_instance, take_instance, to_js, WasmFakerInstance, INSTANCES,
-};
+use crate::state;
 use rustatio_core::{
-    primary_tracker_host, FakerConfig, FakerState, GridImportSettings, InstanceSummary,
-    PresetSettings, RatioFaker, TorrentInfo,
+    primary_tracker_host, FakerConfig, GridImportSettings, InstanceSummary, PresetSettings,
+    TorrentInfo,
 };
-use std::fmt::Write;
-use std::sync::Arc;
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::future::Future;
 use wasm_bindgen::prelude::*;
+
+#[derive(Default)]
+struct Outcome {
+    succeeded: Vec<String>,
+    failed: Vec<Value>,
+}
+
+impl Outcome {
+    fn success(&mut self, id: u32) {
+        self.succeeded.push(id.to_string());
+    }
+
+    fn failure(&mut self, id: u32, error: impl Into<String>) {
+        let error = error.into();
+        self.failed.push(json!({ "id": id.to_string(), "error": error }));
+    }
+
+    fn value(self) -> Value {
+        json!({ "succeeded": self.succeeded, "failed": self.failed })
+    }
+}
+
+async fn run_async<F, Fut>(ids_json: JsValue, action: F) -> Result<JsValue, JsValue>
+where
+    F: Fn(state::WasmFakerInstance) -> Fut,
+    Fut: Future<Output = (state::WasmFakerInstance, Result<(), String>)>,
+{
+    let ids: Vec<u32> = state::from_js(ids_json)?;
+    let mut outcome = Outcome::default();
+
+    for id in ids {
+        let result = {
+            let action = &action;
+            state::with_instance(id, |instance| async move {
+                let (instance, inner) = action(instance).await;
+                (instance, Ok(inner))
+            })
+            .await
+        };
+        match result {
+            Ok(Ok(())) => outcome.success(id),
+            Ok(Err(error)) => outcome.failure(id, error),
+            Err(_) => outcome.failure(id, format!("Instance {id} not found")),
+        }
+    }
+
+    state::to_js(&outcome.value())
+}
+
+fn run_sync<F>(ids_json: JsValue, mut action: F) -> Result<JsValue, JsValue>
+where
+    F: FnMut(&mut state::WasmFakerInstance) -> Result<(), String>,
+{
+    let ids: Vec<u32> = state::from_js(ids_json)?;
+    let mut outcome = Outcome::default();
+
+    state::INSTANCES.with(|instances| {
+        let mut instances_ref = instances.borrow_mut();
+        for id in ids {
+            match instances_ref.get_mut(&id) {
+                Some(instance) => match action(instance) {
+                    Ok(()) => outcome.success(id),
+                    Err(error) => outcome.failure(id, error),
+                },
+                None => outcome.failure(id, format!("Instance {id} not found")),
+            }
+        }
+    });
+
+    state::to_js(&outcome.value())
+}
 
 // --- Grid Operations ---
 
 #[wasm_bindgen]
 pub async fn grid_import(torrent_files: JsValue, config_json: JsValue) -> Result<JsValue, JsValue> {
-    let files: Vec<Vec<u8>> = serde_wasm_bindgen::from_value(torrent_files)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let files: Vec<Vec<u8>> = state::from_js(torrent_files)?;
+    let settings: GridImportSettings = state::from_js(config_json)?;
 
-    let settings: GridImportSettings = serde_wasm_bindgen::from_value(config_json)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let mut imported: Vec<serde_json::Value> = Vec::new();
+    let mut imported: Vec<Value> = Vec::new();
     let mut duplicates: Vec<String> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
-    let mut seen_hashes = std::collections::HashSet::new();
+    let mut seen_hashes = HashSet::new();
 
     for file_bytes in &files {
         let torrent = match TorrentInfo::from_bytes_summary(file_bytes) {
@@ -39,259 +106,116 @@ pub async fn grid_import(torrent_files: JsValue, config_json: JsValue) -> Result
         config.initial_downloaded = 0;
 
         let name = torrent.name.clone();
-        let info_hash_hex = torrent.info_hash.iter().fold(String::new(), |mut acc, b| {
-            let _ = write!(acc, "{b:02x}");
-            acc
-        });
         let torrent_info_hash = torrent.info_hash;
+        let info_hash_hex = state::info_hash_hex(&torrent_info_hash);
         let total_size = torrent.total_size;
 
         if !seen_hashes.insert(torrent_info_hash) {
             duplicates.push(format!("{name}: duplicate in import batch"));
             continue;
         }
-
-        let already_imported = INSTANCES.with(|instances| {
-            instances
-                .borrow()
-                .values()
-                .any(|instance| instance.torrent_info_hash == torrent_info_hash)
-        });
-        if already_imported {
+        if state::has_torrent(&torrent_info_hash) {
             duplicates.push(format!("{name}: already imported"));
             continue;
         }
 
-        let id = allocate_id();
+        let id = state::allocate_id();
+        let mut seed = state::InstanceSeed::fresh();
+        seed.tags = settings.tags.clone();
 
-        let torrent = Arc::new(torrent.without_files());
-        let summary = Arc::new(torrent.summary());
-
-        match RatioFaker::new(Arc::clone(&torrent), config.clone(), None) {
-            Ok(mut faker) => {
+        match state::build_instance(torrent, config, seed) {
+            Ok(mut instance) => {
                 if settings.auto_start {
-                    if let Err(e) = faker.start().await {
+                    if let Err(e) = instance.faker.start().await {
                         errors.push(format!("{name}: {e}"));
                         continue;
                     }
                 }
 
-                INSTANCES.with(|instances| {
-                    instances.borrow_mut().insert(
-                        id,
-                        WasmFakerInstance {
-                            faker,
-                            torrent,
-                            summary,
-                            config,
-                            torrent_info_hash,
-                            cumulative_uploaded: 0,
-                            cumulative_downloaded: 0,
-                            tags: settings.tags.clone(),
-                            created_at: now_millis(),
-                        },
-                    );
-                });
-
-                imported.push(serde_json::json!({
+                state::put_instance(id, instance);
+                imported.push(json!({
                     "id": id.to_string(),
                     "name": name,
                     "infoHash": info_hash_hex,
                     "totalSize": total_size,
                 }));
             }
-            Err(e) => {
-                errors.push(format!("{name}: {e}"));
-            }
+            Err(e) => errors.push(format!("{name}: {e}")),
         }
     }
 
-    let result =
-        serde_json::json!({ "imported": imported, "duplicates": duplicates, "errors": errors });
-    to_js(&result)
+    let result = json!({ "imported": imported, "duplicates": duplicates, "errors": errors });
+    state::to_js(&result)
 }
 
 #[wasm_bindgen]
 pub async fn grid_start(ids_json: JsValue) -> Result<JsValue, JsValue> {
-    let ids: Vec<u32> =
-        serde_wasm_bindgen::from_value(ids_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let mut succeeded: Vec<String> = Vec::new();
-    let mut failed: Vec<serde_json::Value> = Vec::new();
-
-    for id in ids {
-        match take_instance(id) {
-            Ok(mut instance) => {
-                match instance.faker.start().await {
-                    Ok(()) => succeeded.push(id.to_string()),
-                    Err(e) => failed
-                        .push(serde_json::json!({ "id": id.to_string(), "error": e.to_string() })),
-                }
-                put_instance(id, instance);
-            }
-            Err(_) => {
-                failed.push(serde_json::json!({ "id": id.to_string(), "error": format!("Instance {} not found", id) }));
-            }
-        }
-    }
-
-    let result = serde_json::json!({ "succeeded": succeeded, "failed": failed });
-    to_js(&result)
+    run_async(ids_json, |instance| async move {
+        let mut instance = instance;
+        let result = instance.faker.start().await.map_err(|e| e.to_string());
+        (instance, result)
+    })
+    .await
 }
 
 #[wasm_bindgen]
 pub async fn grid_stop(ids_json: JsValue) -> Result<JsValue, JsValue> {
-    let ids: Vec<u32> =
-        serde_wasm_bindgen::from_value(ids_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let mut succeeded: Vec<String> = Vec::new();
-    let mut failed: Vec<serde_json::Value> = Vec::new();
-
-    for id in ids {
-        match take_instance(id) {
-            Ok(mut instance) => {
-                let final_stats = instance.faker.get_stats();
-                match instance.faker.stop().await {
-                    Ok(()) => {
-                        instance.cumulative_uploaded = final_stats.uploaded;
-                        instance.cumulative_downloaded = final_stats.downloaded;
-                        succeeded.push(id.to_string());
-                    }
-                    Err(e) => failed
-                        .push(serde_json::json!({ "id": id.to_string(), "error": e.to_string() })),
-                }
-                put_instance(id, instance);
-            }
-            Err(_) => {
-                failed.push(serde_json::json!({ "id": id.to_string(), "error": format!("Instance {} not found", id) }));
-            }
+    run_async(ids_json, |instance| async move {
+        let mut instance = instance;
+        let final_stats = instance.faker.get_stats();
+        let result = instance.faker.stop().await.map_err(|e| e.to_string());
+        if result.is_ok() {
+            instance.cumulative_uploaded = final_stats.uploaded;
+            instance.cumulative_downloaded = final_stats.downloaded;
         }
-    }
-
-    let result = serde_json::json!({ "succeeded": succeeded, "failed": failed });
-    to_js(&result)
+        (instance, result)
+    })
+    .await
 }
 
 #[wasm_bindgen]
 pub fn grid_pause(ids_json: JsValue) -> Result<JsValue, JsValue> {
-    let ids: Vec<u32> =
-        serde_wasm_bindgen::from_value(ids_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let mut succeeded: Vec<String> = Vec::new();
-    let mut failed: Vec<serde_json::Value> = Vec::new();
-
-    for id in ids {
-        match take_instance(id) {
-            Ok(mut instance) => {
-                match instance.faker.pause() {
-                    Ok(()) => succeeded.push(id.to_string()),
-                    Err(e) => failed
-                        .push(serde_json::json!({ "id": id.to_string(), "error": e.to_string() })),
-                }
-                put_instance(id, instance);
-            }
-            Err(_) => {
-                failed.push(serde_json::json!({ "id": id.to_string(), "error": format!("Instance {} not found", id) }));
-            }
-        }
-    }
-
-    let result = serde_json::json!({ "succeeded": succeeded, "failed": failed });
-    to_js(&result)
+    run_sync(ids_json, |instance| instance.faker.pause().map_err(|e| e.to_string()))
 }
 
 #[wasm_bindgen]
 pub fn grid_resume(ids_json: JsValue) -> Result<JsValue, JsValue> {
-    let ids: Vec<u32> =
-        serde_wasm_bindgen::from_value(ids_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let mut succeeded: Vec<String> = Vec::new();
-    let mut failed: Vec<serde_json::Value> = Vec::new();
-
-    for id in ids {
-        match take_instance(id) {
-            Ok(mut instance) => {
-                match instance.faker.resume() {
-                    Ok(()) => succeeded.push(id.to_string()),
-                    Err(e) => failed
-                        .push(serde_json::json!({ "id": id.to_string(), "error": e.to_string() })),
-                }
-                put_instance(id, instance);
-            }
-            Err(_) => {
-                failed.push(serde_json::json!({ "id": id.to_string(), "error": format!("Instance {} not found", id) }));
-            }
-        }
-    }
-
-    let result = serde_json::json!({ "succeeded": succeeded, "failed": failed });
-    to_js(&result)
+    run_sync(ids_json, |instance| instance.faker.resume().map_err(|e| e.to_string()))
 }
 
 #[wasm_bindgen]
 pub fn grid_delete(ids_json: JsValue) -> Result<JsValue, JsValue> {
-    let ids: Vec<u32> =
-        serde_wasm_bindgen::from_value(ids_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let ids: Vec<u32> = state::from_js(ids_json)?;
+    let mut outcome = Outcome::default();
 
-    let mut succeeded: Vec<String> = Vec::new();
-    let mut failed: Vec<serde_json::Value> = Vec::new();
-
-    INSTANCES.with(|instances| {
+    state::INSTANCES.with(|instances| {
         let mut instances_ref = instances.borrow_mut();
         for id in ids {
             if instances_ref.remove(&id).is_some() {
-                succeeded.push(id.to_string());
+                outcome.success(id);
             } else {
-                failed.push(serde_json::json!({ "id": id.to_string(), "error": format!("Instance {} not found", id) }));
+                outcome.failure(id, format!("Instance {id} not found"));
             }
         }
     });
 
-    let result = serde_json::json!({ "succeeded": succeeded, "failed": failed });
-    to_js(&result)
+    state::to_js(&outcome.value())
 }
 
 #[wasm_bindgen]
 pub fn grid_update_config(ids_json: JsValue, config_json: JsValue) -> Result<JsValue, JsValue> {
-    let ids: Vec<u32> =
-        serde_wasm_bindgen::from_value(ids_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
-    let preset: PresetSettings = serde_wasm_bindgen::from_value(config_json)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let preset: PresetSettings = state::from_js(config_json)?;
     let faker_config: FakerConfig = preset.into();
 
-    let mut succeeded: Vec<String> = Vec::new();
-    let mut failed: Vec<serde_json::Value> = Vec::new();
+    run_sync(ids_json, |instance| {
+        let mut new_config = faker_config.clone();
+        new_config.initial_uploaded = instance.cumulative_uploaded;
+        new_config.initial_downloaded = instance.cumulative_downloaded;
 
-    INSTANCES.with(|instances| {
-        let mut instances_ref = instances.borrow_mut();
-        for id in ids {
-            match instances_ref.get_mut(&id) {
-                Some(instance) => {
-                    let mut new_config = faker_config.clone();
-                    new_config.initial_uploaded = instance.cumulative_uploaded;
-                    new_config.initial_downloaded = instance.cumulative_downloaded;
-
-                    match instance.faker.update_config(new_config, None) {
-                        Ok(()) => {
-                            instance.config = faker_config.clone();
-                            succeeded.push(id.to_string());
-                        }
-                        Err(e) => {
-                            failed.push(serde_json::json!({ "id": id.to_string(), "error": e.to_string() }));
-                        }
-                    }
-                }
-                None => {
-                    failed.push(
-                        serde_json::json!({ "id": id.to_string(), "error": format!("Instance {} not found", id) }),
-                    );
-                }
-            }
-        }
-    });
-
-    let result = serde_json::json!({ "succeeded": succeeded, "failed": failed });
-    to_js(&result)
+        instance.faker.update_config(new_config, None).map_err(|e| e.to_string())?;
+        instance.config = faker_config.clone();
+        Ok(())
+    })
 }
 
 #[wasm_bindgen]
@@ -300,16 +224,13 @@ pub fn grid_tag(
     add_tags: JsValue,
     remove_tags: JsValue,
 ) -> Result<JsValue, JsValue> {
-    let ids: Vec<u32> =
-        serde_wasm_bindgen::from_value(ids_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
-    let add: Vec<String> =
-        serde_wasm_bindgen::from_value(add_tags).map_err(|e| JsValue::from_str(&e.to_string()))?;
-    let remove: Vec<String> = serde_wasm_bindgen::from_value(remove_tags)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let ids: Vec<u32> = state::from_js(ids_json)?;
+    let add: Vec<String> = state::from_js(add_tags)?;
+    let remove: Vec<String> = state::from_js(remove_tags)?;
 
     let mut updated = 0u32;
 
-    INSTANCES.with(|instances| {
+    state::INSTANCES.with(|instances| {
         let mut instances_ref = instances.borrow_mut();
         for id in ids {
             if let Some(instance) = instances_ref.get_mut(&id) {
@@ -326,16 +247,15 @@ pub fn grid_tag(
         }
     });
 
-    let result = serde_json::json!({ "updated": updated });
-    to_js(&result)
+    let result = json!({ "updated": updated });
+    state::to_js(&result)
 }
 
 #[wasm_bindgen]
 pub fn set_instance_tags(id: u32, tags_json: JsValue) -> Result<(), JsValue> {
-    let tags: Vec<String> =
-        serde_wasm_bindgen::from_value(tags_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let tags: Vec<String> = state::from_js(tags_json)?;
 
-    INSTANCES.with(|instances| {
+    state::INSTANCES.with(|instances| {
         let mut instances_ref = instances.borrow_mut();
         match instances_ref.get_mut(&id) {
             Some(instance) => {
@@ -349,55 +269,62 @@ pub fn set_instance_tags(id: u32, tags_json: JsValue) -> Result<(), JsValue> {
 
 #[wasm_bindgen]
 pub fn list_summaries() -> Result<JsValue, JsValue> {
-    let mut summaries: Vec<InstanceSummary> = Vec::new();
+    let summaries: Vec<InstanceSummary> = state::INSTANCES.with(|instances| {
+        let instances_ref = instances.borrow();
+        instances_ref
+            .iter()
+            .map(|(id, instance)| {
+                let stats = instance.faker.get_stats();
+                InstanceSummary {
+                    id: id.to_string(),
+                    name: instance.torrent.name.clone(),
+                    info_hash: state::info_hash_hex(&instance.torrent_info_hash),
+                    primary_tracker_host: primary_tracker_host(&instance.torrent.announce),
+                    state: rustatio_core::faker_state_label(stats.state, stats.is_idling)
+                        .to_string(),
+                    is_tracker_invalid: stats.tracker_error.is_some(),
+                    tracker_error: stats.tracker_error.clone(),
+                    tracker_retry_attempt: stats.tracker_retry_attempt,
+                    tracker_retry_at_ms: stats.tracker_retry_at_ms,
+                    tags: instance.tags.clone(),
+                    total_size: instance.torrent.total_size,
+                    uploaded: stats.uploaded,
+                    downloaded: stats.downloaded,
+                    ratio: stats.ratio,
+                    current_upload_rate: stats.current_upload_rate,
+                    current_download_rate: stats.current_download_rate,
+                    seeders: stats.seeders,
+                    leechers: stats.leechers,
+                    left: stats.left,
+                    torrent_completion: stats.torrent_completion,
+                    source: rustatio_core::source_label(false).to_string(),
+                    created_at: instance.created_at,
+                    is_idling: stats.is_idling,
+                    idling_reason: stats.idling_reason.clone(),
+                    stop_condition_met: stats.stop_condition_met,
+                    post_stop_action: stats.post_stop_action,
+                    effective_stop_at_ratio: stats.effective_stop_at_ratio,
+                }
+            })
+            .collect()
+    });
 
-    // Collect IDs first to avoid borrow issues with async get_stats
-    let ids: Vec<u32> = INSTANCES.with(|instances| instances.borrow().keys().copied().collect());
+    state::to_js(&summaries)
+}
 
-    for id in ids {
-        let instance = take_instance(id)?;
-        let stats = instance.faker.get_stats();
-        let info_hash_hex = instance.torrent_info_hash.iter().fold(String::new(), |mut acc, b| {
-            let _ = write!(acc, "{b:02x}");
-            acc
-        });
+#[cfg(test)]
+mod tests {
+    use super::Outcome;
 
-        summaries.push(InstanceSummary {
-            id: id.to_string(),
-            name: instance.torrent.name.clone(),
-            info_hash: info_hash_hex,
-            primary_tracker_host: primary_tracker_host(&instance.torrent.announce),
-            state: match stats.state {
-                FakerState::Paused => "paused".to_string(),
-                _ if stats.is_idling => "idle".to_string(),
-                _ => format!("{:?}", stats.state).to_lowercase(),
-            },
-            is_tracker_invalid: stats.tracker_error.is_some(),
-            tracker_error: stats.tracker_error.clone(),
-            tracker_retry_attempt: stats.tracker_retry_attempt,
-            tracker_retry_at_ms: stats.tracker_retry_at_ms,
-            tags: instance.tags.clone(),
-            total_size: instance.torrent.total_size,
-            uploaded: stats.uploaded,
-            downloaded: stats.downloaded,
-            ratio: stats.ratio,
-            current_upload_rate: stats.current_upload_rate,
-            current_download_rate: stats.current_download_rate,
-            seeders: stats.seeders,
-            leechers: stats.leechers,
-            left: stats.left,
-            torrent_completion: stats.torrent_completion,
-            source: "manual".to_string(),
-            created_at: instance.created_at,
-            is_idling: stats.is_idling,
-            idling_reason: stats.idling_reason.clone(),
-            stop_condition_met: stats.stop_condition_met,
-            post_stop_action: stats.post_stop_action,
-            effective_stop_at_ratio: stats.effective_stop_at_ratio,
-        });
+    #[test]
+    fn batch_outcome_preserves_result_shape() {
+        let mut outcome = Outcome::default();
+        outcome.success(1);
+        outcome.failure(2, "failed");
 
-        put_instance(id, instance);
+        let value = outcome.value();
+
+        assert_eq!(value["succeeded"], serde_json::json!(["1"]));
+        assert_eq!(value["failed"], serde_json::json!([{ "id": "2", "error": "failed" }]));
     }
-
-    to_js(&summaries)
 }

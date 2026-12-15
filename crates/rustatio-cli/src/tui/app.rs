@@ -1,6 +1,5 @@
 use crate::json::{format_bytes, format_duration};
 use crate::runner::RunnerConfig;
-use crate::session::{Session, SessionInit};
 use anyhow::Result;
 use crossterm::{
     event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind},
@@ -15,7 +14,7 @@ use ratatui::{
     widgets::{Block, Borders, Gauge, Paragraph},
     Frame, Terminal,
 };
-use rustatio_core::{ClientConfig, ClientType, FakerState, FakerStats, RatioFaker, TorrentInfo};
+use rustatio_core::{ClientConfig, ClientType, FakerState, FakerStats, TorrentInfo};
 use std::io;
 use std::sync::mpsc;
 use std::sync::Arc;
@@ -96,20 +95,14 @@ enum KeyCommand {
 
 /// Run the TUI mode
 #[allow(clippy::excessive_nesting)]
-pub async fn run_tui_mode(config: RunnerConfig) -> Result<()> {
-    // Load torrent
-    let torrent = crate::runner::load_torrent(&config.torrent_path)?;
+pub async fn run_tui_mode(config: RunnerConfig, torrent: TorrentInfo) -> Result<()> {
     let torrent = Arc::new(torrent);
 
     // Create app state
     let mut app = App::new((*torrent).clone(), &config);
 
-    // Create faker config
-    let faker_config = crate::runner::create_faker_config(&config);
-
     // Create faker
-    let mut faker = RatioFaker::new(torrent, faker_config, None)
-        .map_err(|e| anyhow::anyhow!("Failed to create faker: {e}"))?;
+    let mut faker = crate::runner::create_faker(Arc::clone(&torrent), &config)?;
 
     // Setup terminal
     enable_raw_mode()?;
@@ -276,24 +269,7 @@ pub async fn run_tui_mode(config: RunnerConfig) -> Result<()> {
     // Save session if enabled
     if config.save_session {
         if let Some(ref stats) = app.stats {
-            let client_type: ClientType = config.client.into();
-            let mut session = Session::new(SessionInit {
-                info_hash: config.info_hash.clone(),
-                torrent_name: config.torrent_name.clone(),
-                torrent_path: config.torrent_path.to_string_lossy().into_owned(),
-                torrent_size: config.torrent_size,
-                client: format!("{client_type:?}"),
-                client_version: config.client_version.clone(),
-            });
-            session.upload_rate = config.upload_rate;
-            session.download_rate = config.download_rate;
-            session.port = config.port;
-            session.completion_percent = config.completion;
-            session.stop_at_ratio = config.stop_ratio;
-            session.stop_at_uploaded_gb = config.stop_uploaded;
-            session.update(stats.uploaded, stats.downloaded, stats.elapsed_time.as_secs());
-
-            if let Err(e) = session.save_session() {
+            if let Err(e) = config.save_progress(stats, config.completion) {
                 eprintln!("Warning: Failed to save session: {e}");
             } else {
                 println!("Session saved. Use --resume to continue later.");

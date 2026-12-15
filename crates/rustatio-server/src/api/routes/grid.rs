@@ -9,16 +9,15 @@ use rustatio_core::{
     FakerConfig, GridImportSettings, InstanceSummary, PresetSettings, TorrentSummary,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use tokio::task::JoinSet;
 
 use crate::api::{
-    common::{ApiError, ApiSuccess},
+    common::{read_torrent_field, ApiError, ApiSuccess, TorrentFieldError},
     ServerState,
 };
-use crate::services::events::{EventBroadcaster, InstanceEvent};
 use crate::services::persistence::InstanceSource;
-use crate::services::InstanceBuildContext;
-use crate::services::InstanceLifecycle;
+use crate::services::{AppState, InstanceBuildContext, InstanceLifecycle};
 
 #[derive(Deserialize)]
 pub struct GridIdsRequest {
@@ -97,12 +96,104 @@ const fn has_grid_import_items(
     !torrents.is_empty() || !duplicates.is_empty() || !errors.is_empty()
 }
 
+async fn collect_grid_torrent(
+    state: &ServerState,
+    filename: &str,
+    summary: TorrentSummary,
+    seen_hashes: &mut HashSet<[u8; 20]>,
+    duplicates: &mut Vec<String>,
+) -> Option<(String, TorrentSummary)> {
+    if !seen_hashes.insert(summary.info_hash) {
+        duplicates.push(format!("{filename}: duplicate in import batch"));
+        return None;
+    }
+    if state.app.find_instance_by_info_hash(&summary.info_hash).await.is_some() {
+        duplicates.push(format!("{filename}: already imported"));
+        return None;
+    }
+    let id = state.app.next_instance_id();
+    Some((id, summary))
+}
+
+async fn import_grid_torrents(
+    state: &ServerState,
+    config: &GridImportSettings,
+    torrents: &[(String, TorrentSummary)],
+    duplicates: &mut Vec<String>,
+    errors: &mut Vec<String>,
+) -> Vec<GridImportedInstance> {
+    let faker_config: FakerConfig = config.resolve_for_instance().into();
+    let mut imported = Vec::new();
+    for (id, summary) in torrents {
+        let context = InstanceBuildContext::new(
+            id,
+            summary.to_info(),
+            faker_config.clone(),
+            InstanceSource::Manual,
+        );
+        let result = state
+            .app
+            .create_instance_with_tags(context, config.tags.clone(), config.auto_start)
+            .await;
+        match result {
+            Ok(()) => imported.push(GridImportedInstance {
+                id: id.clone(),
+                name: summary.name.clone(),
+                info_hash: hex::encode(summary.info_hash),
+            }),
+            Err(e) => {
+                if e.starts_with("Duplicate torrent skipped:") {
+                    duplicates.push(format!("{}: {}", summary.name, e));
+                } else {
+                    errors.push(format!("{}: {}", summary.name, e));
+                }
+            }
+        }
+    }
+    imported
+}
+
+async fn auto_start_grid_imports(
+    state: &ServerState,
+    config: &GridImportSettings,
+    imported: &[GridImportedInstance],
+    errors: &mut Vec<String>,
+) {
+    if !config.auto_start {
+        return;
+    }
+    let stagger = config.stagger_start_secs.filter(|secs| *secs > 0);
+    for (idx, inst) in imported.iter().enumerate() {
+        if idx > 0 {
+            if let Some(seconds) = stagger {
+                tokio::time::sleep(tokio::time::Duration::from_secs(seconds)).await;
+            }
+        }
+        if let Err(e) = state.app.start_instance(&inst.id).await {
+            errors.push(format!("{}: failed to start: {}", inst.name, e));
+        }
+    }
+}
+
+async fn run_grid_import(
+    state: &ServerState,
+    config: &GridImportSettings,
+    torrents: &[(String, TorrentSummary)],
+    mut duplicates: Vec<String>,
+    mut errors: Vec<String>,
+) -> GridImportResponse {
+    let imported =
+        import_grid_torrents(state, config, torrents, &mut duplicates, &mut errors).await;
+    auto_start_grid_imports(state, config, &imported, &mut errors).await;
+    GridImportResponse { imported, duplicates, errors }
+}
+
 pub async fn grid_import(State(state): State<ServerState>, mut multipart: Multipart) -> Response {
     let mut torrents: Vec<(String, TorrentSummary)> = Vec::new();
     let mut config = GridImportSettings::default();
     let mut duplicates: Vec<String> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
-    let mut seen_hashes = std::collections::HashSet::new();
+    let mut seen_hashes = HashSet::new();
 
     loop {
         match multipart.next_field().await {
@@ -126,32 +217,25 @@ pub async fn grid_import(State(state): State<ServerState>, mut multipart: Multip
                 },
                 name if is_torrent_upload_field(name, field.file_name()) => {
                     let filename = field.file_name().unwrap_or("unknown").to_string();
-                    match field.bytes().await {
-                        Ok(bytes) => match TorrentSummary::from_bytes(&bytes) {
-                            Ok(summary) => {
-                                if !seen_hashes.insert(summary.info_hash) {
-                                    duplicates
-                                        .push(format!("{filename}: duplicate in import batch"));
-                                    continue;
-                                }
-                                if state
-                                    .app
-                                    .find_instance_by_info_hash(&summary.info_hash)
-                                    .await
-                                    .is_some()
-                                {
-                                    duplicates.push(format!("{filename}: already imported"));
-                                    continue;
-                                }
-                                let id = state.app.next_instance_id();
-                                torrents.push((id, summary));
+                    match read_torrent_field(field).await {
+                        Ok(summary) => {
+                            if let Some(item) = collect_grid_torrent(
+                                &state,
+                                &filename,
+                                summary,
+                                &mut seen_hashes,
+                                &mut duplicates,
+                            )
+                            .await
+                            {
+                                torrents.push(item);
                             }
-                            Err(e) => {
-                                errors.push(format!("{filename}: {e}"));
-                            }
-                        },
-                        Err(e) => {
+                        }
+                        Err(TorrentFieldError::Read(e)) => {
                             errors.push(format!("{filename}: failed to read: {e}"));
+                        }
+                        Err(TorrentFieldError::Parse(e)) => {
+                            errors.push(format!("{filename}: {e}"));
                         }
                     }
                 }
@@ -169,56 +253,8 @@ pub async fn grid_import(State(state): State<ServerState>, mut multipart: Multip
         return ApiError::response(StatusCode::BAD_REQUEST, "No torrent files provided");
     }
 
-    let mut imported = Vec::new();
-
-    for (id, summary) in &torrents {
-        let preset = config.resolve_for_instance();
-        let faker_config: FakerConfig = preset.into();
-
-        let context =
-            InstanceBuildContext::new(id, summary.to_info(), faker_config, InstanceSource::Manual);
-        match state.app.create_instance_with_tags(context, config.tags.clone()).await {
-            Ok(()) => {
-                imported.push(GridImportedInstance {
-                    id: id.clone(),
-                    name: summary.name.clone(),
-                    info_hash: hex::encode(summary.info_hash),
-                });
-
-                state.app.emit_instance_event(InstanceEvent::Created {
-                    id: id.clone(),
-                    torrent_name: summary.name.clone(),
-                    info_hash: hex::encode(summary.info_hash),
-                    auto_started: config.auto_start,
-                });
-            }
-            Err(e) => {
-                if e.starts_with("Duplicate torrent skipped:") {
-                    duplicates.push(format!("{}: {}", summary.name, e));
-                } else {
-                    errors.push(format!("{}: {}", summary.name, e));
-                }
-            }
-        }
-    }
-
-    if config.auto_start {
-        for inst in &imported {
-            if let Some(stagger) = config.stagger_start_secs {
-                if stagger > 0 {
-                    let idx = imported.iter().position(|i| i.id == inst.id).unwrap_or(0);
-                    if idx > 0 {
-                        tokio::time::sleep(tokio::time::Duration::from_secs(stagger)).await;
-                    }
-                }
-            }
-            if let Err(e) = state.app.start_instance(&inst.id).await {
-                errors.push(format!("{}: failed to start: {}", inst.name, e));
-            }
-        }
-    }
-
-    ApiSuccess::response(GridImportResponse { imported, duplicates, errors })
+    let response = run_grid_import(&state, &config, &torrents, duplicates, errors).await;
+    ApiSuccess::response(response)
 }
 
 pub async fn grid_import_folder(
@@ -236,7 +272,7 @@ pub async fn grid_import_folder(
     let mut torrents: Vec<(String, TorrentSummary)> = Vec::new();
     let mut duplicates: Vec<String> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
-    let mut seen_hashes = std::collections::HashSet::new();
+    let mut seen_hashes = HashSet::new();
 
     let entries = match std::fs::read_dir(path) {
         Ok(e) => e,
@@ -259,17 +295,17 @@ pub async fn grid_import_folder(
         match std::fs::read(&file_path) {
             Ok(bytes) => match TorrentSummary::from_bytes(&bytes) {
                 Ok(summary) => {
-                    // Skip if already imported (same info_hash)
-                    if !seen_hashes.insert(summary.info_hash) {
-                        duplicates.push(format!("{filename}: duplicate in import batch"));
-                        continue;
+                    if let Some(item) = collect_grid_torrent(
+                        &state,
+                        &filename,
+                        summary,
+                        &mut seen_hashes,
+                        &mut duplicates,
+                    )
+                    .await
+                    {
+                        torrents.push(item);
                     }
-                    if state.app.find_instance_by_info_hash(&summary.info_hash).await.is_some() {
-                        duplicates.push(format!("{filename}: already imported"));
-                        continue;
-                    }
-                    let id = state.app.next_instance_id();
-                    torrents.push((id, summary));
                 }
                 Err(e) => {
                     errors.push(format!("{filename}: {e}"));
@@ -282,68 +318,15 @@ pub async fn grid_import_folder(
     }
 
     let config = request.config;
-    let mut imported = Vec::new();
-
-    for (id, summary) in &torrents {
-        let preset = config.resolve_for_instance();
-        let faker_config: FakerConfig = preset.into();
-
-        let context =
-            InstanceBuildContext::new(id, summary.to_info(), faker_config, InstanceSource::Manual);
-        match state.app.create_instance_with_tags(context, config.tags.clone()).await {
-            Ok(()) => {
-                imported.push(GridImportedInstance {
-                    id: id.clone(),
-                    name: summary.name.clone(),
-                    info_hash: hex::encode(summary.info_hash),
-                });
-
-                state.app.emit_instance_event(InstanceEvent::Created {
-                    id: id.clone(),
-                    torrent_name: summary.name.clone(),
-                    info_hash: hex::encode(summary.info_hash),
-                    auto_started: config.auto_start,
-                });
-            }
-            Err(e) => {
-                if e.starts_with("Duplicate torrent skipped:") {
-                    duplicates.push(format!("{}: {}", summary.name, e));
-                } else {
-                    errors.push(format!("{}: {}", summary.name, e));
-                }
-            }
-        }
-    }
-
-    if config.auto_start {
-        for (idx, inst) in imported.iter().enumerate() {
-            if let Some(stagger) = config.stagger_start_secs {
-                if stagger > 0 && idx > 0 {
-                    tokio::time::sleep(tokio::time::Duration::from_secs(stagger)).await;
-                }
-            }
-            if let Err(e) = state.app.start_instance(&inst.id).await {
-                errors.push(format!("{}: failed to start: {}", inst.name, e));
-            }
-        }
-    }
-
-    ApiSuccess::response(GridImportResponse { imported, duplicates, errors })
+    let response = run_grid_import(&state, &config, &torrents, duplicates, errors).await;
+    ApiSuccess::response(response)
 }
 
 pub async fn grid_start(
     State(state): State<ServerState>,
     Json(request): Json<GridIdsRequest>,
 ) -> Response {
-    let ids = request.ids;
-    tokio::spawn(async move {
-        for id in &ids {
-            let _guard = state.app.requests.read().await;
-            if let Err(e) = state.app.start_instance(id).await {
-                tracing::warn!("Background grid_start failed for {}: {}", id, e);
-            }
-        }
-    });
+    spawn_grid_action(state, request.ids, GridAction::Start);
     ApiSuccess::response(GridActionResponse { succeeded: Vec::new(), failed: Vec::new() })
 }
 
@@ -351,15 +334,7 @@ pub async fn grid_stop(
     State(state): State<ServerState>,
     Json(request): Json<GridIdsRequest>,
 ) -> Response {
-    let ids = request.ids;
-    tokio::spawn(async move {
-        for id in &ids {
-            let _guard = state.app.requests.read().await;
-            if let Err(e) = state.app.stop_instance(id).await {
-                tracing::warn!("Background grid_stop failed for {}: {}", id, e);
-            }
-        }
-    });
+    spawn_grid_action(state, request.ids, GridAction::Stop);
     ApiSuccess::response(GridActionResponse { succeeded: Vec::new(), failed: Vec::new() })
 }
 
@@ -383,7 +358,8 @@ pub async fn grid_delete(
     State(state): State<ServerState>,
     Json(request): Json<GridIdsRequest>,
 ) -> Response {
-    let (succeeded, failed) = state.app.delete_instances(&request.ids, true).await;
+    let (deleted, failed) = state.delete_instances(&request.ids, true).await;
+    let succeeded = deleted.into_iter().map(|item| item.id).collect();
     let failed = failed.into_iter().map(|(id, error)| GridActionError { id, error }).collect();
     ApiSuccess::response(GridActionResponse { succeeded, failed })
 }
@@ -393,17 +369,19 @@ pub async fn grid_update_config(
     Json(request): Json<GridUpdateConfigRequest>,
 ) -> Response {
     let faker_config: FakerConfig = request.config.into();
-
-    let mut succeeded = Vec::new();
-    let mut failed = Vec::new();
-
-    for id in &request.ids {
-        match state.app.update_instance_config(id, faker_config.clone()).await {
-            Ok(()) => succeeded.push(id.clone()),
-            Err(e) => failed.push(GridActionError { id: id.clone(), error: e }),
-        }
-    }
-
+    let entries = request.ids.into_iter().map(|id| (id, faker_config.clone())).collect();
+    let (succeeded, failed_pairs) = state.app.bulk_update_configs(entries).await;
+    let failed = failed_pairs
+        .into_iter()
+        .map(|(id, error)| {
+            let error = if error == format!("Instance {id} not found") {
+                "Instance not found".to_string()
+            } else {
+                error
+            };
+            GridActionError { id, error }
+        })
+        .collect();
     ApiSuccess::response(GridActionResponse { succeeded, failed })
 }
 
@@ -451,9 +429,43 @@ pub async fn grid_bulk_update_configs(
     ApiSuccess::response(GridActionResponse { succeeded, failed })
 }
 
+#[derive(Clone, Copy)]
 enum GridAction {
+    Start,
+    Stop,
     Pause,
     Resume,
+}
+
+impl GridAction {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Start => "grid_start",
+            Self::Stop => "grid_stop",
+            Self::Pause => "grid_pause",
+            Self::Resume => "grid_resume",
+        }
+    }
+
+    async fn run(self, app: &AppState, id: &str) -> Result<(), String> {
+        match self {
+            Self::Start => app.start_instance(id).await,
+            Self::Stop => app.stop_instance(id).await.map(|_| ()),
+            Self::Pause => app.pause_instance(id).await,
+            Self::Resume => app.resume_instance(id).await,
+        }
+    }
+}
+
+fn spawn_grid_action(state: ServerState, ids: Vec<String>, action: GridAction) {
+    tokio::spawn(async move {
+        for id in &ids {
+            let _guard = state.app.requests.read().await;
+            if let Err(e) = action.run(&state.app, id).await {
+                tracing::warn!("Background {} failed for {}: {}", action.label(), id, e);
+            }
+        }
+    });
 }
 
 async fn grid_action_concurrent(
@@ -461,17 +473,12 @@ async fn grid_action_concurrent(
     ids: Vec<String>,
     action: GridAction,
 ) -> (Vec<String>, Vec<GridActionError>) {
-    let pause = matches!(action, GridAction::Pause);
     let mut set = JoinSet::new();
 
     for id in ids {
         let state = state.clone();
         set.spawn(async move {
-            let result = if pause {
-                state.app.pause_instance(&id).await
-            } else {
-                state.app.resume_instance(&id).await
-            };
+            let result = action.run(&state.app, &id).await;
             (id, result)
         });
     }

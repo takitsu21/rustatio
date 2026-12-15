@@ -1,23 +1,24 @@
+use crate::util::env::env_bool;
 use rustatio_core::{FakerConfig, FakerState, ProxySettings, TorrentSummary};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::{Path, PathBuf};
 use tokio::fs;
-use tokio::io::AsyncReadExt;
-use tokio::io::AsyncWriteExt;
 use utoipa::ToSchema;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum InstanceSource {
-    #[default]
-    Manual,
-    WatchFolder,
+pub use rustatio_watch::InstanceSource;
+
+pub const STATE_VERSION: u32 = 1;
+
+const fn default_state_version() -> u32 {
+    STATE_VERSION
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PersistedInstance {
+    /// Legacy field retained for backward-compatible deserialization only.
+    #[allow(dead_code)]
+    #[serde(default, skip_serializing)]
     pub id: String,
     pub torrent: TorrentSummary,
     pub config: FakerConfig,
@@ -25,6 +26,9 @@ pub struct PersistedInstance {
     pub cumulative_downloaded: u64,
     pub state: FakerState,
     pub created_at: u64,
+    /// Legacy field retained for backward-compatible deserialization only.
+    #[allow(dead_code)]
+    #[serde(default, skip_serializing)]
     pub updated_at: u64,
     #[serde(default)]
     pub source: InstanceSource,
@@ -95,7 +99,7 @@ const fn default_watch_max_depth() -> u32 {
 }
 
 fn default_watch_auto_start() -> bool {
-    std::env::var("WATCH_AUTO_START").is_ok_and(|v| v.eq_ignore_ascii_case("true") || v == "1")
+    env_bool("WATCH_AUTO_START", false)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
@@ -112,7 +116,7 @@ impl Default for WatchSettings {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PersistedState {
     pub instances: HashMap<String, PersistedInstance>,
     #[serde(default)]
@@ -125,7 +129,14 @@ pub struct PersistedState {
     pub proxy_settings: Option<ProxySettings>,
     #[serde(default)]
     pub custom_presets: Vec<CustomPreset>,
+    #[serde(default = "default_state_version")]
     pub version: u32,
+}
+
+impl Default for PersistedState {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl PersistedState {
@@ -137,8 +148,18 @@ impl PersistedState {
             watch_settings: None,
             proxy_settings: None,
             custom_presets: Vec::new(),
-            version: 1,
+            version: STATE_VERSION,
         }
+    }
+
+    fn validate_version(&self) -> Result<(), String> {
+        if self.version == STATE_VERSION {
+            return Ok(());
+        }
+        Err(format!(
+            "Unsupported state file version {} (supported version is {})",
+            self.version, STATE_VERSION
+        ))
     }
 }
 
@@ -161,111 +182,98 @@ impl Persistence {
 
     pub async fn load(&self) -> PersistedState {
         let path = Path::new(&self.state_file);
-
-        if !path.exists() {
-            tracing::info!("No saved state found at {}, starting fresh", self.state_file);
-            return PersistedState::new();
-        }
-
-        match fs::File::open(path).await {
-            Ok(mut file) => {
-                let mut contents = String::new();
-                if let Err(e) = file.read_to_string(&mut contents).await {
-                    tracing::error!("Failed to read state file: {}", e);
-                    return PersistedState::new();
-                }
-
-                match serde_json::from_str(&contents) {
-                    Ok(state) => {
-                        tracing::info!("Loaded saved state from {}", self.state_file);
-                        state
-                    }
-                    Err(e) => {
-                        tracing::error!(
-                            "Failed to parse state file {}: {}. Starting with an empty state; \
-                             instances will look deleted until the file is repaired.",
-                            self.state_file,
-                            e
-                        );
-                        let backup = format!("{}.corrupted.{}", self.state_file, now_timestamp());
-                        match fs::rename(path, &backup).await {
-                            Ok(()) => tracing::error!(
-                                "Corrupted state backed up to {}. Move it back after repairing it to restore instances.",
-                                backup
-                            ),
-                            Err(rename_err) => tracing::error!(
-                                "Failed to back up corrupted state to {}: {}",
-                                backup,
-                                rename_err
-                            ),
-                        }
-                        PersistedState::new()
-                    }
-                }
+        let read_path = path.to_path_buf();
+        let bytes = match tokio::task::spawn_blocking(move || {
+            rustatio_core::persistence::read_optional(&read_path)
+        })
+        .await
+        {
+            Ok(Ok(Some(bytes))) => bytes,
+            Ok(Ok(None)) => {
+                tracing::info!("No saved state found at {}, starting fresh", self.state_file);
+                return PersistedState::new();
             }
+            Ok(Err(error)) => {
+                tracing::error!("Failed to read state file: {}", error);
+                return PersistedState::new();
+            }
+            Err(error) => {
+                tracing::error!("Failed to read state file: {}", error);
+                return PersistedState::new();
+            }
+        };
+
+        let contents = match String::from_utf8(bytes) {
+            Ok(contents) => contents,
+            Err(error) => {
+                tracing::error!("Failed to read state file: {}", error);
+                return PersistedState::new();
+            }
+        };
+
+        match serde_json::from_str::<PersistedState>(&contents) {
+            Ok(state) => match state.validate_version() {
+                Ok(()) => {
+                    tracing::info!("Loaded saved state from {}", self.state_file);
+                    state
+                }
+                Err(error) => {
+                    tracing::error!(
+                        "Invalid state file {}: {}. Starting with an empty state.",
+                        self.state_file,
+                        error
+                    );
+                    self.backup_state_file(path).await;
+                    PersistedState::new()
+                }
+            },
             Err(e) => {
-                tracing::error!("Failed to open state file: {}", e);
+                tracing::error!(
+                    "Failed to parse state file {}: {}. Starting with an empty state; \
+                     instances will look deleted until the file is repaired.",
+                    self.state_file,
+                    e
+                );
+                self.backup_state_file(path).await;
                 PersistedState::new()
             }
         }
     }
 
+    async fn backup_state_file(&self, path: &Path) {
+        let backup = format!("{}.corrupted.{}", self.state_file, now_timestamp());
+        match fs::rename(path, &backup).await {
+            Ok(()) => tracing::error!(
+                "Corrupted state backed up to {}. Move it back after repairing it to restore instances.",
+                backup
+            ),
+            Err(rename_err) => tracing::error!(
+                "Failed to back up corrupted state to {}: {}",
+                backup,
+                rename_err
+            ),
+        }
+    }
+
     pub async fn save(&self, state: &PersistedState) -> Result<(), String> {
-        // Hold the lock for the whole write+rename so two callers can never
-        // share the temp file or rename each other's partial output (#166).
+        // Hold the lock across the write+rename so concurrent callers never race.
         let _guard = self.write_lock.lock().await;
 
-        if let Some(parent) = Path::new(&self.state_file).parent() {
-            if let Err(e) = fs::create_dir_all(parent).await {
-                return Err(format!("Failed to create data directory: {e}"));
-            }
-        }
-
-        // A unique temp name is defense in depth on top of the lock: even if a
-        // future caller bypasses the lock, writers never touch the same path.
-        let temp_file = Self::temp_path(&self.state_file);
-
-        if let Err(e) = Self::write_state(&temp_file, state).await {
-            if let Err(cleanup_err) = fs::remove_file(&temp_file).await {
-                tracing::debug!("Failed to remove temp state file {}: {}", temp_file, cleanup_err);
-            }
-            return Err(e);
-        }
-
-        if let Err(e) = fs::rename(&temp_file, &self.state_file).await {
-            let _ = fs::remove_file(&temp_file).await;
-            return Err(format!("Failed to rename state file: {e}"));
-        }
-
-        tracing::debug!("State saved to {}", self.state_file);
-        Ok(())
-    }
-
-    async fn write_state(temp_file: &str, state: &PersistedState) -> Result<(), String> {
-        let mut file = fs::File::create(temp_file)
-            .await
-            .map_err(|e| format!("Failed to create temp file: {e}"))?;
-
-        let json =
+        let data =
             serde_json::to_vec(state).map_err(|e| format!("Failed to serialize state: {e}"))?;
+        let path = PathBuf::from(&self.state_file);
+        let log_path = self.state_file.clone();
+        tokio::task::spawn_blocking(move || rustatio_core::persistence::write_atomic(&path, &data))
+            .await
+            .map_err(|error| format!("Failed to save state file: {error}"))?
+            .map_err(|error| format!("Failed to save state file: {error}"))?;
 
-        file.write_all(&json).await.map_err(|e| format!("Failed to write state: {e}"))?;
-
-        file.sync_all().await.map_err(|e| format!("Failed to sync state file: {e}"))?;
-
+        tracing::debug!("State saved to {}", log_path);
         Ok(())
     }
-
-    fn temp_path(state_file: &str) -> String {
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-        format!("{state_file}.{}.{}.tmp", std::process::id(), seq)
-    }
 }
 
-pub fn now_timestamp() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()
-}
+pub use rustatio_core::persistence::now_timestamp;
 
 #[cfg(test)]
 mod tests {
@@ -370,5 +378,66 @@ mod tests {
 
         let loaded = persistence.load().await;
         assert_eq!(loaded.instances.len(), 200, "state file must never parse as empty/partial");
+    }
+
+    #[tokio::test]
+    async fn state_version_defaults_when_missing_and_rejects_unsupported_versions(
+    ) -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let persistence = Persistence::new(&temp.path().to_string_lossy());
+
+        let mut state = sample_state(1);
+        state.version = 999;
+        persistence.save(&state).await.map_err(anyhow::Error::msg)?;
+        let loaded = persistence.load().await;
+        assert!(loaded.instances.is_empty(), "unsupported state versions must not load");
+
+        let backups = std::fs::read_dir(temp.path())?
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".corrupted."))
+            .count();
+        assert_eq!(backups, 1, "unsupported state file should be backed up");
+
+        std::fs::write(temp.path().join("state.json"), r#"{"instances":{}}"#)?;
+        let loaded = persistence.load().await;
+        assert_eq!(loaded.version, super::STATE_VERSION);
+        assert!(loaded.instances.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn legacy_instance_fields_deserialize_but_are_not_written() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let persistence = Persistence::new(&temp.path().to_string_lossy());
+        let state = sample_state(1);
+        persistence.save(&state).await.map_err(anyhow::Error::msg)?;
+
+        let raw = std::fs::read_to_string(temp.path().join("state.json"))?;
+        let value: serde_json::Value = serde_json::from_str(&raw)?;
+        let instance = value
+            .get("instances")
+            .and_then(|instances| instances.get("inst-0"))
+            .and_then(serde_json::Value::as_object)
+            .ok_or_else(|| anyhow::anyhow!("missing saved instance"))?;
+        assert!(!instance.contains_key("id"), "legacy id should not be written");
+        assert!(!instance.contains_key("updated_at"), "legacy updated_at should not be written");
+
+        let mut old = value;
+        let saved = old
+            .get_mut("instances")
+            .and_then(serde_json::Value::as_object_mut)
+            .and_then(|instances| instances.get_mut("inst-0"))
+            .and_then(serde_json::Value::as_object_mut)
+            .ok_or_else(|| anyhow::anyhow!("missing saved instance object"))?;
+        saved.insert("id".to_string(), serde_json::Value::String("inst-0".to_string()));
+        saved.insert("updated_at".to_string(), serde_json::Value::from(123));
+        let loaded: PersistedState = serde_json::from_value(old)?;
+        let legacy = loaded
+            .instances
+            .get("inst-0")
+            .ok_or_else(|| anyhow::anyhow!("legacy instance missing after load"))?;
+        assert_eq!(legacy.id, "inst-0");
+        assert_eq!(legacy.updated_at, 123);
+        Ok(())
     }
 }

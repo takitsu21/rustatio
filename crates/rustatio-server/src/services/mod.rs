@@ -9,10 +9,9 @@ pub mod vpn_port_sync;
 pub mod watch;
 
 pub use events::{EventBroadcaster, InstanceEvent, LogEvent};
-pub use gluetun::GluetunAuth;
 pub use instance::{InstanceInfo, ServerPeerLookup};
 pub use lifecycle::InstanceLifecycle;
 pub use scheduler::Scheduler;
-pub use state::{AppState, InstanceBuildContext};
+pub use state::{AppState, DeletedInstance, InstanceBuildContext};
 pub use vpn_port_sync::{VpnPortSync, VpnPortSyncConfig};
-pub use watch::{WatchConfig, WatchDisabledReason, WatchService};
+pub use watch::{new_watch_service, WatchConfig, WatchDisabledReason};

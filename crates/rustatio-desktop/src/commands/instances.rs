@@ -60,10 +60,7 @@ pub async fn list_instances(state: State<'_, AppState>) -> Result<Vec<InstanceIn
             config: instance.config.clone(),
             stats,
             created_at: instance.created_at,
-            source: match instance.source {
-                InstanceSource::Manual => "manual".to_string(),
-                InstanceSource::WatchFolder => "watch_folder".to_string(),
-            },
+            source: crate::state::source_label(instance.source).to_string(),
             tags: instance.tags.clone(),
         });
     }

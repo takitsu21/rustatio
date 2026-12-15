@@ -10,6 +10,9 @@
   import ProgressiveRateSettings from '../config/ProgressiveRateSettings.svelte';
   import StopConditionSettings from '../config/StopConditionSettings.svelte';
   import GridClientConfigFields from './GridClientConfigFields.svelte';
+  import OverrideSection from './OverrideSection.svelte';
+  import VpnPortSyncMessages from '../common/VpnPortSyncMessages.svelte';
+  import { getVpnPortSyncFlags, getVpnPortSyncUpdate } from '../common/vpnPortSync.js';
   import { builtInPresets } from '$lib/presets/index.js';
   import { normalizePreset, normalizePresets } from '$lib/presets/customPreset.js';
   import {
@@ -45,36 +48,6 @@
   let hydratedInstances = $state([]);
   let sections = $state(createBulkEditState().sections);
   let selectedPresetId = $state('');
-  let clientValue = $state('qbittorrent');
-  let versionValue = $state('');
-  let clientPort = $state(6881);
-  let clientVpnPortSync = $state(false);
-  let uploadRate = $state(50);
-  let downloadRate = $state(100);
-  let completionPercent = $state(100);
-  let initialUploaded = $state(0);
-  let updateIntervalSeconds = $state(5);
-  let scrapeInterval = $state(60);
-  let randomizeRates = $state(true);
-  let randomRangePercent = $state(20);
-  let progressiveRatesEnabled = $state(false);
-  let targetUploadRate = $state(100);
-  let targetDownloadRate = $state(200);
-  let progressiveDurationHours = $state(1);
-  let stopAtRatioEnabled = $state(false);
-  let stopAtRatio = $state(2.0);
-  let randomizeRatio = $state(false);
-  let randomRatioRangePercent = $state(10);
-  let effectiveStopAtRatio = $state(null);
-  let stopAtUploadedEnabled = $state(false);
-  let stopAtUploadedGB = $state(10);
-  let stopAtDownloadedEnabled = $state(false);
-  let stopAtDownloadedGB = $state(10);
-  let stopAtSeedTimeEnabled = $state(false);
-  let stopAtSeedTimeHours = $state(24);
-  let idleWhenNoLeechers = $state(false);
-  let idleWhenNoSeeders = $state(false);
-  let postStopAction = $state('idle');
 
   let selectedCount = $derived(selectedIds.length);
   let allPresets = $derived([...builtInPresets, ...normalizePresets(customPresets)]);
@@ -82,10 +55,18 @@
     { value: '', label: 'No preset' },
     ...allPresets.map(preset => ({ value: preset.id, label: preset.name })),
   ]);
-  let networkStatusUnavailable = $derived(networkStatusError === 'unavailable');
-  let vpnPortSyncBlocked = $derived(
-    !networkStatusConfigured || !vpnPortSyncEnabled || networkStatusUnavailable
+
+  const clientSynced = $derived(Boolean(sections.client?.value?.vpnPortSync));
+  const vpnFlags = $derived(
+    getVpnPortSyncFlags({
+      visible: vpnPortSyncVisible,
+      enabled: vpnPortSyncEnabled,
+      configured: networkStatusConfigured,
+      error: networkStatusError,
+      synced: clientSynced,
+    })
   );
+
   let canSubmit = $derived(
     !loading &&
       !saving &&
@@ -120,47 +101,6 @@
       },
     };
   }
-
-  $effect(() => {
-    const client = sections.client?.value || {};
-    const rates = sections.rates?.value || {};
-    const initial = sections.initial?.value || {};
-    const timing = sections.timing?.value || {};
-    const randomization = sections.randomization?.value || {};
-    const progressive = sections.progressive?.value || {};
-    const stopConditions = sections.stopConditions?.value || {};
-
-    clientValue = client.selectedClient || 'qbittorrent';
-    versionValue = client.selectedClientVersion || '';
-    clientPort = client.port ?? 6881;
-    clientVpnPortSync = client.vpnPortSync ?? false;
-    uploadRate = rates.uploadRate ?? 50;
-    downloadRate = rates.downloadRate ?? 100;
-    completionPercent = initial.completionPercent ?? 100;
-    initialUploaded = initial.initialUploaded ?? 0;
-    updateIntervalSeconds = timing.updateIntervalSeconds ?? 5;
-    scrapeInterval = timing.scrapeInterval ?? 60;
-    randomizeRates = randomization.randomizeRates ?? true;
-    randomRangePercent = randomization.randomRangePercent ?? 20;
-    progressiveRatesEnabled = progressive.progressiveRatesEnabled ?? false;
-    targetUploadRate = progressive.targetUploadRate ?? 100;
-    targetDownloadRate = progressive.targetDownloadRate ?? 200;
-    progressiveDurationHours = progressive.progressiveDurationHours ?? 1;
-    stopAtRatioEnabled = stopConditions.stopAtRatioEnabled ?? false;
-    stopAtRatio = stopConditions.stopAtRatio ?? 2.0;
-    randomizeRatio = stopConditions.randomizeRatio ?? false;
-    randomRatioRangePercent = stopConditions.randomRatioRangePercent ?? 10;
-    effectiveStopAtRatio = stopConditions.effectiveStopAtRatio ?? null;
-    stopAtUploadedEnabled = stopConditions.stopAtUploadedEnabled ?? false;
-    stopAtUploadedGB = stopConditions.stopAtUploadedGB ?? 10;
-    stopAtDownloadedEnabled = stopConditions.stopAtDownloadedEnabled ?? false;
-    stopAtDownloadedGB = stopConditions.stopAtDownloadedGB ?? 10;
-    stopAtSeedTimeEnabled = stopConditions.stopAtSeedTimeEnabled ?? false;
-    stopAtSeedTimeHours = stopConditions.stopAtSeedTimeHours ?? 24;
-    idleWhenNoLeechers = stopConditions.idleWhenNoLeechers ?? false;
-    idleWhenNoSeeders = stopConditions.idleWhenNoSeeders ?? false;
-    postStopAction = stopConditions.postStopAction || 'idle';
-  });
 
   function autoEnable(sectionKey, updates) {
     const nextUpdates =
@@ -466,63 +406,49 @@
           </p>
         </div>
 
-        <section class="relative z-10 rounded-lg border border-border">
-          <div
-            class="flex items-center justify-between gap-3 rounded-t-lg border-b border-border bg-muted/30 px-4 py-3"
-          >
-            <div class="flex items-center gap-2">
-              <Checkbox
-                checked={sections.client.apply}
-                aria-label="Override client settings"
-                onchange={checked => setSectionApply('client', checked)}
-              />
-              <div>
-                <div class="flex items-center gap-2 text-sm font-medium">
-                  <span>Override</span>
-                  <Settings size={16} class="text-muted-foreground" />
-                  Client
-                </div>
-                <div class="text-xs text-muted-foreground">
-                  {sections.client.mixed
-                    ? 'Mixed current values across selection'
-                    : 'Same current value across selection'}
-                </div>
-              </div>
-            </div>
-            <span class="text-[0.6875rem] text-muted-foreground">
-              {sections.client.apply ? 'Will apply' : 'Skipped'}
-            </span>
-          </div>
+        <OverrideSection
+          sectionClass="relative z-10 rounded-lg border border-border"
+          headerClass="rounded-t-lg"
+          apply={sections.client.apply}
+          mixed={sections.client.mixed}
+          label="Client"
+          ariaLabel="Override client settings"
+          icon={Settings}
+          onApplyChange={checked => setSectionApply('client', checked)}
+        >
           <div class="p-4">
             <GridClientConfigFields
               {clients}
-              versions={clientVersions[clientValue] || []}
-              bind:selectedClient={clientValue}
-              bind:selectedVersion={versionValue}
-              bind:port={clientPort}
+              versions={clientVersions[sections.client.value.selectedClient] || []}
+              bind:selectedClient={sections.client.value.selectedClient}
+              bind:selectedVersion={sections.client.value.selectedClientVersion}
+              bind:port={sections.client.value.port}
               onClientChange={() =>
                 autoEnable('client', {
-                  selectedClient: clientValue,
-                  selectedClientVersion: clientVersions[clientValue]?.[0] || versionValue,
+                  selectedClient: sections.client.value.selectedClient,
+                  selectedClientVersion:
+                    clientVersions[sections.client.value.selectedClient]?.[0] ||
+                    sections.client.value.selectedClientVersion,
                 })}
-              onVersionChange={() => autoEnable('client', { selectedClientVersion: versionValue })}
-              portDisabled={vpnPortSyncVisible &&
-                clientVpnPortSync &&
-                networkStatusConfigured &&
-                vpnPortSyncEnabled}
+              onVersionChange={() =>
+                autoEnable('client', {
+                  selectedClientVersion: sections.client.value.selectedClientVersion,
+                })}
+              portDisabled={vpnFlags.useSyncedPort}
               onPortInput={() =>
-                autoEnable('client', { port: parseInt(clientPort || '6881', 10) || 6881 })}
+                autoEnable('client', {
+                  port: parseInt(sections.client.value.port || '6881', 10) || 6881,
+                })}
             >
               {#snippet versionFooter()}
-                {@const latest = clientVersions[clientValue]?.[0]}
-                {#if latest && versionValue !== latest}
+                {@const latest = clientVersions[sections.client.value.selectedClient]?.[0]}
+                {#if latest && sections.client.value.selectedClientVersion !== latest}
                   <div class="mt-1 flex items-center justify-between gap-2 text-[0.6875rem]">
                     <span class="text-muted-foreground">Latest: {latest}</span>
                     <button
                       type="button"
                       class="font-medium text-primary hover:underline"
                       onclick={() => {
-                        versionValue = latest;
                         autoEnable('client', { selectedClientVersion: latest });
                       }}
                     >
@@ -536,15 +462,10 @@
                 {#if vpnPortSyncVisible}
                   <div class="flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
                     <Checkbox
-                      checked={clientVpnPortSync}
-                      disabled={vpnPortSyncBlocked && !clientVpnPortSync}
+                      checked={sections.client.value.vpnPortSync}
+                      disabled={vpnFlags.disableToggle}
                       onchange={checked => {
-                        clientVpnPortSync = checked;
-                        const updates = { vpnPortSync: checked };
-                        if (checked && currentForwardedPort) {
-                          clientPort = currentForwardedPort;
-                          updates.port = currentForwardedPort;
-                        }
+                        const updates = getVpnPortSyncUpdate(checked, currentForwardedPort);
                         autoEnable('client', updates);
                       }}
                     />
@@ -554,100 +475,66 @@
               {/snippet}
 
               {#snippet portFooter()}
-                {#if vpnPortSyncVisible && !networkStatusConfigured}
-                  <p class="mt-1 text-[0.6875rem] text-amber-400">No VPN configured.</p>
-                {:else if vpnPortSyncVisible && !vpnPortSyncEnabled}
-                  <p class="mt-1 text-[0.6875rem] text-amber-400">
-                    VPN sync is disabled on the server.
-                  </p>
-                {:else if vpnPortSyncVisible && networkStatusUnavailable}
-                  <p class="mt-1 text-[0.6875rem] text-amber-400">Gluetun status is unavailable.</p>
-                {/if}
+                <VpnPortSyncMessages
+                  variant="bulk"
+                  visible={vpnPortSyncVisible}
+                  configured={networkStatusConfigured}
+                  enabled={vpnPortSyncEnabled}
+                  unavailable={vpnFlags.unavailable}
+                />
               {/snippet}
             </GridClientConfigFields>
           </div>
-        </section>
+        </OverrideSection>
 
-        <section class="rounded-lg border border-border overflow-hidden">
-          <div
-            class="flex items-center justify-between gap-3 border-b border-border bg-muted/30 px-4 py-3"
-          >
-            <div class="flex items-center gap-2">
-              <Checkbox
-                checked={sections.rates.apply}
-                aria-label="Override transfer rates"
-                onchange={checked => setSectionApply('rates', checked)}
-              />
-              <div>
-                <div class="flex items-center gap-2 text-sm font-medium">
-                  <span>Override</span>
-                  <ArrowUpDown size={16} class="text-muted-foreground" />
-                  Transfer Rates
-                </div>
-                <div class="text-xs text-muted-foreground">
-                  {sections.rates.mixed
-                    ? 'Mixed current values across selection'
-                    : 'Same current value across selection'}
-                </div>
-              </div>
-            </div>
-            <span class="text-[0.6875rem] text-muted-foreground">
-              {sections.rates.apply ? 'Will apply' : 'Skipped'}
-            </span>
-          </div>
+        <OverrideSection
+          apply={sections.rates.apply}
+          mixed={sections.rates.mixed}
+          label="Transfer Rates"
+          ariaLabel="Override transfer rates"
+          icon={ArrowUpDown}
+          onApplyChange={checked => setSectionApply('rates', checked)}
+        >
           <div class="p-4">
             <GridClientConfigFields
               mode="rates"
-              bind:uploadRate
-              bind:downloadRate
+              bind:uploadRate={sections.rates.value.uploadRate}
+              bind:downloadRate={sections.rates.value.downloadRate}
               showUnit={true}
               onUploadInput={() =>
-                autoEnable('rates', { uploadRate: parseFloat(uploadRate || '0') })}
+                autoEnable('rates', {
+                  uploadRate: parseFloat(sections.rates.value.uploadRate || '0'),
+                })}
               onDownloadInput={() =>
-                autoEnable('rates', { downloadRate: parseFloat(downloadRate || '0') })}
+                autoEnable('rates', {
+                  downloadRate: parseFloat(sections.rates.value.downloadRate || '0'),
+                })}
             />
           </div>
-        </section>
+        </OverrideSection>
 
-        <section class="rounded-lg border border-border overflow-hidden">
-          <div
-            class="flex items-center justify-between gap-3 border-b border-border bg-muted/30 px-4 py-3"
-          >
-            <div class="flex items-center gap-2">
-              <Checkbox
-                checked={sections.initial.apply}
-                aria-label="Override initial state"
-                onchange={checked => setSectionApply('initial', checked)}
-              />
-              <div>
-                <div class="flex items-center gap-2 text-sm font-medium">
-                  <span>Override</span>
-                  <Clock size={16} class="text-muted-foreground" />
-                  Initial State
-                </div>
-                <div class="text-xs text-muted-foreground">
-                  {sections.initial.mixed
-                    ? 'Mixed current values across selection'
-                    : 'Same current value across selection'}
-                </div>
-              </div>
-            </div>
-            <span class="text-[0.6875rem] text-muted-foreground">
-              {sections.initial.apply ? 'Will apply' : 'Skipped'}
-            </span>
-          </div>
+        <OverrideSection
+          apply={sections.initial.apply}
+          mixed={sections.initial.mixed}
+          label="Initial State"
+          ariaLabel="Override initial state"
+          icon={Clock}
+          onApplyChange={checked => setSectionApply('initial', checked)}
+        >
           <div class="grid gap-3 p-4 md:grid-cols-2">
             <div>
               <Label class="mb-1.5 block text-xs text-muted-foreground">Completion</Label>
               <div class="flex items-center gap-2">
                 <Input
                   type="number"
-                  bind:value={completionPercent}
+                  bind:value={sections.initial.value.completionPercent}
                   min="0"
                   max="100"
                   oninput={() =>
                     autoEnable('initial', {
-                      completionPercent: parseFloat(completionPercent || '0'),
+                      completionPercent: parseFloat(
+                        sections.initial.value.completionPercent || '0'
+                      ),
                     })}
                 />
                 <span class="text-sm text-muted-foreground">%</span>
@@ -658,189 +545,116 @@
               <div class="flex items-center gap-2">
                 <Input
                   type="number"
-                  bind:value={initialUploaded}
+                  bind:value={sections.initial.value.initialUploaded}
                   min="0"
                   step="1"
                   oninput={() =>
                     autoEnable('initial', {
-                      initialUploaded: Math.round(parseFloat(initialUploaded || '0')),
+                      initialUploaded: Math.round(
+                        parseFloat(sections.initial.value.initialUploaded || '0')
+                      ),
                     })}
                 />
                 <span class="text-sm text-muted-foreground">MB</span>
               </div>
             </div>
           </div>
-        </section>
+        </OverrideSection>
 
-        <section class="rounded-lg border border-border overflow-hidden">
-          <div
-            class="flex items-center justify-between gap-3 border-b border-border bg-muted/30 px-4 py-3"
-          >
-            <div class="flex items-center gap-2">
-              <Checkbox
-                checked={sections.timing.apply}
-                aria-label="Override timing"
-                onchange={checked => setSectionApply('timing', checked)}
-              />
-              <div>
-                <div class="flex items-center gap-2 text-sm font-medium">
-                  <span>Override</span>
-                  <Timer size={16} class="text-muted-foreground" />
-                  Timing
-                </div>
-                <div class="text-xs text-muted-foreground">
-                  {sections.timing.mixed
-                    ? 'Mixed current values across selection'
-                    : 'Same current value across selection'}
-                </div>
-              </div>
-            </div>
-            <span class="text-[0.6875rem] text-muted-foreground">
-              {sections.timing.apply ? 'Will apply' : 'Skipped'}
-            </span>
-          </div>
+        <OverrideSection
+          apply={sections.timing.apply}
+          mixed={sections.timing.mixed}
+          label="Timing"
+          ariaLabel="Override timing"
+          icon={Timer}
+          onApplyChange={checked => setSectionApply('timing', checked)}
+        >
           <div class="p-4">
             <GridClientConfigFields
               mode="timing"
-              bind:updateIntervalSeconds
-              bind:scrapeInterval
+              bind:updateIntervalSeconds={sections.timing.value.updateIntervalSeconds}
+              bind:scrapeInterval={sections.timing.value.scrapeInterval}
               showUnit={true}
               onRefreshInput={() =>
                 autoEnable('timing', {
-                  updateIntervalSeconds: parseInt(updateIntervalSeconds || '5', 10) || 5,
+                  updateIntervalSeconds:
+                    parseInt(sections.timing.value.updateIntervalSeconds || '5', 10) || 5,
                 })}
               onScrapeInput={() =>
                 autoEnable('timing', {
-                  scrapeInterval: parseInt(scrapeInterval || '60', 10) || 60,
+                  scrapeInterval: parseInt(sections.timing.value.scrapeInterval || '60', 10) || 60,
                 })}
             />
           </div>
-        </section>
+        </OverrideSection>
 
-        <section class="rounded-lg border border-border overflow-hidden">
-          <div
-            class="flex items-center justify-between gap-3 border-b border-border bg-muted/30 px-4 py-3"
-          >
-            <div class="flex items-center gap-2">
-              <Checkbox
-                checked={sections.randomization.apply}
-                aria-label="Override randomization"
-                onchange={checked => setSectionApply('randomization', checked)}
-              />
-              <div>
-                <div class="flex items-center gap-2 text-sm font-medium">
-                  <span>Override</span>
-                  <span>Randomization</span>
-                </div>
-                <div class="text-xs text-muted-foreground">
-                  {sections.randomization.mixed
-                    ? 'Mixed current values across selection'
-                    : 'Same current value across selection'}
-                </div>
-              </div>
-            </div>
-            <span class="text-[0.6875rem] text-muted-foreground">
-              {sections.randomization.apply ? 'Will apply' : 'Skipped'}
-            </span>
-          </div>
+        <OverrideSection
+          apply={sections.randomization.apply}
+          mixed={sections.randomization.mixed}
+          label="Randomization"
+          ariaLabel="Override randomization"
+          onApplyChange={checked => setSectionApply('randomization', checked)}
+        >
           <div class="p-4">
             <RandomizationSettings
-              bind:enabled={randomizeRates}
-              bind:rangePercent={randomRangePercent}
-              {uploadRate}
-              {downloadRate}
+              bind:enabled={sections.randomization.value.randomizeRates}
+              bind:rangePercent={sections.randomization.value.randomRangePercent}
+              uploadRate={sections.rates.value.uploadRate}
+              downloadRate={sections.rates.value.downloadRate}
               onchange={updates => autoEnable('randomization', updates)}
             />
           </div>
-        </section>
+        </OverrideSection>
 
-        <section class="rounded-lg border border-border overflow-hidden">
-          <div
-            class="flex items-center justify-between gap-3 border-b border-border bg-muted/30 px-4 py-3"
-          >
-            <div class="flex items-center gap-2">
-              <Checkbox
-                checked={sections.progressive.apply}
-                aria-label="Override progressive rates"
-                onchange={checked => setSectionApply('progressive', checked)}
-              />
-              <div>
-                <div class="flex items-center gap-2 text-sm font-medium">
-                  <span>Override</span>
-                  <span>Progressive Rates</span>
-                </div>
-                <div class="text-xs text-muted-foreground">
-                  {sections.progressive.mixed
-                    ? 'Mixed current values across selection'
-                    : 'Same current value across selection'}
-                </div>
-              </div>
-            </div>
-            <span class="text-[0.6875rem] text-muted-foreground">
-              {sections.progressive.apply ? 'Will apply' : 'Skipped'}
-            </span>
-          </div>
+        <OverrideSection
+          apply={sections.progressive.apply}
+          mixed={sections.progressive.mixed}
+          label="Progressive Rates"
+          ariaLabel="Override progressive rates"
+          onApplyChange={checked => setSectionApply('progressive', checked)}
+        >
           <div class="p-4">
             <ProgressiveRateSettings
-              bind:enabled={progressiveRatesEnabled}
-              bind:durationHours={progressiveDurationHours}
-              bind:targetUploadRate
-              bind:targetDownloadRate
-              {uploadRate}
-              {downloadRate}
+              bind:enabled={sections.progressive.value.progressiveRatesEnabled}
+              bind:durationHours={sections.progressive.value.progressiveDurationHours}
+              bind:targetUploadRate={sections.progressive.value.targetUploadRate}
+              bind:targetDownloadRate={sections.progressive.value.targetDownloadRate}
+              uploadRate={sections.rates.value.uploadRate}
+              downloadRate={sections.rates.value.downloadRate}
               onchange={updates => autoEnable('progressive', updates)}
             />
           </div>
-        </section>
+        </OverrideSection>
 
-        <section class="rounded-lg border border-border overflow-hidden">
-          <div
-            class="flex items-center justify-between gap-3 border-b border-border bg-muted/30 px-4 py-3"
-          >
-            <div class="flex items-center gap-2">
-              <Checkbox
-                checked={sections.stopConditions.apply}
-                aria-label="Override stop conditions"
-                onchange={checked => setSectionApply('stopConditions', checked)}
-              />
-              <div>
-                <div class="flex items-center gap-2 text-sm font-medium">
-                  <span>Override</span>
-                  <Target size={16} class="text-muted-foreground" />
-                  Stop Conditions
-                </div>
-                <div class="text-xs text-muted-foreground">
-                  {sections.stopConditions.mixed
-                    ? 'Mixed current values across selection'
-                    : 'Same current value across selection'}
-                </div>
-              </div>
-            </div>
-            <span class="text-[0.6875rem] text-muted-foreground">
-              {sections.stopConditions.apply ? 'Will apply' : 'Skipped'}
-            </span>
-          </div>
+        <OverrideSection
+          apply={sections.stopConditions.apply}
+          mixed={sections.stopConditions.mixed}
+          label="Stop Conditions"
+          ariaLabel="Override stop conditions"
+          icon={Target}
+          onApplyChange={checked => setSectionApply('stopConditions', checked)}
+        >
           <div class="p-4">
             <StopConditionSettings
-              bind:stopAtRatioEnabled
-              bind:stopAtRatio
-              bind:randomizeRatio
-              bind:randomRatioRangePercent
-              {effectiveStopAtRatio}
-              bind:stopAtUploadedEnabled
-              bind:stopAtUploadedGB
-              bind:stopAtDownloadedEnabled
-              bind:stopAtDownloadedGB
-              bind:stopAtSeedTimeEnabled
-              bind:stopAtSeedTimeHours
-              bind:idleWhenNoLeechers
-              bind:idleWhenNoSeeders
-              bind:postStopAction
-              {completionPercent}
+              bind:stopAtRatioEnabled={sections.stopConditions.value.stopAtRatioEnabled}
+              bind:stopAtRatio={sections.stopConditions.value.stopAtRatio}
+              bind:randomizeRatio={sections.stopConditions.value.randomizeRatio}
+              bind:randomRatioRangePercent={sections.stopConditions.value.randomRatioRangePercent}
+              effectiveStopAtRatio={sections.stopConditions.value.effectiveStopAtRatio}
+              bind:stopAtUploadedEnabled={sections.stopConditions.value.stopAtUploadedEnabled}
+              bind:stopAtUploadedGB={sections.stopConditions.value.stopAtUploadedGB}
+              bind:stopAtDownloadedEnabled={sections.stopConditions.value.stopAtDownloadedEnabled}
+              bind:stopAtDownloadedGB={sections.stopConditions.value.stopAtDownloadedGB}
+              bind:stopAtSeedTimeEnabled={sections.stopConditions.value.stopAtSeedTimeEnabled}
+              bind:stopAtSeedTimeHours={sections.stopConditions.value.stopAtSeedTimeHours}
+              bind:idleWhenNoLeechers={sections.stopConditions.value.idleWhenNoLeechers}
+              bind:idleWhenNoSeeders={sections.stopConditions.value.idleWhenNoSeeders}
+              bind:postStopAction={sections.stopConditions.value.postStopAction}
+              completionPercent={sections.initial.value.completionPercent}
               onchange={updates => autoEnable('stopConditions', updates)}
             />
           </div>
-        </section>
+        </OverrideSection>
       {/if}
     </div>
 

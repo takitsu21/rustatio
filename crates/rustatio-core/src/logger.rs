@@ -58,14 +58,14 @@ pub fn recent_logs() -> Vec<LogRecord> {
     records.iter().cloned().collect()
 }
 
-fn redact_secrets(message: &str) -> String {
-    let message = redact_bearer_tokens(message);
-    redact_query_values(&message, "token=")
+/// Redact bearer tokens and `token=` query values from a log message.
+pub fn redact_secrets(message: &str) -> String {
+    let message = redact_after_marker(message, "bearer ", None);
+    redact_after_marker(&message, "token=", Some('&'))
 }
 
-fn redact_bearer_tokens(message: &str) -> String {
+fn redact_after_marker(message: &str, marker: &str, extra_stop: Option<char>) -> String {
     let lower = message.to_ascii_lowercase();
-    let marker = "bearer ";
     let mut result = String::with_capacity(message.len());
     let mut cursor = 0;
 
@@ -76,29 +76,7 @@ fn redact_bearer_tokens(message: &str) -> String {
             .find(|character: char| {
                 character.is_whitespace()
                     || matches!(character, '"' | '\'' | ',' | ';' | ')' | ']' | '}')
-            })
-            .map_or(message.len(), |offset| value_start + offset);
-        if value_end > value_start {
-            result.push_str("[REDACTED]");
-        }
-        cursor = value_end;
-    }
-    result.push_str(&message[cursor..]);
-    result
-}
-
-fn redact_query_values(message: &str, marker: &str) -> String {
-    let lower = message.to_ascii_lowercase();
-    let mut result = String::with_capacity(message.len());
-    let mut cursor = 0;
-
-    while let Some(relative) = lower[cursor..].find(marker) {
-        let value_start = cursor + relative + marker.len();
-        result.push_str(&message[cursor..value_start]);
-        let value_end = message[value_start..]
-            .find(|character: char| {
-                character.is_whitespace()
-                    || matches!(character, '&' | '"' | '\'' | ',' | ';' | ')' | ']' | '}')
+                    || Some(character) == extra_stop
             })
             .map_or(message.len(), |offset| value_start + offset);
         if value_end > value_start {
@@ -447,5 +425,22 @@ mod tests {
             assert!(!record.message.contains("abc123"));
             assert!(record.message.contains("[REDACTED]"));
         }
+    }
+
+    #[test]
+    fn redact_secrets_handles_case_delimiters_and_repeated_markers() {
+        let redacted = redact_secrets(
+            "Authorization: BEARER token-one, next bearer two)&token=secret&ok=1 token=",
+        );
+
+        assert_eq!(
+            redacted,
+            "Authorization: BEARER [REDACTED], next bearer [REDACTED])&token=[REDACTED]&ok=1 token="
+        );
+    }
+
+    #[test]
+    fn redact_secrets_preserves_text_without_secrets() {
+        assert_eq!(redact_secrets("plain message"), "plain message");
     }
 }

@@ -1,5 +1,4 @@
 use async_trait::async_trait;
-use rustatio_core::{FakerState, PeerCatalog, PeerLookup, RatioFaker, RatioFakerHandle};
 use rustatio_watch::InstanceSource;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -16,10 +15,10 @@ pub struct DesktopPeerLookup {
 }
 
 #[async_trait]
-impl PeerLookup for DesktopPeerLookup {
-    async fn snapshot(&self) -> PeerCatalog {
+impl rustatio_core::PeerLookup for DesktopPeerLookup {
+    async fn snapshot(&self) -> rustatio_core::PeerCatalog {
         let guard = self.fakers.read().await;
-        let mut out = PeerCatalog::new();
+        let mut out = rustatio_core::PeerCatalog::new();
         for instance in guard.values() {
             out.entry(instance.torrent.info_hash)
                 .and_modify(|entry| {
@@ -50,6 +49,131 @@ pub fn save_state_blocking(state: AppState) {
     }
 }
 
+fn restored_config(persisted: &persistence::PersistedInstance) -> rustatio_core::FakerConfig {
+    let mut config = persisted.config.clone();
+    config.initial_uploaded = persisted.cumulative_uploaded;
+    config.initial_downloaded = persisted.cumulative_downloaded;
+    config
+}
+
+const fn restored_source(persisted: &persistence::PersistedInstance) -> InstanceSource {
+    if persisted.from_watch_folder {
+        InstanceSource::WatchFolder
+    } else {
+        InstanceSource::Manual
+    }
+}
+
+const fn restored_state(state: rustatio_core::FakerState) -> rustatio_core::FakerState {
+    match state {
+        rustatio_core::FakerState::Starting
+        | rustatio_core::FakerState::Running
+        | rustatio_core::FakerState::Stopping => rustatio_core::FakerState::Stopped,
+        other => other,
+    }
+}
+
+const fn restored_stats(
+    stats: rustatio_core::FakerStats,
+    persisted: &persistence::PersistedInstance,
+) -> rustatio_core::FakerStats {
+    let mut stats = stats;
+    stats.state = restored_state(persisted.state);
+    stats
+}
+
+const fn should_auto_start(
+    persisted: &persistence::PersistedInstance,
+    source: InstanceSource,
+    watch_auto_start: bool,
+) -> bool {
+    let was_running = matches!(
+        persisted.state,
+        rustatio_core::FakerState::Starting | rustatio_core::FakerState::Running
+    );
+    was_running && matches!(source, InstanceSource::WatchFolder) && watch_auto_start
+}
+
+fn restored_instance(
+    persisted: &persistence::PersistedInstance,
+    torrent: Arc<rustatio_core::TorrentInfo>,
+    summary: Arc<rustatio_core::TorrentSummary>,
+    faker: Arc<rustatio_core::RatioFakerHandle>,
+) -> FakerInstance {
+    FakerInstance {
+        faker,
+        torrent,
+        summary,
+        config: persisted.config.clone(),
+        cumulative_uploaded: persisted.cumulative_uploaded,
+        cumulative_downloaded: persisted.cumulative_downloaded,
+        tags: persisted.tags.clone(),
+        created_at: persisted.created_at,
+        source: restored_source(persisted),
+    }
+}
+
+async fn restore_instance(
+    app_handle: &tauri::AppHandle,
+    state: &AppState,
+    id: u32,
+    persisted: &persistence::PersistedInstance,
+    watch_auto_start: bool,
+) -> bool {
+    let summary = Arc::new(persisted.torrent.clone());
+    let torrent = Arc::new(persisted.torrent.to_info());
+    let config = restored_config(persisted);
+
+    let faker = match rustatio_core::RatioFaker::new(
+        Arc::clone(&torrent),
+        config,
+        Some(state.http_client().await),
+    ) {
+        Ok(faker) => faker,
+        Err(error) => {
+            log_and_emit!(app_handle, error, "Failed to restore instance {}: {}", id, error);
+            return false;
+        }
+    };
+
+    let handle = Arc::new(rustatio_core::RatioFakerHandle::new(faker));
+    let stats = restored_stats(handle.stats_snapshot(), persisted);
+    handle.restore_snapshot(stats).await;
+
+    let instance = restored_instance(persisted, torrent, summary, handle);
+    state.fakers.write().await.insert(id, instance);
+
+    let _ = app_handle.emit("instance-restored", id);
+    log_and_emit!(app_handle, id, info, "Restored instance: {}", persisted.torrent.name);
+
+    should_auto_start(persisted, restored_source(persisted), watch_auto_start)
+}
+
+async fn auto_start_instances(
+    app_handle: &tauri::AppHandle,
+    state: &AppState,
+    auto_start_ids: &[u32],
+) {
+    for id in auto_start_ids {
+        let faker = {
+            let fakers = state.fakers.read().await;
+            match fakers.get(id) {
+                Some(instance) => Arc::clone(&instance.faker),
+                None => continue,
+            }
+        };
+
+        match faker.start().await {
+            Ok(()) => {
+                log_and_emit!(app_handle, *id, info, "Auto-started (was running before shutdown)");
+            }
+            Err(error) => {
+                log_and_emit!(app_handle, *id, error, "Auto-start failed: {}", error);
+            }
+        }
+    }
+}
+
 pub async fn restore_saved_instances(
     app_handle: tauri::AppHandle,
     state: AppState,
@@ -59,56 +183,8 @@ pub async fn restore_saved_instances(
     let mut auto_start_ids: Vec<u32> = Vec::new();
 
     for (id, persisted) in &saved_instances {
-        let mut config = persisted.config.clone();
-        config.initial_uploaded = persisted.cumulative_uploaded;
-        config.initial_downloaded = persisted.cumulative_downloaded;
-
-        let summary = Arc::new(persisted.torrent.clone());
-        let torrent = Arc::new(persisted.torrent.to_info());
-
-        match RatioFaker::new(Arc::clone(&torrent), config, Some(state.http_client().await)) {
-            Ok(faker) => {
-                let was_running =
-                    matches!(persisted.state, FakerState::Starting | FakerState::Running);
-                let source = if persisted.from_watch_folder {
-                    InstanceSource::WatchFolder
-                } else {
-                    InstanceSource::Manual
-                };
-
-                state.fakers.write().await.insert(
-                    *id,
-                    FakerInstance {
-                        faker: Arc::new(RatioFakerHandle::new(faker)),
-                        torrent,
-                        summary,
-                        config: persisted.config.clone(),
-                        cumulative_uploaded: persisted.cumulative_uploaded,
-                        cumulative_downloaded: persisted.cumulative_downloaded,
-                        tags: persisted.tags.clone(),
-                        created_at: persisted.created_at,
-                        source,
-                    },
-                );
-
-                let _ = app_handle.emit("instance-restored", *id);
-
-                if was_running && matches!(source, InstanceSource::WatchFolder) && watch_auto_start
-                {
-                    auto_start_ids.push(*id);
-                }
-
-                log_and_emit!(
-                    &app_handle,
-                    *id,
-                    info,
-                    "Restored instance: {}",
-                    persisted.torrent.name
-                );
-            }
-            Err(e) => {
-                log_and_emit!(&app_handle, error, "Failed to restore instance {}: {}", id, e);
-            }
+        if restore_instance(&app_handle, &state, *id, persisted, watch_auto_start).await {
+            auto_start_ids.push(*id);
         }
     }
 
@@ -122,24 +198,85 @@ pub async fn restore_saved_instances(
         );
     }
 
-    for id in &auto_start_ids {
-        let faker = {
-            let fakers = state.fakers.read().await;
-            match fakers.get(id) {
-                Some(instance) => Arc::clone(&instance.faker),
-                None => continue,
-            }
-        };
+    auto_start_instances(&app_handle, &state, &auto_start_ids).await;
+    state.refresh_peer_listener_port().await;
+}
 
-        match faker.start().await {
-            Ok(()) => {
-                log_and_emit!(&app_handle, *id, info, "Auto-started (was running before shutdown)");
-            }
-            Err(e) => {
-                log_and_emit!(&app_handle, *id, error, "Auto-start failed: {}", e);
-            }
-        };
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustatio_core::{FakerConfig, FakerState, RatioFaker, TorrentSummary};
+
+    fn persisted(state: FakerState, from_watch_folder: bool) -> persistence::PersistedInstance {
+        persistence::PersistedInstance {
+            id: 3,
+            torrent: TorrentSummary::default(),
+            config: FakerConfig { upload_rate: 42.0, port: 51413, ..FakerConfig::default() },
+            cumulative_uploaded: 1200,
+            cumulative_downloaded: 300,
+            state,
+            created_at: 11,
+            updated_at: 12,
+            tags: vec!["tag".to_string()],
+            from_watch_folder,
+        }
     }
 
-    state.refresh_peer_listener_port().await;
+    #[test]
+    fn restored_config_seeds_cumulative_counters() {
+        let saved = persisted(FakerState::Stopped, false);
+        let config = restored_config(&saved);
+        assert_eq!(config.initial_uploaded, 1200);
+        assert_eq!(config.initial_downloaded, 300);
+        assert_eq!(config.upload_rate, 42.0);
+        assert_eq!(config.port, 51413);
+    }
+
+    #[test]
+    fn restored_source_uses_watch_folder_flag() {
+        assert!(matches!(
+            restored_source(&persisted(FakerState::Stopped, true)),
+            InstanceSource::WatchFolder
+        ));
+        assert!(matches!(
+            restored_source(&persisted(FakerState::Stopped, false)),
+            InstanceSource::Manual
+        ));
+    }
+
+    #[test]
+    fn restored_state_maps_transient_states_to_stopped() {
+        assert!(matches!(restored_state(FakerState::Starting), FakerState::Stopped));
+        assert!(matches!(restored_state(FakerState::Running), FakerState::Stopped));
+        assert!(matches!(restored_state(FakerState::Stopping), FakerState::Stopped));
+        assert!(matches!(restored_state(FakerState::Paused), FakerState::Paused));
+        assert!(matches!(restored_state(FakerState::Stopped), FakerState::Stopped));
+    }
+
+    #[test]
+    fn restored_stats_preserves_cumulative_counters_and_restores_state() {
+        let saved = persisted(FakerState::Paused, true);
+        let config = restored_config(&saved);
+        let stats = RatioFaker::stats_from_config(&config);
+        let stats = restored_stats(stats, &saved);
+        assert!(matches!(stats.state, FakerState::Paused));
+        assert_eq!(stats.uploaded, 1200);
+        assert_eq!(stats.downloaded, 300);
+    }
+
+    #[test]
+    fn auto_start_only_applies_to_previously_running_watch_instances() {
+        let running_watch = persisted(FakerState::Running, true);
+        let source = restored_source(&running_watch);
+        assert!(should_auto_start(&running_watch, source, true));
+        assert!(!should_auto_start(&running_watch, source, false));
+
+        let paused_watch = persisted(FakerState::Paused, true);
+        let source = restored_source(&paused_watch);
+        assert!(!should_auto_start(&paused_watch, source, true));
+
+        let running_manual = persisted(FakerState::Running, false);
+        let source = restored_source(&running_manual);
+        assert!(!should_auto_start(&running_manual, source, true));
+    }
 }

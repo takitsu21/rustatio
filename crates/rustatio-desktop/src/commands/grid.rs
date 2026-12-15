@@ -1,7 +1,3 @@
-use rustatio_core::{
-    FakerConfig, FakerStats, GridImportSettings, InstanceSummary, PresetSettings, RatioFaker,
-    RatioFakerHandle, TorrentInfo,
-};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tauri::{AppHandle, State};
@@ -41,9 +37,118 @@ pub struct GridImportedInstance {
     info_hash: String,
 }
 
+fn not_found(id: u32) -> GridActionError {
+    GridActionError { id, error: format!("Instance {id} not found") }
+}
+
+#[derive(Clone, Copy)]
+enum GridFakerAction {
+    Pause,
+    Resume,
+}
+
+impl GridFakerAction {
+    const fn past_tense(self) -> &'static str {
+        match self {
+            Self::Pause => "Paused",
+            Self::Resume => "Resumed",
+        }
+    }
+
+    async fn apply(self, faker: &rustatio_core::RatioFakerHandle) -> Result<(), String> {
+        let result = match self {
+            Self::Pause => faker.pause().await,
+            Self::Resume => faker.resume().await,
+        };
+        result.map_err(|error| error.to_string())
+    }
+}
+
+async fn run_faker_action(
+    ids: Vec<u32>,
+    state: &AppState,
+    app: &AppHandle,
+    action: GridFakerAction,
+) -> GridActionResponse {
+    let mut succeeded = Vec::new();
+    let mut failed = Vec::new();
+
+    let handles: Vec<_> = {
+        let fakers = state.fakers.read().await;
+        ids.iter().map(|id| (*id, fakers.get(id).map(|item| Arc::clone(&item.faker)))).collect()
+    };
+
+    for (id, handle) in handles {
+        match handle {
+            Some(faker) => match action.apply(&faker).await {
+                Ok(()) => {
+                    log_and_emit!(app, id, info, "{} via grid action", action.past_tense());
+                    succeeded.push(id);
+                }
+                Err(error) => failed.push(GridActionError { id, error }),
+            },
+            None => failed.push(not_found(id)),
+        }
+    }
+
+    GridActionResponse { succeeded, failed }
+}
+
+async fn apply_instance_config(
+    state: &AppState,
+    id: u32,
+    config: rustatio_core::FakerConfig,
+) -> Result<(), String> {
+    let (faker, cumulative_uploaded, cumulative_downloaded) = {
+        let fakers = state.fakers.read().await;
+        let Some(instance) = fakers.get(&id) else {
+            return Err(format!("Instance {id} not found"));
+        };
+        (Arc::clone(&instance.faker), instance.cumulative_uploaded, instance.cumulative_downloaded)
+    };
+
+    let mut new_config = config.clone();
+    new_config.initial_uploaded = cumulative_uploaded;
+    new_config.initial_downloaded = cumulative_downloaded;
+
+    faker
+        .update_config(new_config, Some(state.http_client().await))
+        .await
+        .map_err(|error| error.to_string())?;
+
+    let mut fakers = state.fakers.write().await;
+    let Some(instance) = fakers.get_mut(&id) else {
+        return Err(format!("Instance {id} not found"));
+    };
+    instance.config = config;
+    Ok(())
+}
+
+async fn update_grid_configs(
+    entries: Vec<(u32, rustatio_core::FakerConfig)>,
+    state: &AppState,
+    app: &AppHandle,
+    message: &str,
+) -> GridActionResponse {
+    let mut succeeded = Vec::new();
+    let mut failed = Vec::new();
+
+    for (id, config) in entries {
+        match apply_instance_config(state, id, config).await {
+            Ok(()) => {
+                log_and_emit!(app, id, info, "{}", message);
+                succeeded.push(id);
+            }
+            Err(error) => failed.push(GridActionError { id, error }),
+        }
+    }
+
+    GridActionResponse { succeeded, failed }
+}
+
 async fn import_torrent_files(
     paths: Vec<std::path::PathBuf>,
-    config: &GridImportSettings,
+    config: &rustatio_core::GridImportSettings,
     state: &AppState,
     app: &AppHandle,
 ) -> GridImportResponse {
@@ -73,7 +178,7 @@ async fn import_torrent_files(
         paths
             .into_iter()
             .map(|path| {
-                let result = TorrentInfo::from_file_summary(&path);
+                let result = rustatio_core::TorrentInfo::from_file_summary(&path);
                 (path, result)
             })
             .collect::<Vec<_>>()
@@ -117,11 +222,11 @@ async fn import_torrent_files(
         }
 
         let preset = config.resolve_for_instance();
-        let faker_config: FakerConfig = preset.into();
+        let faker_config: rustatio_core::FakerConfig = preset.into();
         let torrent_arc = Arc::new(torrent.without_files());
         let summary_arc = Arc::new(torrent_arc.summary());
 
-        let faker = match RatioFaker::new(
+        let faker = match rustatio_core::RatioFaker::new(
             Arc::clone(&torrent_arc),
             faker_config.clone(),
             Some(client.clone()),
@@ -162,7 +267,7 @@ async fn import_torrent_files(
         fakers_lock.insert(
             instance_id,
             FakerInstance {
-                faker: Arc::new(RatioFakerHandle::new(faker)),
+                faker: Arc::new(rustatio_core::RatioFakerHandle::new(faker)),
                 torrent,
                 summary,
                 config: faker_config,
@@ -260,7 +365,7 @@ async fn import_torrent_files(
 #[tauri::command]
 pub async fn grid_import_folder(
     path: String,
-    config: GridImportSettings,
+    config: rustatio_core::GridImportSettings,
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<GridImportResponse, String> {
@@ -307,7 +412,7 @@ pub async fn grid_import_folder(
 #[tauri::command]
 pub async fn grid_import_files(
     paths: Vec<String>,
-    config: GridImportSettings,
+    config: rustatio_core::GridImportSettings,
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<GridImportResponse, String> {
@@ -345,12 +450,7 @@ pub async fn grid_start(
                     to_start.push((*id, Arc::clone(&instance.faker)));
                     succeeded.push(*id);
                 }
-                None => {
-                    failed.push(GridActionError {
-                        id: *id,
-                        error: format!("Instance {id} not found"),
-                    });
-                }
+                None => failed.push(not_found(*id)),
             }
         }
     }
@@ -402,12 +502,7 @@ pub async fn grid_stop(
                     to_stop.push((*id, Arc::clone(&instance.faker)));
                     succeeded.push(*id);
                 }
-                None => {
-                    failed.push(GridActionError {
-                        id: *id,
-                        error: format!("Instance {id} not found"),
-                    });
-                }
+                None => failed.push(not_found(*id)),
             }
         }
     }
@@ -425,7 +520,7 @@ pub async fn grid_stop(
             });
         }
 
-        let mut stats_updates: Vec<(u32, FakerStats)> = Vec::new();
+        let mut stats_updates: Vec<(u32, rustatio_core::FakerStats)> = Vec::new();
         while let Some(result) = join_set.join_next().await {
             match result {
                 Ok((id, stats, Ok(()))) => {
@@ -463,33 +558,7 @@ pub async fn grid_pause(
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<GridActionResponse, String> {
-    let mut succeeded = Vec::new();
-    let mut failed = Vec::new();
-
-    // Collect Arcs under read lock, then drop HashMap lock
-    let faker_arcs: Vec<_> = {
-        let fakers = state.fakers.read().await;
-        ids.iter().map(|id| (*id, fakers.get(id).map(|i| Arc::clone(&i.faker)))).collect()
-    };
-
-    for (id, faker_opt) in faker_arcs {
-        match faker_opt {
-            Some(faker) => match faker.pause().await {
-                Ok(()) => {
-                    log_and_emit!(&app, id, info, "Paused via grid action");
-                    succeeded.push(id);
-                }
-                Err(e) => {
-                    failed.push(GridActionError { id, error: e.to_string() });
-                }
-            },
-            None => {
-                failed.push(GridActionError { id, error: format!("Instance {id} not found") });
-            }
-        }
-    }
-
-    Ok(GridActionResponse { succeeded, failed })
+    Ok(run_faker_action(ids, &state, &app, GridFakerAction::Pause).await)
 }
 
 #[tauri::command]
@@ -498,33 +567,7 @@ pub async fn grid_resume(
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<GridActionResponse, String> {
-    let mut succeeded = Vec::new();
-    let mut failed = Vec::new();
-
-    // Collect Arcs under read lock, then drop HashMap lock
-    let faker_arcs: Vec<_> = {
-        let fakers = state.fakers.read().await;
-        ids.iter().map(|id| (*id, fakers.get(id).map(|i| Arc::clone(&i.faker)))).collect()
-    };
-
-    for (id, faker_opt) in faker_arcs {
-        match faker_opt {
-            Some(faker) => match faker.resume().await {
-                Ok(()) => {
-                    log_and_emit!(&app, id, info, "Resumed via grid action");
-                    succeeded.push(id);
-                }
-                Err(e) => {
-                    failed.push(GridActionError { id, error: e.to_string() });
-                }
-            },
-            None => {
-                failed.push(GridActionError { id, error: format!("Instance {id} not found") });
-            }
-        }
-    }
-
-    Ok(GridActionResponse { succeeded, failed })
+    Ok(run_faker_action(ids, &state, &app, GridFakerAction::Resume).await)
 }
 
 #[tauri::command]
@@ -550,9 +593,7 @@ pub async fn grid_delete(
                     id
                 });
             }
-            None => {
-                failed.push(GridActionError { id, error: format!("Instance {id} not found") });
-            }
+            None => failed.push(not_found(id)),
         }
     }
 
@@ -572,56 +613,28 @@ pub async fn grid_delete(
 #[tauri::command]
 pub async fn grid_update_config(
     ids: Vec<u32>,
-    config: PresetSettings,
+    config: rustatio_core::PresetSettings,
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<GridActionResponse, String> {
-    let faker_config: FakerConfig = config.into();
-    let mut succeeded = Vec::new();
-    let mut failed = Vec::new();
+    let faker_config: rustatio_core::FakerConfig = config.into();
+    let entries = ids.into_iter().map(|id| (id, faker_config.clone())).collect();
+    let response =
+        update_grid_configs(entries, &state, &app, "Config updated via grid action").await;
 
-    let mut fakers = state.fakers.write().await;
-    for id in ids {
-        match fakers.get_mut(&id) {
-            Some(instance) => {
-                let mut new_config = faker_config.clone();
-                new_config.initial_uploaded = instance.cumulative_uploaded;
-                new_config.initial_downloaded = instance.cumulative_downloaded;
-
-                let result =
-                    instance.faker.update_config(new_config, Some(state.http_client().await)).await;
-                match result {
-                    Ok(()) => {
-                        instance.config = faker_config.clone();
-                        log_and_emit!(&app, id, info, "Config updated via grid action");
-                        succeeded.push(id);
-                    }
-                    Err(e) => {
-                        failed.push(GridActionError { id, error: e.to_string() });
-                    }
-                }
-            }
-            None => {
-                failed.push(GridActionError { id, error: format!("Instance {id} not found") });
-            }
-        }
-    }
-
-    drop(fakers);
-
-    if !succeeded.is_empty() {
+    if !response.succeeded.is_empty() {
         state.save_state().await?;
     }
 
     state.refresh_peer_listener_port().await;
-    Ok(GridActionResponse { succeeded, failed })
+    Ok(response)
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BulkConfigEntry {
     id: u32,
-    config: FakerConfig,
+    config: rustatio_core::FakerConfig,
 }
 
 #[tauri::command]
@@ -630,42 +643,11 @@ pub async fn bulk_update_configs(
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<GridActionResponse, String> {
-    let mut succeeded = Vec::new();
-    let mut failed = Vec::new();
-
-    let mut fakers = state.fakers.write().await;
-    for entry in entries {
-        match fakers.get_mut(&entry.id) {
-            Some(instance) => {
-                let mut new_config = entry.config.clone();
-                new_config.initial_uploaded = instance.cumulative_uploaded;
-                new_config.initial_downloaded = instance.cumulative_downloaded;
-
-                let result =
-                    instance.faker.update_config(new_config, Some(state.http_client().await)).await;
-                match result {
-                    Ok(()) => {
-                        instance.config = entry.config;
-                        log_and_emit!(&app, entry.id, info, "Config synced before bulk start");
-                        succeeded.push(entry.id);
-                    }
-                    Err(e) => {
-                        failed.push(GridActionError { id: entry.id, error: e.to_string() });
-                    }
-                }
-            }
-            None => {
-                failed.push(GridActionError {
-                    id: entry.id,
-                    error: format!("Instance {} not found", entry.id),
-                });
-            }
-        }
-    }
-
-    drop(fakers);
+    let entries = entries.into_iter().map(|entry| (entry.id, entry.config)).collect();
+    let response =
+        update_grid_configs(entries, &state, &app, "Config synced before bulk start").await;
     state.refresh_peer_listener_port().await;
-    Ok(GridActionResponse { succeeded, failed })
+    Ok(response)
 }
 
 #[tauri::command]
@@ -716,7 +698,9 @@ pub async fn set_instance_tags(
 }
 
 #[tauri::command]
-pub async fn list_summaries(state: State<'_, AppState>) -> Result<Vec<InstanceSummary>, String> {
+pub async fn list_summaries(
+    state: State<'_, AppState>,
+) -> Result<Vec<rustatio_core::InstanceSummary>, String> {
     let mut summaries = {
         let fakers = state.fakers.read().await;
         fakers
@@ -729,4 +713,117 @@ pub async fn list_summaries(state: State<'_, AppState>) -> Result<Vec<InstanceSu
 
     summaries.sort_by_key(|summary| summary.id.parse::<u32>().unwrap_or(0));
     Ok(summaries)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustatio_core::{
+        AppConfig, CatalogService, FakerConfig, PeerListenerStatus, RatioFaker, RatioFakerHandle,
+        TorrentInfo,
+    };
+    use std::collections::HashMap;
+    use std::sync::atomic::AtomicBool;
+    use tokio::sync::RwLock;
+
+    fn app_state() -> AppState {
+        AppState {
+            fakers: Arc::new(RwLock::new(HashMap::new())),
+            catalog: Arc::new(CatalogService::bundled_only()),
+            next_instance_id: Arc::new(RwLock::new(1)),
+            config: Arc::new(RwLock::new(AppConfig::default())),
+            http_client: Arc::new(RwLock::new(rustatio_core::reqwest::Client::new())),
+            proxy_settings: Arc::new(RwLock::new(None)),
+            watch: Arc::new(RwLock::new(None)),
+            default_config: Arc::new(RwLock::new(None)),
+            default_preset: Arc::new(RwLock::new(None)),
+            custom_presets: Arc::new(RwLock::new(Vec::new())),
+            watch_settings: Arc::new(RwLock::new(None)),
+            mcp_settings: Arc::new(RwLock::new(crate::persistence::McpSettings::default())),
+            should_exit: Arc::new(AtomicBool::new(false)),
+            close_prompt_open: Arc::new(AtomicBool::new(false)),
+            peer_listener: Arc::new(RwLock::new(None)),
+            peer_listener_status: Arc::new(RwLock::new(PeerListenerStatus::default())),
+        }
+    }
+
+    fn torrent() -> TorrentInfo {
+        TorrentInfo {
+            info_hash: [4u8; 20],
+            announce: "https://tracker.test/announce".to_string(),
+            announce_list: None,
+            name: "grid-torrent".to_string(),
+            total_size: 1024,
+            piece_length: 256,
+            num_pieces: 4,
+            creation_date: None,
+            comment: None,
+            created_by: None,
+            is_single_file: true,
+            file_count: 1,
+            files: Vec::new(),
+        }
+    }
+
+    async fn insert_instance(state: &AppState, id: u32, config: FakerConfig) {
+        let info = torrent();
+        let torrent = Arc::new(info.clone());
+        let summary = Arc::new(info.summary());
+        let faker =
+            RatioFaker::new(Arc::clone(&torrent), config.clone(), Some(state.http_client().await));
+        assert!(faker.is_ok());
+        let faker = faker.unwrap_or_else(|_| unreachable!());
+
+        state.fakers.write().await.insert(
+            id,
+            FakerInstance {
+                faker: Arc::new(RatioFakerHandle::new(faker)),
+                torrent,
+                summary,
+                config,
+                cumulative_uploaded: 50,
+                cumulative_downloaded: 25,
+                tags: vec![],
+                created_at: 1,
+                source: InstanceSource::Manual,
+            },
+        );
+    }
+
+    #[tokio::test]
+    async fn apply_instance_config_updates_instance_and_faker() {
+        let state = app_state();
+        insert_instance(&state, 5, FakerConfig::default()).await;
+
+        let updated =
+            FakerConfig { upload_rate: 333.0, stop_at_ratio: Some(2.5), ..FakerConfig::default() };
+        let result = apply_instance_config(&state, 5, updated.clone()).await;
+        assert!(result.is_ok());
+
+        let fakers = state.fakers.read().await;
+        assert!(fakers.contains_key(&5));
+        let Some(instance) = fakers.get(&5) else {
+            return;
+        };
+        assert_eq!(instance.config.upload_rate, 333.0);
+        assert_eq!(instance.config.stop_at_ratio, Some(2.5));
+        assert_eq!(instance.faker.stats_snapshot().effective_stop_at_ratio, Some(2.5));
+    }
+
+    #[tokio::test]
+    async fn apply_instance_config_reports_missing_instance() {
+        let state = app_state();
+        let result = apply_instance_config(&state, 9, FakerConfig::default()).await;
+        assert!(
+            matches!(result, Err(ref message) if message == "Instance 9 not found"),
+            "expected missing instance error, got {result:?}"
+        );
+    }
+
+    #[test]
+    fn not_found_error_keeps_existing_message() {
+        let error = not_found(12);
+        assert_eq!(error.id, 12);
+        assert_eq!(error.error, "Instance 12 not found");
+    }
 }

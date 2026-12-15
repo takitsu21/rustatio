@@ -2,121 +2,97 @@
   import Card from '$lib/components/ui/card.svelte';
   import Label from '$lib/components/ui/label.svelte';
   import Input from '$lib/components/ui/input.svelte';
-  import Checkbox from '$lib/components/ui/checkbox.svelte';
-  import InlineHelp from '$lib/components/common/InlineHelp.svelte';
   import { cn } from '$lib/core/utils.js';
-  import {
-    Settings,
-    ArrowUpDown,
-    Clock,
-    Timer,
-    Upload,
-    Download,
-    Lock,
-    RefreshCw,
-  } from '@lucide/svelte';
+  import { Settings, ArrowUpDown, Clock, Timer, Upload, Download, RefreshCw } from '@lucide/svelte';
   import ClientIcon from './ClientIcon.svelte';
   import ClientSelect from './ClientSelect.svelte';
   import VersionSelect from './VersionSelect.svelte';
   import RandomizationSettings from './RandomizationSettings.svelte';
   import ProgressiveRateSettings from './ProgressiveRateSettings.svelte';
+  import VpnPortSyncMessages from '../common/VpnPortSyncMessages.svelte';
+  import VpnPortSyncToggle from '../common/VpnPortSyncToggle.svelte';
+  import {
+    getVpnPortSyncFlags,
+    getVpnPortSyncUpdate,
+    shouldSyncPort,
+  } from '../common/vpnPortSync.js';
 
   let {
     clients,
     clientVersions,
-    selectedClient,
-    selectedClientVersion,
+    selectedClient = $bindable(),
+    selectedClientVersion = $bindable(),
     port,
     vpnPortSyncVisible = false,
     currentForwardedPort = null,
     vpnPortSyncEnabled = true,
     networkStatusConfigured = true,
     networkStatusError = null,
-    vpnPortSync,
-    uploadRate,
-    downloadRate,
+    vpnPortSync = $bindable(),
+    uploadRate = $bindable(),
+    downloadRate = $bindable(),
     completionPercent,
     initialUploaded,
-    updateIntervalSeconds,
+    updateIntervalSeconds = $bindable(),
     scrapeInterval,
-    randomizeRates,
-    randomRangePercent,
-    progressiveRatesEnabled,
-    targetUploadRate,
-    targetDownloadRate,
-    progressiveDurationHours,
+    randomizeRates = $bindable(),
+    randomRangePercent = $bindable(),
+    progressiveRatesEnabled = $bindable(),
+    targetUploadRate = $bindable(),
+    targetDownloadRate = $bindable(),
+    progressiveDurationHours = $bindable(),
     isRunning,
     onRefreshClientVersions = null,
     isRefreshingClientVersions = false,
     onUpdate,
   } = $props();
 
-  // Local state for form values (defaults match createDefaultInstance)
-  let localSelectedClient = $state('qbittorrent');
-  let localSelectedClientVersion = $state(null);
+  // Locally validated inputs keep their own draft state while editing.
   let localPort = $state(6881);
-  let localVpnPortSync = $state(false);
-  let localUploadRate = $state(50);
-  let localDownloadRate = $state(100);
   let localCompletionPercent = $state(0);
   let localInitialUploaded = $state(0);
-  let localUpdateIntervalSeconds = $state(5);
   let localScrapeInterval = $state(60);
-  let localRandomizeRates = $state(true);
-  let localRandomRangePercent = $state(20);
-  let localProgressiveRatesEnabled = $state(false);
-  let localTargetUploadRate = $state(100);
-  let localTargetDownloadRate = $state(200);
-  let localProgressiveDurationHours = $state(1);
 
   // Track if we're currently editing to prevent external updates from interfering
   let isEditing = $state(false);
 
-  // Update local state when props change (only when not actively editing)
+  // Update local draft state when props change (only when not actively editing)
   $effect(() => {
     if (!isEditing) {
-      localSelectedClient = selectedClient;
-      localSelectedClientVersion = selectedClientVersion;
-      localVpnPortSync = vpnPortSyncVisible ? (vpnPortSync ?? false) : false;
       localPort =
-        vpnPortSyncVisible && localVpnPortSync && vpnPortSyncEnabled && currentForwardedPort
+        vpnPortSyncVisible && vpnPortSync && vpnPortSyncEnabled && currentForwardedPort
           ? currentForwardedPort
           : port;
-      localUploadRate = uploadRate;
-      localDownloadRate = downloadRate;
       localCompletionPercent = completionPercent;
       localInitialUploaded = initialUploaded;
-      localUpdateIntervalSeconds = updateIntervalSeconds;
       localScrapeInterval = scrapeInterval;
-      localRandomizeRates = randomizeRates;
-      localRandomRangePercent = randomRangePercent;
-      localProgressiveRatesEnabled = progressiveRatesEnabled;
-      localTargetUploadRate = targetUploadRate;
-      localTargetDownloadRate = targetDownloadRate;
-      localProgressiveDurationHours = progressiveDurationHours;
     }
   });
 
   $effect(() => {
     if (
-      vpnPortSyncVisible &&
-      localVpnPortSync &&
-      vpnPortSyncEnabled &&
-      currentForwardedPort &&
-      localPort !== currentForwardedPort
+      shouldSyncPort({
+        visible: vpnPortSyncVisible,
+        synced: vpnPortSync,
+        enabled: vpnPortSyncEnabled,
+        port: localPort,
+        forwarded: currentForwardedPort,
+      })
     ) {
       localPort = currentForwardedPort;
     }
   });
 
-  let networkStatusUnavailable = $derived(networkStatusError === 'unavailable');
-  let vpnPortSyncBlocked = $derived(
-    !networkStatusConfigured || !vpnPortSyncEnabled || networkStatusUnavailable
+  const vpnFlags = $derived(
+    getVpnPortSyncFlags({
+      visible: vpnPortSyncVisible,
+      enabled: vpnPortSyncEnabled,
+      configured: networkStatusConfigured,
+      error: networkStatusError,
+      synced: vpnPortSync,
+      isRunning,
+    })
   );
-  let useSyncedPort = $derived(
-    vpnPortSyncVisible && localVpnPortSync && networkStatusConfigured && vpnPortSyncEnabled
-  );
-  let disableVpnPortSyncToggle = $derived(isRunning || (vpnPortSyncBlocked && !localVpnPortSync));
 
   // Helper to call onUpdate
   function updateValue(key, value) {
@@ -131,10 +107,8 @@
     }
   }
 
-  let latestVersion = $derived(clientVersions[localSelectedClient]?.[0] ?? null);
-  let versionOutdated = $derived(
-    Boolean(latestVersion && localSelectedClientVersion !== latestVersion)
-  );
+  let latestVersion = $derived(clientVersions[selectedClient]?.[0] ?? null);
+  let versionOutdated = $derived(Boolean(latestVersion && selectedClientVersion !== latestVersion));
   let refreshError = $state('');
 
   async function refreshVersions() {
@@ -148,7 +122,7 @@
   function useLatestVersion() {
     if (!latestVersion || isRunning) return;
 
-    localSelectedClientVersion = latestVersion;
+    selectedClientVersion = latestVersion;
     updateValue('selectedClientVersion', latestVersion);
   }
 
@@ -257,18 +231,16 @@
   }
 
   function handleVpnPortSyncChange(checked) {
-    if (checked && vpnPortSyncBlocked) {
+    if (checked && vpnFlags.blocked) {
       return;
     }
 
-    localVpnPortSync = checked;
+    vpnPortSync = checked;
+    const updates = getVpnPortSyncUpdate(checked, currentForwardedPort);
 
-    if (checked && currentForwardedPort) {
-      localPort = currentForwardedPort;
-      updateValues({
-        vpnPortSync: checked,
-        port: currentForwardedPort,
-      });
+    if (updates.port !== undefined) {
+      localPort = updates.port;
+      updateValues(updates);
       return;
     }
 
@@ -292,7 +264,7 @@
       <div
         class="mb-2 flex items-center gap-2 text-[0.625rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground"
       >
-        <ClientIcon clientId={localSelectedClient} size={14} />
+        <ClientIcon clientId={selectedClient} size={14} />
         <span>Client</span>
         <button
           type="button"
@@ -319,9 +291,9 @@
             </Label>
             <ClientSelect
               {clients}
-              bind:value={localSelectedClient}
+              bind:value={selectedClient}
               disabled={isRunning}
-              onchange={() => updateValue('selectedClient', localSelectedClient)}
+              onchange={() => updateValue('selectedClient', selectedClient)}
             />
           </div>
           <div>
@@ -332,10 +304,10 @@
               Version
             </Label>
             <VersionSelect
-              versions={clientVersions[localSelectedClient] || []}
-              bind:value={localSelectedClientVersion}
+              versions={clientVersions[selectedClient] || []}
+              bind:value={selectedClientVersion}
               disabled={isRunning}
-              onchange={() => updateValue('selectedClientVersion', localSelectedClientVersion)}
+              onchange={() => updateValue('selectedClientVersion', selectedClientVersion)}
             />
             {#if versionOutdated}
               <div class="mt-1 flex items-center justify-between gap-2 text-[0.6875rem]">
@@ -358,32 +330,28 @@
             <div class="mb-1.5 flex items-center justify-between gap-2">
               <Label for="port" class="text-xs text-muted-foreground">Port</Label>
               {#if vpnPortSyncVisible}
-                <div class="flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
-                  <Checkbox
-                    id="vpn-port-sync"
-                    bind:checked={localVpnPortSync}
-                    disabled={disableVpnPortSyncToggle}
-                    onchange={handleVpnPortSyncChange}
-                  />
-                  <Label for="vpn-port-sync" class="cursor-pointer flex items-center gap-1">
-                    <Lock size={11} /> VPN sync
-                  </Label>
-                  <InlineHelp text="Use Gluetun's current forwarded port when available." />
-                </div>
+                <VpnPortSyncToggle
+                  id="vpn-port-sync"
+                  checked={vpnPortSync}
+                  disabled={vpnFlags.disableToggle}
+                  onchange={handleVpnPortSyncChange}
+                  withLock
+                  help="Use Gluetun's current forwarded port when available."
+                />
               {/if}
             </div>
             <Input
               id="port"
               type="number"
               bind:value={localPort}
-              disabled={isRunning || useSyncedPort}
+              disabled={isRunning || vpnFlags.useSyncedPort}
               min="1024"
               max="65535"
               class={cn(
                 'h-8 tabular-nums transition-colors',
-                useSyncedPort &&
+                vpnFlags.useSyncedPort &&
                   'border-stat-upload/50 bg-stat-upload/10 text-stat-upload placeholder:text-stat-upload/60',
-                useSyncedPort &&
+                vpnFlags.useSyncedPort &&
                   currentForwardedPort &&
                   'ring-1 ring-stat-upload/30 focus-visible:ring-stat-upload'
               )}
@@ -391,37 +359,16 @@
               onblur={handlePortBlur}
               oninput={handlePortInput}
             />
-            {#if vpnPortSyncVisible && !networkStatusConfigured}
-              <p class="mt-1 text-[0.6875rem] text-amber-400">No VPN configured.</p>
-            {:else if vpnPortSyncVisible && useSyncedPort && currentForwardedPort}
-              <p class="mt-1 text-[0.6875rem] text-foreground/80">
-                Current forwarded port: <span class="font-mono">{currentForwardedPort}</span>
-              </p>
-            {:else if vpnPortSyncVisible && !vpnPortSyncEnabled && localVpnPortSync}
-              <p class="mt-1 text-[0.6875rem] text-amber-400">
-                VPN sync is disabled on the server. Uncheck it for this instance or set
-                <span class="font-mono">VPN_PORT_SYNC=on</span> and restart Rustatio.
-              </p>
-            {:else if vpnPortSyncVisible && !vpnPortSyncEnabled}
-              <p class="mt-1 text-[0.6875rem] text-amber-400">
-                VPN sync is disabled on the server. Set <span class="font-mono">
-                  VPN_PORT_SYNC=on
-                </span>
-                and restart Rustatio to enable it.
-              </p>
-            {:else if vpnPortSyncVisible && networkStatusUnavailable}
-              <p class="mt-1 text-[0.6875rem] text-amber-400">
-                Gluetun status is unavailable. Check that Gluetun is running with port forwarding
-                enabled.
-              </p>
-            {:else if vpnPortSyncVisible && useSyncedPort && !currentForwardedPort}
-              <p class="mt-1 text-[0.6875rem] text-amber-400">
-                Waiting for a forwarded port from Gluetun. Make sure <span class="font-mono">
-                  VPN_PORT_FORWARDING=on
-                </span>
-                is enabled and the VPN provider supports it.
-              </p>
-            {/if}
+            <VpnPortSyncMessages
+              variant="config"
+              visible={vpnPortSyncVisible}
+              configured={networkStatusConfigured}
+              enabled={vpnPortSyncEnabled}
+              unavailable={vpnFlags.unavailable}
+              synced={vpnFlags.useSyncedPort}
+              checked={vpnPortSync}
+              forwarded={currentForwardedPort}
+            />
           </div>
         </div>
       </div>
@@ -446,14 +393,14 @@
               <Input
                 id="upload"
                 type="number"
-                bind:value={localUploadRate}
+                bind:value={uploadRate}
                 disabled={isRunning}
                 min="0"
                 step="0.1"
                 class="flex-1 h-8 text-center tabular-nums"
                 onfocus={handleFocus}
                 onblur={handleBlur}
-                oninput={() => updateValue('uploadRate', localUploadRate)}
+                oninput={() => updateValue('uploadRate', uploadRate)}
               />
               <span class="text-[0.625rem] text-muted-foreground">KB/s</span>
             </div>
@@ -467,18 +414,18 @@
               <Input
                 id="download"
                 type="number"
-                bind:value={localDownloadRate}
+                bind:value={downloadRate}
                 disabled={isRunning}
                 min="0"
                 step="0.1"
                 class="flex-1 h-8 text-center tabular-nums"
                 onfocus={handleFocus}
                 onblur={handleBlur}
-                oninput={() => updateValue('downloadRate', localDownloadRate)}
+                oninput={() => updateValue('downloadRate', downloadRate)}
               />
               <span class="text-[0.625rem] text-muted-foreground">KB/s</span>
             </div>
-            {#if localDownloadRate > 0 && localCompletionPercent >= 100}
+            {#if downloadRate > 0 && localCompletionPercent >= 100}
               <p class="text-[0.625rem] text-orange-500 mt-1">No effect at 100% completion</p>
             {/if}
           </div>
@@ -568,7 +515,7 @@
               <Input
                 id="updateInterval"
                 type="number"
-                bind:value={localUpdateIntervalSeconds}
+                bind:value={updateIntervalSeconds}
                 disabled={isRunning}
                 min="1"
                 max="300"
@@ -576,7 +523,7 @@
                 class="flex-1 h-8 text-center tabular-nums"
                 onfocus={handleFocus}
                 onblur={handleBlur}
-                oninput={() => updateValue('updateIntervalSeconds', localUpdateIntervalSeconds)}
+                oninput={() => updateValue('updateIntervalSeconds', updateIntervalSeconds)}
               />
               <span class="text-[0.625rem] text-muted-foreground">sec</span>
             </div>
@@ -612,10 +559,10 @@
     <!-- Randomization -->
     <div>
       <RandomizationSettings
-        bind:enabled={localRandomizeRates}
-        bind:rangePercent={localRandomRangePercent}
-        uploadRate={localUploadRate}
-        downloadRate={localDownloadRate}
+        bind:enabled={randomizeRates}
+        bind:rangePercent={randomRangePercent}
+        {uploadRate}
+        {downloadRate}
         disabled={isRunning}
         onchange={updates => {
           for (const [key, value] of Object.entries(updates)) updateValue(key, value);
@@ -626,12 +573,12 @@
     <!-- Progressive Rates -->
     <div>
       <ProgressiveRateSettings
-        bind:enabled={localProgressiveRatesEnabled}
-        bind:durationHours={localProgressiveDurationHours}
-        bind:targetUploadRate={localTargetUploadRate}
-        bind:targetDownloadRate={localTargetDownloadRate}
-        uploadRate={localUploadRate}
-        downloadRate={localDownloadRate}
+        bind:enabled={progressiveRatesEnabled}
+        bind:durationHours={progressiveDurationHours}
+        bind:targetUploadRate
+        bind:targetDownloadRate
+        {uploadRate}
+        {downloadRate}
         disabled={isRunning}
         onchange={updates => {
           for (const [key, value] of Object.entries(updates)) updateValue(key, value);

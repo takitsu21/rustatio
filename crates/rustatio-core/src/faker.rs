@@ -30,6 +30,24 @@ pub enum FakerError {
 
 pub type Result<T> = std::result::Result<T, FakerError>;
 
+/// Error message used when a tracker cannot be reached and may be retried.
+pub const TRACKER_UNAVAILABLE: &str = "Tracker unavailable";
+
+/// Error message used when the tracker permanently rejects the torrent.
+pub const TRACKER_NOT_FOUND: &str = "Torrent not found on tracker";
+
+const DEFAULT_UPLOAD_RATE: f64 = 50.0;
+const DEFAULT_DOWNLOAD_RATE: f64 = 100.0;
+const DEFAULT_PORT: u16 = 6881;
+const DEFAULT_NUM_WANT: u32 = 50;
+const DEFAULT_RANDOMIZE_RATES: bool = true;
+const DEFAULT_RANDOM_RANGE_PERCENT: f64 = 20.0;
+const DEFAULT_RANDOM_RATIO_RANGE_PERCENT: f64 = 10.0;
+const DEFAULT_SCRAPE_INTERVAL: u64 = 60;
+const DEFAULT_UPDATE_INTERVAL_SECONDS: u64 = 5;
+const DEFAULT_PROGRESSIVE_DURATION: u64 = 3600;
+const DEFAULT_PRESET_COMPLETION_PERCENT: f64 = 100.0;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FakerConfig {
     /// Upload rate in KB/s
@@ -171,6 +189,7 @@ pub struct PresetSettings {
 
 impl From<PresetSettings> for FakerConfig {
     fn from(p: PresetSettings) -> Self {
+        let default = Self::default();
         let stop_at_ratio =
             if p.stop_at_ratio_enabled.unwrap_or(false) { p.stop_at_ratio } else { None };
 
@@ -193,83 +212,85 @@ impl From<PresetSettings> for FakerConfig {
         };
 
         Self {
-            upload_rate: p.upload_rate.unwrap_or(50.0),
-            download_rate: p.download_rate.unwrap_or(100.0),
-            port: p.port.unwrap_or(6881),
-            vpn_port_sync: p.vpn_port_sync.unwrap_or(false),
-            client_type: p.selected_client.unwrap_or(ClientType::QBittorrent),
+            upload_rate: p.upload_rate.unwrap_or(default.upload_rate),
+            download_rate: p.download_rate.unwrap_or(default.download_rate),
+            port: p.port.unwrap_or(default.port),
+            vpn_port_sync: p.vpn_port_sync.unwrap_or(default.vpn_port_sync),
+            client_type: p.selected_client.unwrap_or(default.client_type),
             client_version: p.selected_client_version,
-            initial_uploaded: 0,
-            initial_downloaded: 0,
-            completion_percent: p.completion_percent.unwrap_or(100.0),
-            num_want: 50,
-            randomize_rates: p.randomize_rates.unwrap_or(true),
-            random_range_percent: p.random_range_percent.unwrap_or(20.0),
-            randomize_ratio: p.randomize_ratio.unwrap_or(false),
-            random_ratio_range_percent: p.random_ratio_range_percent.unwrap_or(10.0),
+            completion_percent: p.completion_percent.unwrap_or(DEFAULT_PRESET_COMPLETION_PERCENT),
+            randomize_rates: p.randomize_rates.unwrap_or(default.randomize_rates),
+            random_range_percent: p.random_range_percent.unwrap_or(default.random_range_percent),
+            randomize_ratio: p.randomize_ratio.unwrap_or(default.randomize_ratio),
+            random_ratio_range_percent: p
+                .random_ratio_range_percent
+                .unwrap_or(default.random_ratio_range_percent),
             stop_at_ratio,
-            effective_stop_at_ratio: None,
             stop_at_uploaded,
             stop_at_downloaded,
             stop_at_seed_time,
-            idle_when_no_leechers: p.idle_when_no_leechers.unwrap_or(false),
-            idle_when_no_seeders: p.idle_when_no_seeders.unwrap_or(false),
-            scrape_interval: 60,
-            update_interval_seconds: p.update_interval_seconds.unwrap_or(5),
+            idle_when_no_leechers: p.idle_when_no_leechers.unwrap_or(default.idle_when_no_leechers),
+            idle_when_no_seeders: p.idle_when_no_seeders.unwrap_or(default.idle_when_no_seeders),
+            update_interval_seconds: p
+                .update_interval_seconds
+                .unwrap_or(default.update_interval_seconds),
             post_stop_action: match p.post_stop_action.as_deref() {
                 Some("stop_seeding") => PostStopAction::StopSeeding,
                 Some("delete_instance") => PostStopAction::DeleteInstance,
-                _ => PostStopAction::Idle,
+                _ => default.post_stop_action,
             },
-            progressive_rates: p.progressive_rates_enabled.unwrap_or(false),
+            progressive_rates: p.progressive_rates_enabled.unwrap_or(default.progressive_rates),
             target_upload_rate: p.target_upload_rate,
             target_download_rate: p.target_download_rate,
-            progressive_duration: (p.progressive_duration_hours.unwrap_or(1.0) * 3600.0) as u64,
+            progressive_duration: p
+                .progressive_duration_hours
+                .map_or(default.progressive_duration, |hours| (hours * 3600.0) as u64),
+            ..default
         }
     }
 }
 
 const fn default_randomize_rates() -> bool {
-    true
+    DEFAULT_RANDOMIZE_RATES
 }
 
 const fn default_progressive_duration() -> u64 {
-    3600 // 1 hour
+    DEFAULT_PROGRESSIVE_DURATION
 }
 
 const fn default_random_range() -> f64 {
-    20.0
+    DEFAULT_RANDOM_RANGE_PERCENT
 }
 
 const fn default_random_ratio_range() -> f64 {
-    10.0
+    DEFAULT_RANDOM_RATIO_RANGE_PERCENT
 }
 
 const fn default_scrape_interval() -> u64 {
-    60 // 60 seconds
+    DEFAULT_SCRAPE_INTERVAL
 }
 
 const fn default_update_interval_seconds() -> u64 {
-    5
+    DEFAULT_UPDATE_INTERVAL_SECONDS
 }
 
 impl Default for FakerConfig {
     fn default() -> Self {
         Self {
-            upload_rate: 50.0,    // 50 KB/s
-            download_rate: 100.0, // 100 KB/s
-            port: 6881,
+            upload_rate: DEFAULT_UPLOAD_RATE,
+            download_rate: DEFAULT_DOWNLOAD_RATE,
+            port: DEFAULT_PORT,
             vpn_port_sync: false,
             client_type: ClientType::QBittorrent,
             client_version: None,
             initial_uploaded: 0,
             initial_downloaded: 0,
             completion_percent: 0.0,
-            num_want: 50,
-            randomize_rates: true,
-            random_range_percent: 20.0,
+            num_want: DEFAULT_NUM_WANT,
+            randomize_rates: DEFAULT_RANDOMIZE_RATES,
+            random_range_percent: DEFAULT_RANDOM_RANGE_PERCENT,
             randomize_ratio: false,
-            random_ratio_range_percent: 10.0,
+            random_ratio_range_percent: DEFAULT_RANDOM_RATIO_RANGE_PERCENT,
             stop_at_ratio: None,
             effective_stop_at_ratio: None,
             stop_at_uploaded: None,
@@ -277,12 +298,12 @@ impl Default for FakerConfig {
             stop_at_seed_time: None,
             idle_when_no_leechers: false,
             idle_when_no_seeders: false,
-            scrape_interval: 60,
-            update_interval_seconds: 5,
+            scrape_interval: DEFAULT_SCRAPE_INTERVAL,
+            update_interval_seconds: DEFAULT_UPDATE_INTERVAL_SECONDS,
             progressive_rates: false,
             target_upload_rate: None,
             target_download_rate: None,
-            progressive_duration: 3600,
+            progressive_duration: DEFAULT_PROGRESSIVE_DURATION,
             post_stop_action: PostStopAction::Idle,
         }
     }
@@ -306,6 +327,40 @@ pub enum FakerState {
     Stopping,
     Paused,
     Stopped,
+}
+
+impl FakerState {
+    /// Stable lowercase label used by summaries and JSON output.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Starting => "starting",
+            Self::Running => "running",
+            Self::Stopping => "stopping",
+            Self::Paused => "paused",
+            Self::Stopped => "stopped",
+        }
+    }
+}
+
+/// Canonical summary state label, including the idling override.
+pub const fn faker_state_label(state: FakerState, is_idling: bool) -> &'static str {
+    if matches!(state, FakerState::Paused) {
+        "paused"
+    } else if is_idling || matches!(state, FakerState::Idle) {
+        "idle"
+    } else {
+        state.label()
+    }
+}
+
+/// Canonical source label for instance summaries.
+pub const fn source_label(is_watch_folder: bool) -> &'static str {
+    if is_watch_folder {
+        "watch_folder"
+    } else {
+        "manual"
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -381,6 +436,105 @@ pub struct FakerStats {
     pub announce_count: u32,
 }
 
+impl FakerStats {
+    /// Build a blank stats snapshot from configuration values.
+    pub fn from_config(config: &FakerConfig) -> Self {
+        Self {
+            uploaded: config.initial_uploaded,
+            downloaded: config.initial_downloaded,
+            ratio: if config.initial_downloaded > 0 {
+                config.initial_uploaded as f64 / config.initial_downloaded as f64
+            } else {
+                0.0
+            },
+            left: 0,
+            torrent_completion: config.completion_percent.clamp(0.0, 100.0),
+            seeders: 0,
+            leechers: 0,
+            state: FakerState::Stopped,
+            is_idling: false,
+            idling_reason: None,
+            tracker_error: None,
+            tracker_retry_attempt: 0,
+            tracker_retry_at_ms: None,
+            session_uploaded: 0,
+            session_downloaded: 0,
+            session_ratio: 0.0,
+            elapsed_time: Duration::from_secs(0),
+            current_upload_rate: 0.0,
+            current_download_rate: 0.0,
+            average_upload_rate: 0.0,
+            average_download_rate: 0.0,
+            upload_progress: 0.0,
+            download_progress: 0.0,
+            ratio_progress: 0.0,
+            seed_time_progress: 0.0,
+            effective_stop_at_ratio: config.stop_at_ratio,
+            eta_ratio: None,
+            eta_uploaded: None,
+            eta_seed_time: None,
+            eta_download_completion: None,
+            upload_rate_history: Vec::new(),
+            download_rate_history: Vec::new(),
+            ratio_history: Vec::new(),
+            history_timestamps: Vec::new(),
+            last_announce: None,
+            next_announce: None,
+            announce_count: 0,
+            stop_condition_met: false,
+            post_stop_action: config.post_stop_action,
+        }
+    }
+
+    /// Build a stats snapshot with torrent completion derived from config.
+    pub fn from_config_for_torrent(config: &FakerConfig, total_size: u64) -> Self {
+        let mut stats = Self::from_config(config);
+        stats.set_completion(total_size, config.completion_percent);
+        stats
+    }
+
+    fn set_completion(&mut self, total_size: u64, percent: f64) {
+        let completion = percent.clamp(0.0, 100.0) / 100.0;
+        let downloaded = (total_size as f64 * completion) as u64;
+        let left = total_size.saturating_sub(downloaded);
+        self.left = left;
+        self.torrent_completion = completion_from_left(total_size, left);
+    }
+}
+
+fn completion_from_left(total_size: u64, left: u64) -> f64 {
+    if total_size > 0 {
+        (total_size.saturating_sub(left) as f64 / total_size as f64) * 100.0
+    } else {
+        100.0
+    }
+}
+
+/// True when a tracker failure message is retryable.
+pub fn tracker_error_is_retryable(message: &str) -> bool {
+    message == TRACKER_UNAVAILABLE
+}
+
+/// True when a stopped faker should retry a transient tracker failure.
+pub fn should_retry_tracker(state: FakerState, tracker_error: Option<&str>) -> bool {
+    matches!(state, FakerState::Stopped) && tracker_error.is_some_and(tracker_error_is_retryable)
+}
+
+/// Compare the runtime fields that require persisting or republishing a summary.
+pub fn stats_dirty(before: &FakerStats, after: &FakerStats) -> bool {
+    std::mem::discriminant(&before.state) != std::mem::discriminant(&after.state)
+        || before.stop_condition_met != after.stop_condition_met
+        || before.is_idling != after.is_idling
+        || before.tracker_error != after.tracker_error
+        || before.tracker_retry_attempt != after.tracker_retry_attempt
+        || before.tracker_retry_at_ms != after.tracker_retry_at_ms
+}
+
+/// Apply runtime-visible stats fields back into the persisted config snapshot.
+pub const fn apply_runtime_stats(config: &mut FakerConfig, stats: &FakerStats) {
+    config.completion_percent = stats.torrent_completion;
+}
+
 pub struct RatioFaker {
     torrent: Arc<TorrentInfo>,
     config: FakerConfig,
@@ -410,6 +564,13 @@ struct UpdateOutcome {
     stop: bool,
     scrape_due: bool,
     announce_due: bool,
+}
+
+struct TickPlan {
+    completed: Option<AnnouncePlan>,
+    scrape: Option<ScrapePlan>,
+    announce: Option<AnnouncePlan>,
+    stop: bool,
 }
 
 struct TickInputs {
@@ -469,10 +630,6 @@ impl RatioFaker {
         }
     }
 
-    fn tracker_error_is_retryable(message: &str) -> bool {
-        message == "Tracker unavailable"
-    }
-
     fn tracker_retry_delay_secs(attempt: u32) -> u64 {
         let idx = attempt.saturating_sub(1) as usize;
         TRACKER_RETRY_SCHEDULE_SECS
@@ -495,7 +652,7 @@ impl RatioFaker {
 
     fn seed_tracker_retry_if_needed(&mut self) {
         if self.stats.tracker_retry_at_ms.is_none()
-            && self.stats.tracker_error.as_deref().is_some_and(Self::tracker_error_is_retryable)
+            && self.stats.tracker_error.as_deref().is_some_and(tracker_error_is_retryable)
         {
             self.arm_tracker_retry();
         }
@@ -509,14 +666,14 @@ impl RatioFaker {
         let message = match error {
             TrackerError::TrackerFailure(reason) | TrackerError::InvalidResponse(reason) => {
                 if Self::is_missing_torrent_message(reason) {
-                    "Torrent not found on tracker"
+                    TRACKER_NOT_FOUND
                 } else {
-                    "Tracker unavailable"
+                    TRACKER_UNAVAILABLE
                 }
             }
             TrackerError::HttpError(_)
             | TrackerError::BencodeError(_)
-            | TrackerError::UrlError(_) => "Tracker unavailable",
+            | TrackerError::UrlError(_) => TRACKER_UNAVAILABLE,
         };
 
         message.to_string()
@@ -534,7 +691,7 @@ impl RatioFaker {
 
     fn mark_tracker_invalid(&mut self, message: &str) {
         self.stats.tracker_error = Some(message.to_string());
-        if Self::tracker_error_is_retryable(message) {
+        if tracker_error_is_retryable(message) {
             self.arm_tracker_retry();
         } else {
             self.clear_tracker_retry();
@@ -627,80 +784,7 @@ impl RatioFaker {
         let mut config = config;
         Self::resolve_stop_ratio(&mut config);
 
-        // Calculate how much of THIS torrent is already downloaded
-        let completion = config.completion_percent.clamp(0.0, 100.0) / 100.0;
-        let torrent_downloaded = (torrent.total_size as f64 * completion) as u64;
-        let left = torrent.total_size.saturating_sub(torrent_downloaded);
-
-        let stats = FakerStats {
-            // Cumulative stats from previous sessions
-            uploaded: config.initial_uploaded,
-            downloaded: config.initial_downloaded,
-            ratio: if config.initial_downloaded > 0 {
-                config.initial_uploaded as f64 / config.initial_downloaded as f64
-            } else {
-                0.0
-            },
-
-            // Torrent state
-            left,
-            torrent_completion: if torrent.total_size > 0 {
-                ((torrent.total_size - left) as f64 / torrent.total_size as f64) * 100.0
-            } else {
-                100.0
-            },
-            seeders: 0,
-            leechers: 0,
-            state: FakerState::Stopped,
-
-            // Idle state
-            is_idling: false,
-            idling_reason: None,
-            tracker_error: None,
-            tracker_retry_attempt: 0,
-            tracker_retry_at_ms: None,
-
-            // Session stats (starts fresh at 0)
-            session_uploaded: 0,
-            session_downloaded: 0,
-            session_ratio: 0.0,
-            elapsed_time: Duration::from_secs(0),
-
-            // Rates
-            current_upload_rate: 0.0,
-            current_download_rate: 0.0,
-            average_upload_rate: 0.0,
-            average_download_rate: 0.0,
-
-            // Progress
-            upload_progress: 0.0,
-            download_progress: 0.0,
-            ratio_progress: 0.0,
-            seed_time_progress: 0.0,
-
-            // Effective targets
-            effective_stop_at_ratio: config.stop_at_ratio,
-
-            // ETA
-            eta_ratio: None,
-            eta_uploaded: None,
-            eta_seed_time: None,
-            eta_download_completion: None,
-
-            // History
-            upload_rate_history: Vec::new(),
-            download_rate_history: Vec::new(),
-            ratio_history: Vec::new(),
-            history_timestamps: Vec::new(),
-
-            // Internal
-            last_announce: None,
-            next_announce: None,
-            announce_count: 0,
-
-            stop_condition_met: false,
-            post_stop_action: config.post_stop_action,
-        };
+        let stats = FakerStats::from_config_for_torrent(&config, torrent.total_size);
 
         Ok(Self {
             torrent,
@@ -820,18 +904,40 @@ impl RatioFaker {
         }
     }
 
+    fn apply_announce_success(&mut self, response: &AnnounceResponse) {
+        self.clear_tracker_error();
+        self.announce_interval = Duration::from_secs(response.interval as u64);
+        let now = Instant::now();
+        self.stats.last_announce = Some(now);
+        self.stats.next_announce = Some(now + self.announce_interval);
+        self.record_announce_peers(response);
+    }
+
+    const fn record_announce_peers(&mut self, response: &AnnounceResponse) {
+        self.stats.seeders = response.complete;
+        self.stats.leechers = response.incomplete;
+        self.stats.announce_count += 1;
+    }
+
+    fn note_announce_failure(&mut self, error: &FakerError) {
+        self.apply_tracker_error(error);
+        if !matches!(self.stats.state, FakerState::Stopped) {
+            self.stats.next_announce = Some(Instant::now() + Duration::from_secs(30));
+        }
+    }
+
+    fn apply_completion_result(&mut self, result: Result<AnnounceResponse>) {
+        match result {
+            Ok(response) => self.record_announce_peers(&response),
+            Err(error) => log_warn!("Completion announce failed, continuing: {}", error),
+        }
+    }
+
     fn apply_start_result(&mut self, result: Result<AnnounceResponse>) {
         match result {
             Ok(response) => {
-                self.clear_tracker_error();
-                self.announce_interval = Duration::from_secs(response.interval as u64);
+                self.apply_announce_success(&response);
                 self.tracker_id = response.tracker_id;
-
-                self.stats.seeders = response.complete;
-                self.stats.leechers = response.incomplete;
-                self.stats.last_announce = Some(Instant::now());
-                self.stats.next_announce = Some(Instant::now() + self.announce_interval);
-                self.stats.announce_count += 1;
 
                 log_info!(
                     "Started successfully. Seeders: {}, Leechers: {}, Interval: {}s",
@@ -841,12 +947,11 @@ impl RatioFaker {
                 );
             }
             Err(e) => {
-                self.apply_tracker_error(&e);
+                self.note_announce_failure(&e);
                 if matches!(self.stats.state, FakerState::Stopped) {
                     log_warn!("Initial announce failed, stopping faker: {}", e);
                 } else {
                     log_warn!("Initial announce failed, will retry on next cycle: {}", e);
-                    self.stats.next_announce = Some(Instant::now() + Duration::from_secs(30));
                 }
             }
         }
@@ -904,15 +1009,19 @@ impl RatioFaker {
         self.stats.current_download_rate = 0.0;
     }
 
+    fn mark_idle(&mut self) {
+        self.stats.is_idling = true;
+        self.stats.idling_reason = Some("stop_condition_met".to_string());
+        self.stats.current_upload_rate = 0.0;
+        self.stats.current_download_rate = 0.0;
+    }
+
     async fn apply_post_stop_action(&mut self) -> Result<()> {
         self.stats.stop_condition_met = true;
         match self.config.post_stop_action {
             PostStopAction::Idle => {
                 log_info!("Stop condition met, idling (post_stop_action=idle)");
-                self.stats.is_idling = true;
-                self.stats.idling_reason = Some("stop_condition_met".to_string());
-                self.stats.current_upload_rate = 0.0;
-                self.stats.current_download_rate = 0.0;
+                self.mark_idle();
             }
             PostStopAction::StopSeeding | PostStopAction::DeleteInstance => {
                 log_info!("Stop condition met, stopping faker");
@@ -922,46 +1031,55 @@ impl RatioFaker {
         Ok(())
     }
 
-    /// Update the fake stats (call this periodically)
-    pub async fn update(&mut self) -> Result<()> {
-        let now = Instant::now();
-        let outcome = self.tick(now);
+    fn build_completed_plan(&self) -> AnnouncePlan {
+        AnnouncePlan {
+            tracker_client: Arc::clone(&self.tracker_client),
+            tracker_url: self.torrent.get_tracker_url().to_string(),
+            request: self.build_announce_request(TrackerEvent::Completed),
+        }
+    }
 
-        if outcome.completed {
-            let plan = AnnouncePlan {
-                tracker_client: Arc::clone(&self.tracker_client),
-                tracker_url: self.torrent.get_tracker_url().to_string(),
-                request: self.build_announce_request(TrackerEvent::Completed),
-            };
-            match plan.execute().await {
-                Ok(response) => {
-                    self.stats.seeders = response.complete;
-                    self.stats.leechers = response.incomplete;
-                    self.stats.announce_count += 1;
-                }
-                Err(e) => {
-                    log_warn!("Completion announce failed, continuing: {}", e);
-                }
-            }
+    fn plan_tick(&mut self, now: Instant, include_periodic_announce: bool) -> TickPlan {
+        let outcome = self.tick(now);
+        let completed = if outcome.completed { Some(self.build_completed_plan()) } else { None };
+        let scrape = if outcome.scrape_due { Some(self.build_scrape_plan()) } else { None };
+        let announce = if include_periodic_announce && outcome.announce_due {
+            Some(self.build_periodic_announce_plan())
+        } else {
+            None
+        };
+        TickPlan { completed, scrape, announce, stop: outcome.stop }
+    }
+
+    async fn run_tick(&mut self, now: Instant, include_periodic_announce: bool) -> Result<()> {
+        let TickPlan { completed, scrape, announce, stop } =
+            self.plan_tick(now, include_periodic_announce);
+
+        if let Some(plan) = completed {
+            let result = plan.execute().await;
+            self.apply_completion_result(result);
         }
 
-        if outcome.scrape_due {
-            let plan = self.build_scrape_plan();
+        if let Some(plan) = scrape {
             let result = plan.execute().await;
             self.apply_scrape_result(&result, now);
         }
 
-        if outcome.announce_due {
-            let plan = self.build_periodic_announce_plan();
+        if let Some(plan) = announce {
             let result = plan.execute().await;
             self.apply_periodic_announce_result(result);
         }
 
-        if outcome.stop {
+        if stop {
             self.apply_post_stop_action().await?;
         }
 
         Ok(())
+    }
+
+    /// Update the fake stats (call this periodically)
+    pub async fn update(&mut self) -> Result<()> {
+        self.run_tick(Instant::now(), true).await
     }
 
     fn tick(&mut self, now: Instant) -> UpdateOutcome {
@@ -1221,14 +1339,7 @@ impl RatioFaker {
     fn apply_periodic_announce_result(&mut self, result: Result<AnnounceResponse>) {
         match result {
             Ok(response) => {
-                self.clear_tracker_error();
-                self.announce_interval = Duration::from_secs(response.interval as u64);
-                self.stats.seeders = response.complete;
-                self.stats.leechers = response.incomplete;
-                self.stats.last_announce = Some(Instant::now());
-                self.stats.next_announce = Some(Instant::now() + self.announce_interval);
-                self.stats.announce_count += 1;
-
+                self.apply_announce_success(&response);
                 log_info!(
                     "Periodic announce complete. Seeders: {}, Leechers: {}",
                     response.complete,
@@ -1236,11 +1347,8 @@ impl RatioFaker {
                 );
             }
             Err(e) => {
-                self.apply_tracker_error(&e);
+                self.note_announce_failure(&e);
                 log_warn!("Periodic announce failed, will retry next cycle: {}", e);
-                if !matches!(self.stats.state, FakerState::Stopped) {
-                    self.stats.next_announce = Some(Instant::now() + Duration::from_secs(30));
-                }
             }
         }
     }
@@ -1254,8 +1362,7 @@ impl RatioFaker {
     }
 
     pub fn can_retry_tracker(&self) -> bool {
-        matches!(self.stats.state, FakerState::Stopped)
-            && self.stats.tracker_error.as_deref().is_some_and(Self::tracker_error_is_retryable)
+        should_retry_tracker(self.stats.state, self.stats.tracker_error.as_deref())
     }
 
     pub fn recover_tracker(&mut self) -> Result<()> {
@@ -1271,38 +1378,7 @@ impl RatioFaker {
 
     /// Update only the stats without announcing to tracker (for live updates)
     pub async fn update_stats_only(&mut self) -> Result<()> {
-        let now = Instant::now();
-        let outcome = self.tick(now);
-
-        if outcome.completed {
-            let plan = AnnouncePlan {
-                tracker_client: Arc::clone(&self.tracker_client),
-                tracker_url: self.torrent.get_tracker_url().to_string(),
-                request: self.build_announce_request(TrackerEvent::Completed),
-            };
-            match plan.execute().await {
-                Ok(response) => {
-                    self.stats.seeders = response.complete;
-                    self.stats.leechers = response.incomplete;
-                    self.stats.announce_count += 1;
-                }
-                Err(e) => {
-                    log_warn!("Completion announce failed, continuing: {}", e);
-                }
-            }
-        }
-
-        if outcome.scrape_due {
-            let plan = self.build_scrape_plan();
-            let result = plan.execute().await;
-            self.apply_scrape_result(&result, now);
-        }
-
-        if outcome.stop {
-            self.apply_post_stop_action().await?;
-        }
-
-        Ok(())
+        self.run_tick(Instant::now(), false).await
     }
 
     /// Get current stats
@@ -1312,51 +1388,7 @@ impl RatioFaker {
 
     /// Build a stats snapshot from config without cloning runtime stats
     pub fn stats_from_config(config: &FakerConfig) -> FakerStats {
-        FakerStats {
-            uploaded: config.initial_uploaded,
-            downloaded: config.initial_downloaded,
-            ratio: if config.initial_downloaded > 0 {
-                config.initial_uploaded as f64 / config.initial_downloaded as f64
-            } else {
-                0.0
-            },
-            left: 0,
-            torrent_completion: config.completion_percent.clamp(0.0, 100.0),
-            seeders: 0,
-            leechers: 0,
-            state: FakerState::Stopped,
-            is_idling: false,
-            idling_reason: None,
-            tracker_error: None,
-            tracker_retry_attempt: 0,
-            tracker_retry_at_ms: None,
-            session_uploaded: 0,
-            session_downloaded: 0,
-            session_ratio: 0.0,
-            elapsed_time: Duration::from_secs(0),
-            current_upload_rate: 0.0,
-            current_download_rate: 0.0,
-            average_upload_rate: 0.0,
-            average_download_rate: 0.0,
-            upload_progress: 0.0,
-            download_progress: 0.0,
-            ratio_progress: 0.0,
-            seed_time_progress: 0.0,
-            effective_stop_at_ratio: config.stop_at_ratio,
-            eta_ratio: None,
-            eta_uploaded: None,
-            eta_seed_time: None,
-            eta_download_completion: None,
-            upload_rate_history: Vec::new(),
-            download_rate_history: Vec::new(),
-            ratio_history: Vec::new(),
-            history_timestamps: Vec::new(),
-            last_announce: None,
-            next_announce: None,
-            announce_count: 0,
-            stop_condition_met: false,
-            post_stop_action: config.post_stop_action,
-        }
+        FakerStats::from_config(config)
     }
 
     /// Non-async stats snapshot (for synchronous exit-save contexts)
@@ -1374,11 +1406,6 @@ impl RatioFaker {
 
     pub const fn port(&self) -> u16 {
         self.config.port
-    }
-
-    /// Get torrent info
-    pub const fn get_torrent(&self) -> &Arc<TorrentInfo> {
-        &self.torrent
     }
 
     /// Update the faker's configuration in-place without recreating the entire struct.
@@ -1408,17 +1435,7 @@ impl RatioFaker {
         // Recompute left/torrent_completion from the new completion_percent.
         // This ensures that changing completion_percent in the UI takes effect
         // without having to recreate the faker.
-        let completion = config.completion_percent.clamp(0.0, 100.0) / 100.0;
-        let torrent_downloaded = (self.torrent.total_size as f64 * completion) as u64;
-        let new_left = self.torrent.total_size.saturating_sub(torrent_downloaded);
-        let new_torrent_completion = if self.torrent.total_size > 0 {
-            ((self.torrent.total_size - new_left) as f64 / self.torrent.total_size as f64) * 100.0
-        } else {
-            100.0
-        };
-
-        self.stats.left = new_left;
-        self.stats.torrent_completion = new_torrent_completion;
+        self.stats.set_completion(self.torrent.total_size, config.completion_percent);
 
         Self::resolve_stop_ratio(&mut config);
         self.stats.effective_stop_at_ratio = config.stop_at_ratio;
@@ -1574,11 +1591,7 @@ impl RatioFaker {
         stats.elapsed_time = now.duration_since(start_time);
 
         // Torrent completion percentage
-        stats.torrent_completion = if torrent_size > 0 {
-            ((torrent_size - stats.left) as f64 / torrent_size as f64) * 100.0
-        } else {
-            100.0
-        };
+        stats.torrent_completion = completion_from_left(torrent_size, stats.left);
 
         let elapsed_secs = stats.elapsed_time.as_secs_f64();
         if elapsed_secs > 0.0 {
@@ -1872,10 +1885,7 @@ impl RatioFakerHandle {
                 log_info!("Stop condition met, idling (post_stop_action=idle)");
                 let mut guard = self.inner.lock().await;
                 guard.stats.stop_condition_met = true;
-                guard.stats.is_idling = true;
-                guard.stats.idling_reason = Some("stop_condition_met".to_string());
-                guard.stats.current_upload_rate = 0.0;
-                guard.stats.current_download_rate = 0.0;
+                guard.mark_idle();
             }
             PostStopAction::StopSeeding | PostStopAction::DeleteInstance => {
                 log_info!("Stop condition met, stopping faker");
@@ -1899,51 +1909,32 @@ impl RatioFakerHandle {
         Ok(())
     }
 
-    pub async fn update(&self) -> Result<()> {
+    async fn tick(&self, include_periodic_announce: bool) -> Result<()> {
         let now = Instant::now();
-        let outcome = {
+        let TickPlan { completed, scrape, announce, stop } = {
             let mut guard = self.inner.lock().await;
-            guard.tick(now)
+            guard.plan_tick(now, include_periodic_announce)
         };
 
-        if outcome.completed {
-            let plan = {
-                let guard = self.inner.lock().await;
-                AnnouncePlan {
-                    tracker_client: Arc::clone(&guard.tracker_client),
-                    tracker_url: guard.torrent.get_tracker_url().to_string(),
-                    request: guard.build_announce_request(TrackerEvent::Completed),
-                }
-            };
-            if let Ok(response) = plan.execute().await {
-                let mut guard = self.inner.lock().await;
-                guard.stats.seeders = response.complete;
-                guard.stats.leechers = response.incomplete;
-                guard.stats.announce_count += 1;
-            }
+        if let Some(plan) = completed {
+            let result = plan.execute().await;
+            let mut guard = self.inner.lock().await;
+            guard.apply_completion_result(result);
         }
 
-        if outcome.scrape_due {
-            let plan = {
-                let guard = self.inner.lock().await;
-                guard.build_scrape_plan()
-            };
+        if let Some(plan) = scrape {
             let result = plan.execute().await;
             let mut guard = self.inner.lock().await;
             guard.apply_scrape_result(&result, now);
         }
 
-        if outcome.announce_due {
-            let plan = {
-                let guard = self.inner.lock().await;
-                guard.build_periodic_announce_plan()
-            };
+        if let Some(plan) = announce {
             let result = plan.execute().await;
             let mut guard = self.inner.lock().await;
             guard.apply_periodic_announce_result(result);
         }
 
-        if outcome.stop {
+        if stop {
             self.apply_post_stop_action().await?;
         }
 
@@ -1952,47 +1943,12 @@ impl RatioFakerHandle {
         Ok(())
     }
 
+    pub async fn update(&self) -> Result<()> {
+        self.tick(true).await
+    }
+
     pub async fn update_stats_only(&self) -> Result<()> {
-        let now = Instant::now();
-        let outcome = {
-            let mut guard = self.inner.lock().await;
-            guard.tick(now)
-        };
-
-        if outcome.completed {
-            let plan = {
-                let guard = self.inner.lock().await;
-                AnnouncePlan {
-                    tracker_client: Arc::clone(&guard.tracker_client),
-                    tracker_url: guard.torrent.get_tracker_url().to_string(),
-                    request: guard.build_announce_request(TrackerEvent::Completed),
-                }
-            };
-            if let Ok(response) = plan.execute().await {
-                let mut guard = self.inner.lock().await;
-                guard.stats.seeders = response.complete;
-                guard.stats.leechers = response.incomplete;
-                guard.stats.announce_count += 1;
-            }
-        }
-
-        if outcome.scrape_due {
-            let plan = {
-                let guard = self.inner.lock().await;
-                guard.build_scrape_plan()
-            };
-            let result = plan.execute().await;
-            let mut guard = self.inner.lock().await;
-            guard.apply_scrape_result(&result, now);
-        }
-
-        if outcome.stop {
-            self.apply_post_stop_action().await?;
-        }
-
-        let guard = self.inner.lock().await;
-        let _ = self.stats_tx.send(guard.stats_snapshot());
-        Ok(())
+        self.tick(false).await
     }
 
     pub async fn scrape(&self) -> Result<crate::protocol::ScrapeResponse> {
@@ -2073,6 +2029,28 @@ impl RatioFakerHandle {
 mod tests {
     use super::*;
 
+    fn torrent_with_announce(hash: [u8; 20], announce: impl Into<String>) -> Arc<TorrentInfo> {
+        Arc::new(TorrentInfo {
+            info_hash: hash,
+            announce: announce.into(),
+            announce_list: None,
+            name: "sample".into(),
+            total_size: 1024,
+            piece_length: 256,
+            num_pieces: 4,
+            creation_date: None,
+            comment: None,
+            created_by: None,
+            is_single_file: true,
+            file_count: 1,
+            files: Vec::new(),
+        })
+    }
+
+    fn torrent(hash: [u8; 20]) -> Arc<TorrentInfo> {
+        torrent_with_announce(hash, "https://tracker.test/announce")
+    }
+
     #[test]
     fn test_faker_config_default() {
         let config = FakerConfig::default();
@@ -2087,21 +2065,8 @@ mod tests {
     async fn cancelled_stop_announce_leaves_a_stopped_snapshot(
     ) -> std::result::Result<(), Box<dyn std::error::Error>> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-        let torrent = Arc::new(TorrentInfo {
-            info_hash: [16; 20],
-            announce: format!("http://{}/announce", listener.local_addr()?),
-            announce_list: None,
-            name: "sample".into(),
-            total_size: 1024,
-            piece_length: 256,
-            num_pieces: 4,
-            creation_date: None,
-            comment: None,
-            created_by: None,
-            is_single_file: true,
-            file_count: 1,
-            files: Vec::new(),
-        });
+        let torrent =
+            torrent_with_announce([16; 20], format!("http://{}/announce", listener.local_addr()?));
         let config =
             FakerConfig { post_stop_action: PostStopAction::StopSeeding, ..FakerConfig::default() };
         let mut faker = RatioFaker::new(torrent, config, None)?;
@@ -2234,21 +2199,7 @@ mod tests {
 
     #[test]
     fn update_config_uses_precomputed_effective_stop_ratio() {
-        let torrent = Arc::new(TorrentInfo {
-            info_hash: [7u8; 20],
-            announce: "https://tracker.test/announce".to_string(),
-            announce_list: None,
-            name: "sample".to_string(),
-            total_size: 1024,
-            piece_length: 256,
-            num_pieces: 4,
-            creation_date: None,
-            comment: None,
-            created_by: None,
-            is_single_file: true,
-            file_count: 1,
-            files: Vec::new(),
-        });
+        let torrent = torrent([7u8; 20]);
 
         let faker = RatioFaker::new(
             torrent,
@@ -2280,21 +2231,7 @@ mod tests {
 
     #[test]
     fn start_resets_session_stats_but_keeps_cumulative_ratio_progress() {
-        let torrent = Arc::new(TorrentInfo {
-            info_hash: [9u8; 20],
-            announce: "https://tracker.test/announce".to_string(),
-            announce_list: None,
-            name: "sample".to_string(),
-            total_size: 1024,
-            piece_length: 256,
-            num_pieces: 4,
-            creation_date: None,
-            comment: None,
-            created_by: None,
-            is_single_file: true,
-            file_count: 1,
-            files: Vec::new(),
-        });
+        let torrent = torrent([9u8; 20]);
 
         let faker = RatioFaker::new(
             torrent,
@@ -2328,21 +2265,7 @@ mod tests {
 
     #[test]
     fn tick_stops_without_extra_transfer_when_condition_already_met() {
-        let torrent = Arc::new(TorrentInfo {
-            info_hash: [11u8; 20],
-            announce: "https://tracker.test/announce".to_string(),
-            announce_list: None,
-            name: "sample".to_string(),
-            total_size: 1024,
-            piece_length: 256,
-            num_pieces: 4,
-            creation_date: None,
-            comment: None,
-            created_by: None,
-            is_single_file: true,
-            file_count: 1,
-            files: Vec::new(),
-        });
+        let torrent = torrent([11u8; 20]);
 
         let faker = RatioFaker::new(
             torrent,
@@ -2385,21 +2308,7 @@ mod tests {
 
     #[test]
     fn tracker_invalid_stops_faker_and_clears_runtime_rates() {
-        let torrent = Arc::new(TorrentInfo {
-            info_hash: [12u8; 20],
-            announce: "https://tracker.test/announce".to_string(),
-            announce_list: None,
-            name: "sample".to_string(),
-            total_size: 1024,
-            piece_length: 256,
-            num_pieces: 4,
-            creation_date: None,
-            comment: None,
-            created_by: None,
-            is_single_file: true,
-            file_count: 1,
-            files: Vec::new(),
-        });
+        let torrent = torrent([12u8; 20]);
 
         let faker = RatioFaker::new(torrent, FakerConfig::default(), None);
         assert!(faker.is_ok());
@@ -2429,21 +2338,7 @@ mod tests {
 
     #[test]
     fn tracker_unreachable_stops_faker_and_sets_warning_message() {
-        let torrent = Arc::new(TorrentInfo {
-            info_hash: [13u8; 20],
-            announce: "https://tracker.test/announce".to_string(),
-            announce_list: None,
-            name: "sample".to_string(),
-            total_size: 1024,
-            piece_length: 256,
-            num_pieces: 4,
-            creation_date: None,
-            comment: None,
-            created_by: None,
-            is_single_file: true,
-            file_count: 1,
-            files: Vec::new(),
-        });
+        let torrent = torrent([13u8; 20]);
 
         let faker = RatioFaker::new(torrent, FakerConfig::default(), None);
         assert!(faker.is_ok());
@@ -2469,21 +2364,7 @@ mod tests {
 
     #[test]
     fn tracker_missing_does_not_arm_retry() {
-        let torrent = Arc::new(TorrentInfo {
-            info_hash: [17u8; 20],
-            announce: "https://tracker.test/announce".to_string(),
-            announce_list: None,
-            name: "sample".to_string(),
-            total_size: 1024,
-            piece_length: 256,
-            num_pieces: 4,
-            creation_date: None,
-            comment: None,
-            created_by: None,
-            is_single_file: true,
-            file_count: 1,
-            files: Vec::new(),
-        });
+        let torrent = torrent([17u8; 20]);
 
         let faker = RatioFaker::new(torrent, FakerConfig::default(), None);
         assert!(faker.is_ok());
@@ -2501,21 +2382,7 @@ mod tests {
 
     #[test]
     fn restore_runtime_seeds_retry_for_tracker_unavailable() {
-        let torrent = Arc::new(TorrentInfo {
-            info_hash: [18u8; 20],
-            announce: "https://tracker.test/announce".to_string(),
-            announce_list: None,
-            name: "sample".to_string(),
-            total_size: 1024,
-            piece_length: 256,
-            num_pieces: 4,
-            creation_date: None,
-            comment: None,
-            created_by: None,
-            is_single_file: true,
-            file_count: 1,
-            files: Vec::new(),
-        });
+        let torrent = torrent([18u8; 20]);
 
         let faker = RatioFaker::new(torrent, FakerConfig::default(), None);
         assert!(faker.is_ok());
@@ -2537,21 +2404,7 @@ mod tests {
 
     #[test]
     fn successful_start_clears_tracker_retry_state() {
-        let torrent = Arc::new(TorrentInfo {
-            info_hash: [19u8; 20],
-            announce: "https://tracker.test/announce".to_string(),
-            announce_list: None,
-            name: "sample".to_string(),
-            total_size: 1024,
-            piece_length: 256,
-            num_pieces: 4,
-            creation_date: None,
-            comment: None,
-            created_by: None,
-            is_single_file: true,
-            file_count: 1,
-            files: Vec::new(),
-        });
+        let torrent = torrent([19u8; 20]);
 
         let faker = RatioFaker::new(torrent, FakerConfig::default(), None);
         assert!(faker.is_ok());
@@ -2580,21 +2433,7 @@ mod tests {
 
     #[test]
     fn tracker_retry_backoff_caps_at_max_interval() {
-        let torrent = Arc::new(TorrentInfo {
-            info_hash: [20u8; 20],
-            announce: "https://tracker.test/announce".to_string(),
-            announce_list: None,
-            name: "sample".to_string(),
-            total_size: 1024,
-            piece_length: 256,
-            num_pieces: 4,
-            creation_date: None,
-            comment: None,
-            created_by: None,
-            is_single_file: true,
-            file_count: 1,
-            files: Vec::new(),
-        });
+        let torrent = torrent([20u8; 20]);
 
         let faker = RatioFaker::new(torrent, FakerConfig::default(), None);
         assert!(faker.is_ok());
@@ -2616,21 +2455,7 @@ mod tests {
 
     #[test]
     fn tracker_recovery_failures_increase_backoff_attempts() {
-        let torrent = Arc::new(TorrentInfo {
-            info_hash: [21u8; 20],
-            announce: "https://tracker.test/announce".to_string(),
-            announce_list: None,
-            name: "sample".to_string(),
-            total_size: 1024,
-            piece_length: 256,
-            num_pieces: 4,
-            creation_date: None,
-            comment: None,
-            created_by: None,
-            is_single_file: true,
-            file_count: 1,
-            files: Vec::new(),
-        });
+        let torrent = torrent([21u8; 20]);
 
         let faker = RatioFaker::new(torrent, FakerConfig::default(), None);
         assert!(faker.is_ok());
@@ -2656,21 +2481,7 @@ mod tests {
 
     #[test]
     fn start_failure_keeps_faker_stopped_for_tracker_issues() {
-        let torrent = Arc::new(TorrentInfo {
-            info_hash: [14u8; 20],
-            announce: "https://tracker.test/announce".to_string(),
-            announce_list: None,
-            name: "sample".to_string(),
-            total_size: 1024,
-            piece_length: 256,
-            num_pieces: 4,
-            creation_date: None,
-            comment: None,
-            created_by: None,
-            is_single_file: true,
-            file_count: 1,
-            files: Vec::new(),
-        });
+        let torrent = torrent([14u8; 20]);
 
         let faker = RatioFaker::new(torrent, FakerConfig::default(), None);
         assert!(faker.is_ok());
@@ -2688,21 +2499,7 @@ mod tests {
 
     #[test]
     fn pause_clears_current_rates() {
-        let torrent = Arc::new(TorrentInfo {
-            info_hash: [15u8; 20],
-            announce: "https://tracker.test/announce".to_string(),
-            announce_list: None,
-            name: "sample".to_string(),
-            total_size: 1024,
-            piece_length: 256,
-            num_pieces: 4,
-            creation_date: None,
-            comment: None,
-            created_by: None,
-            is_single_file: true,
-            file_count: 1,
-            files: Vec::new(),
-        });
+        let torrent = torrent([15u8; 20]);
 
         let faker = RatioFaker::new(torrent, FakerConfig::default(), None);
         assert!(faker.is_ok());
@@ -2722,21 +2519,7 @@ mod tests {
 
     #[test]
     fn stopping_clears_rates_and_prevents_late_ticks_from_restoring_idle() -> Result<()> {
-        let torrent = Arc::new(TorrentInfo {
-            info_hash: [16u8; 20],
-            announce: "https://tracker.test/announce".to_string(),
-            announce_list: None,
-            name: "sample".to_string(),
-            total_size: 1024,
-            piece_length: 256,
-            num_pieces: 4,
-            creation_date: None,
-            comment: None,
-            created_by: None,
-            is_single_file: true,
-            file_count: 1,
-            files: Vec::new(),
-        });
+        let torrent = torrent([16u8; 20]);
 
         let config = FakerConfig { idle_when_no_leechers: true, ..FakerConfig::default() };
         let mut faker = RatioFaker::new(torrent, config, None)?;
@@ -2761,6 +2544,100 @@ mod tests {
         assert_eq!(faker.stats.current_download_rate, 0.0);
         faker.tick(Instant::now());
         assert!(!faker.stats.is_idling);
+        Ok(())
+    }
+
+    #[test]
+    fn faker_state_and_source_labels_match_summary_contract() {
+        assert_eq!(faker_state_label(FakerState::Idle, false), "idle");
+        assert_eq!(faker_state_label(FakerState::Starting, false), "starting");
+        assert_eq!(faker_state_label(FakerState::Running, false), "running");
+        assert_eq!(faker_state_label(FakerState::Stopping, false), "stopping");
+        assert_eq!(faker_state_label(FakerState::Paused, false), "paused");
+        assert_eq!(faker_state_label(FakerState::Stopped, false), "stopped");
+        assert_eq!(faker_state_label(FakerState::Running, true), "idle");
+        assert_eq!(faker_state_label(FakerState::Paused, true), "paused");
+        assert_eq!(FakerState::Running.label(), "running");
+        assert_eq!(source_label(false), "manual");
+        assert_eq!(source_label(true), "watch_folder");
+    }
+
+    #[test]
+    fn tracker_retry_predicate_matches_scheduler_contract() {
+        assert!(tracker_error_is_retryable(TRACKER_UNAVAILABLE));
+        assert!(!tracker_error_is_retryable(TRACKER_NOT_FOUND));
+        assert!(should_retry_tracker(FakerState::Stopped, Some(TRACKER_UNAVAILABLE)));
+        assert!(!should_retry_tracker(FakerState::Running, Some(TRACKER_UNAVAILABLE)));
+        assert!(!should_retry_tracker(FakerState::Stopped, Some(TRACKER_NOT_FOUND)));
+        assert!(!should_retry_tracker(FakerState::Stopped, None));
+    }
+
+    #[test]
+    fn stats_helpers_compare_and_apply_runtime_changes() {
+        let before = RatioFaker::stats_from_config(&FakerConfig::default());
+        let mut after = before.clone();
+        assert!(!stats_dirty(&before, &after));
+
+        after.tracker_retry_attempt = 2;
+        assert!(stats_dirty(&before, &after));
+
+        let mut config = FakerConfig { completion_percent: 25.0, ..FakerConfig::default() };
+        let stats = FakerStats::from_config_for_torrent(&config, 4096);
+        assert_eq!(stats.left, 3072);
+        assert_eq!(stats.torrent_completion, 25.0);
+
+        apply_runtime_stats(&mut config, &stats);
+        assert_eq!(config.completion_percent, 25.0);
+    }
+
+    #[test]
+    fn completed_torrent_starts_fully_downloaded() -> Result<()> {
+        let config = FakerConfig { completion_percent: 100.0, ..FakerConfig::default() };
+        let faker = RatioFaker::new(torrent([22u8; 20]), config, None)?;
+        assert_eq!(faker.stats.left, 0);
+        assert_eq!(faker.stats.torrent_completion, 100.0);
+
+        let empty = FakerStats::from_config_for_torrent(&FakerConfig::default(), 0);
+        assert_eq!(empty.left, 0);
+        assert_eq!(empty.torrent_completion, 100.0);
+        Ok(())
+    }
+
+    #[test]
+    fn plan_tick_only_schedules_periodic_announce_when_requested() -> Result<()> {
+        let now = Instant::now();
+        let mut faker = RatioFaker::new(torrent([23u8; 20]), FakerConfig::default(), None)?;
+        faker.stats.state = FakerState::Running;
+        faker.stats.next_announce = Some(now.checked_sub(Duration::from_secs(1)).unwrap_or(now));
+        faker.last_update = now;
+
+        let stats_only = faker.plan_tick(now, false);
+        assert!(stats_only.announce.is_none());
+
+        let full = faker.plan_tick(now, true);
+        assert!(full.announce.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn completion_result_records_peer_counts_and_ignores_errors() -> Result<()> {
+        let mut faker = RatioFaker::new(torrent([24u8; 20]), FakerConfig::default(), None)?;
+        faker.apply_completion_result(Ok(AnnounceResponse {
+            interval: 1800,
+            min_interval: None,
+            tracker_id: None,
+            complete: 11,
+            incomplete: 3,
+            warning: None,
+        }));
+        assert_eq!(faker.stats.seeders, 11);
+        assert_eq!(faker.stats.leechers, 3);
+        assert_eq!(faker.stats.announce_count, 1);
+
+        faker.apply_completion_result(Err(FakerError::InvalidState("test".to_string())));
+        assert_eq!(faker.stats.seeders, 11);
+        assert_eq!(faker.stats.leechers, 3);
+        assert_eq!(faker.stats.announce_count, 1);
         Ok(())
     }
 }

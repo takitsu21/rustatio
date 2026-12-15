@@ -1,3 +1,5 @@
+import { compareFilterEntries } from './filterEntries.js';
+
 export function normalizeTrackerHost(value) {
   if (!value) return '';
   return value.trim().replace(/\.+$/, '').toLowerCase();
@@ -60,10 +62,5 @@ export function buildTrackerFilterEntries(instances, filters = {}) {
       initial: host.charAt(0).toUpperCase(),
       iconUrl: `https://${host}/favicon.ico`,
     }))
-    .sort((left, right) => {
-      if (right.count !== left.count) {
-        return right.count - left.count;
-      }
-      return left.label.localeCompare(right.label);
-    });
+    .sort(compareFilterEntries);
 }

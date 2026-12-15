@@ -30,6 +30,8 @@ pub type Result<T> = std::result::Result<T, TrackerError>;
 
 pub type HttpResult = std::result::Result<HttpResponse, String>;
 
+type BencodeDict = std::collections::HashMap<Vec<u8>, serde_bencode::value::Value>;
+
 #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
 #[cfg_attr(test, mockall::automock)]
@@ -181,9 +183,9 @@ impl<C: HttpClient> TrackerClient<C> {
         let status = response.status;
         log_trace!("Tracker response status: {}", status);
 
-        if !status.is_success() {
+        if let Err(error) = Self::check_status(status) {
             log_error!("Tracker request failed with status: {}", status);
-            return Err(TrackerError::HttpError(format!("HTTP status: {status}")));
+            return Err(error);
         }
 
         let body = response.body;
@@ -205,22 +207,55 @@ impl<C: HttpClient> TrackerClient<C> {
             .await
             .map_err(TrackerError::HttpError)?;
 
-        if !response.status.is_success() {
-            return Err(TrackerError::HttpError(format!("HTTP status: {}", response.status)));
-        }
+        Self::check_status(response.status)?;
 
         let body = response.body;
         self.parse_scrape_response(&body, info_hash)
     }
 
+    fn encode_info_hash(info_hash: &[u8; 20]) -> String {
+        info_hash.iter().fold(String::new(), |mut acc, b| {
+            let _ = write!(acc, "%{b:02X}");
+            acc
+        })
+    }
+
+    fn check_status(status: StatusCode) -> Result<()> {
+        if status.is_success() {
+            Ok(())
+        } else {
+            Err(TrackerError::HttpError(format!("HTTP status: {status}")))
+        }
+    }
+
+    fn parse_response_dict(
+        &self,
+        data: &[u8],
+        subject: &str,
+        invalid_prefix: &str,
+        hint: &str,
+    ) -> Result<BencodeDict> {
+        let Ok(value) = bencode::parse(data) else {
+            let preview = self.format_response_preview(data);
+            log_error!(
+                "Failed to parse {subject} response as bencode. Response preview: {}",
+                preview
+            );
+            return Err(TrackerError::InvalidResponse(format!(
+                "Tracker returned {invalid_prefix} (not bencode). {preview}{hint}"
+            )));
+        };
+        let serde_bencode::value::Value::Dict(dict) = value else {
+            log_error!("Invalid response: not a dictionary");
+            return Err(TrackerError::InvalidResponse("Response is not a dictionary".into()));
+        };
+        Ok(dict)
+    }
+
     /// Build announce URL with all parameters
     fn build_announce_url(&self, tracker_url: &str, request: &AnnounceRequest) -> String {
         // Build query parameters manually since info_hash needs special encoding
-        let info_hash_encoded: String =
-            request.info_hash.iter().fold(String::new(), |mut acc, b| {
-                let _ = write!(acc, "%{b:02X}");
-                acc
-            });
+        let info_hash_encoded = Self::encode_info_hash(&request.info_hash);
 
         let mut params = vec![
             format!("info_hash={}", info_hash_encoded),
@@ -273,10 +308,7 @@ impl<C: HttpClient> TrackerClient<C> {
         let scrape_url = tracker_url.replace("/announce", "/scrape");
 
         // URL encode info_hash (same format as announce)
-        let info_hash_encoded: String = info_hash.iter().fold(String::new(), |mut acc, b| {
-            let _ = write!(acc, "%{b:02X}");
-            acc
-        });
+        let info_hash_encoded = Self::encode_info_hash(info_hash);
 
         // Build URL with query parameter
         let separator = if scrape_url.contains('?') { '&' } else { '?' };
@@ -287,21 +319,12 @@ impl<C: HttpClient> TrackerClient<C> {
     fn parse_announce_response(&self, data: &[u8]) -> Result<AnnounceResponse> {
         log_trace!("Parsing announce response ({} bytes)", data.len());
 
-        let Ok(value) = bencode::parse(data) else {
-            // Try to provide a helpful error message about what the tracker returned
-            let preview = self.format_response_preview(data);
-            log_error!(
-                "Failed to parse tracker response as bencode. Response preview: {}",
-                preview
-            );
-            return Err(TrackerError::InvalidResponse(format!(
-                "Tracker returned invalid response (not bencode). {preview}. This usually means: invalid passkey, torrent not registered, IP blocked, or tracker requires login."
-            )));
-        };
-        let serde_bencode::value::Value::Dict(dict) = &value else {
-            log_error!("Invalid response: not a dictionary");
-            return Err(TrackerError::InvalidResponse("Response is not a dictionary".into()));
-        };
+        let dict = self.parse_response_dict(
+            data,
+            "tracker",
+            "invalid response",
+            ". This usually means: invalid passkey, torrent not registered, IP blocked, or tracker requires login.",
+        )?;
 
         // Check for failure
         if let Some(serde_bencode::value::Value::Bytes(bytes)) =
@@ -313,17 +336,20 @@ impl<C: HttpClient> TrackerClient<C> {
         }
 
         // Check for warning
-        if let Some(serde_bencode::value::Value::Bytes(bytes)) =
-            dict.get(b"warning message".as_ref())
-        {
-            let warning = String::from_utf8_lossy(bytes).to_string();
+        let warning = dict.get(b"warning message".as_ref()).and_then(|value| match value {
+            serde_bencode::value::Value::Bytes(bytes) => {
+                Some(String::from_utf8_lossy(bytes).to_string())
+            }
+            _ => None,
+        });
+        if let Some(warning) = warning.as_deref() {
             log_warn!("Tracker warning: {}", warning);
         }
 
         // Extract required fields
-        let interval = bencode::get_int(dict, "interval")?;
-        let complete = bencode::get_int(dict, "complete").unwrap_or(0);
-        let incomplete = bencode::get_int(dict, "incomplete").unwrap_or(0);
+        let interval = bencode::get_int(&dict, "interval")?;
+        let complete = bencode::get_int(&dict, "complete").unwrap_or(0);
+        let incomplete = bencode::get_int(&dict, "incomplete").unwrap_or(0);
 
         log_debug!(
             "Parsed response: interval={}s, seeders={}, leechers={}",
@@ -341,26 +367,13 @@ impl<C: HttpClient> TrackerClient<C> {
             serde_bencode::value::Value::Bytes(b) => Some(String::from_utf8_lossy(b).to_string()),
             _ => None,
         });
-        let warning = dict.get(b"warning message".as_ref()).and_then(|v| match v {
-            serde_bencode::value::Value::Bytes(b) => Some(String::from_utf8_lossy(b).to_string()),
-            _ => None,
-        });
 
         Ok(AnnounceResponse { interval, min_interval, tracker_id, complete, incomplete, warning })
     }
 
     /// Parse scrape response from bencoded data
     fn parse_scrape_response(&self, data: &[u8], info_hash: &[u8; 20]) -> Result<ScrapeResponse> {
-        let Ok(value) = bencode::parse(data) else {
-            let preview = self.format_response_preview(data);
-            log_error!("Failed to parse scrape response as bencode. Response preview: {}", preview);
-            return Err(TrackerError::InvalidResponse(format!(
-                "Tracker returned invalid scrape response (not bencode). {preview}"
-            )));
-        };
-        let serde_bencode::value::Value::Dict(dict) = &value else {
-            return Err(TrackerError::InvalidResponse("Response is not a dictionary".into()));
-        };
+        let dict = self.parse_response_dict(data, "scrape", "invalid scrape response", "")?;
 
         // Get the files dictionary
         let files = dict

@@ -139,70 +139,72 @@ pub struct SetDefaultPresetInput {
     pub id: String,
 }
 
-/// Normalize string instance ids, rejecting empty or oversized batches.
-pub fn normalize_ids(ids: &[String]) -> Result<Vec<String>, String> {
-    if ids.is_empty() {
-        return Err("ids must contain at least one instance id".to_string());
+fn normalize_batch<T, F>(
+    items: &[String],
+    empty: &str,
+    too_many: &str,
+    blank: &str,
+    mut parse: F,
+) -> Result<Vec<T>, String>
+where
+    T: PartialEq,
+    F: FnMut(&str) -> Result<T, String>,
+{
+    if items.is_empty() {
+        return Err(empty.to_string());
     }
-    if ids.len() > MAX_BATCH_SIZE {
-        return Err(format!("at most {MAX_BATCH_SIZE} ids can be processed at once"));
+    if items.len() > MAX_BATCH_SIZE {
+        return Err(too_many.to_string());
     }
 
-    let mut normalized = Vec::with_capacity(ids.len());
-    for id in ids {
-        let id = id.trim();
-        if id.is_empty() {
-            return Err("ids must not contain empty strings".to_string());
+    let mut normalized = Vec::with_capacity(items.len());
+    for item in items {
+        let trimmed = item.trim();
+        if trimmed.is_empty() {
+            return Err(blank.to_string());
         }
-        if !normalized.iter().any(|existing| existing == id) {
-            normalized.push(id.to_string());
+        let value = parse(trimmed)?;
+        if !normalized.contains(&value) {
+            normalized.push(value);
         }
     }
     Ok(normalized)
 }
 
+/// Normalize string instance ids, rejecting empty or oversized batches.
+pub fn normalize_ids(ids: &[String]) -> Result<Vec<String>, String> {
+    let too_many = format!("at most {MAX_BATCH_SIZE} ids can be processed at once");
+    normalize_batch(
+        ids,
+        "ids must contain at least one instance id",
+        &too_many,
+        "ids must not contain empty strings",
+        |id| Ok(id.to_string()),
+    )
+}
+
 /// Parse desktop instance ids as unsigned integers, rejecting empty or invalid values.
 pub fn parse_ids(ids: &[String]) -> Result<Vec<u32>, String> {
-    if ids.is_empty() {
-        return Err("`ids` must contain at least one instance id".to_string());
-    }
-
-    if ids.len() > MAX_BATCH_SIZE {
-        return Err(format!("`ids` is limited to {MAX_BATCH_SIZE} entries"));
-    }
-
-    let mut parsed = Vec::with_capacity(ids.len());
-    for id in ids {
-        let trimmed = id.trim();
-        if trimmed.is_empty() {
-            return Err("Instance ids must not be empty".to_string());
-        }
-
-        let parsed_id =
-            trimmed.parse::<u32>().map_err(|_| format!("Invalid instance id: {trimmed}"))?;
-        if !parsed.contains(&parsed_id) {
-            parsed.push(parsed_id);
-        }
-    }
-
-    Ok(parsed)
+    let too_many = format!("`ids` is limited to {MAX_BATCH_SIZE} entries");
+    normalize_batch(
+        ids,
+        "`ids` must contain at least one instance id",
+        &too_many,
+        "Instance ids must not be empty",
+        |id| id.parse::<u32>().map_err(|_| format!("Invalid instance id: {id}")),
+    )
 }
 
 /// Trim tags, drop empty values, and remove duplicates while preserving order.
 pub fn normalize_tags(tags: &[String]) -> Vec<String> {
-    let mut normalized = Vec::with_capacity(tags.len());
-    for tag in tags {
-        let tag = tag.trim();
-        if !tag.is_empty() && !normalized.iter().any(|existing| existing == tag) {
-            normalized.push(tag.to_string());
-        }
-    }
-    normalized
+    InstancePatch { tags: Some(tags.to_vec()), ..InstancePatch::default() }
+        .normalized_tags()
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_ids, normalize_tags, parse_ids};
+    use super::{normalize_ids, normalize_tags, parse_ids, MAX_BATCH_SIZE};
 
     #[test]
     fn ids_are_trimmed_and_deduplicated() {
@@ -229,6 +231,14 @@ mod tests {
         assert!(parse_ids(&[]).is_err());
         assert!(parse_ids(&[String::new()]).is_err());
         assert!(parse_ids(&["abc".to_string()]).is_err());
+    }
+
+    #[test]
+    fn id_helpers_reject_oversized_batches() {
+        let ids = vec!["1".to_string(); MAX_BATCH_SIZE + 1];
+
+        assert!(matches!(normalize_ids(&ids), Err(message) if message.contains("at most")));
+        assert!(matches!(parse_ids(&ids), Err(message) if message.contains("limited to")));
     }
 
     #[test]

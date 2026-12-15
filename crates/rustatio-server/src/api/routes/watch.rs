@@ -15,7 +15,7 @@ use crate::api::{
     ServerState,
 };
 use crate::services::persistence::WatchSettings;
-use crate::services::watch::{WatchConfig, WatchStatus, WatchedFile};
+use crate::services::watch::{WatchStatus, WatchedFile};
 
 #[derive(Serialize, ToSchema)]
 pub struct ReloadAllResponse {
@@ -143,7 +143,7 @@ pub async fn reload_watch_file_by_path(
 )]
 pub async fn get_watch_config(State(state): State<ServerState>) -> Response {
     let watch = state.watch.read().await;
-    let config: WatchConfig = watch.config();
+    let config = watch.config();
     ApiSuccess::response(WatchConfigResponse {
         max_depth: config.max_depth,
         auto_start: config.auto_start,
