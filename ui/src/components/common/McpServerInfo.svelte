@@ -175,8 +175,9 @@ http_headers = { "Authorization" = "${bearer}" }`;
               <div>
                 <p class="text-foreground">
                   {client.name || client.userAgent || 'Unknown client'}
-                  {#if client.version}<span class="text-muted-foreground">v{client.version}</span
-                    >{/if}
+                  {#if client.version}<span class="text-muted-foreground">
+                      v{client.version}
+                    </span>{/if}
                 </p>
                 <p class="text-[0.625rem] text-muted-foreground">
                   {active ? 'Active now' : `Last active ${formatLastSeen(client.lastSeen, now)}`}
@@ -233,9 +234,9 @@ http_headers = { "Authorization" = "${bearer}" }`;
 
     <div class="mt-2 flex flex-wrap items-center gap-2 text-xs">
       <span class="font-medium text-foreground">Endpoint</span>
-      <code class="max-w-full overflow-x-auto bg-muted px-1.5 py-0.5 text-[0.625rem]"
-        >{endpoint}</code
-      >
+      <code class="max-w-full overflow-x-auto bg-muted px-1.5 py-0.5 text-[0.625rem]">
+        {endpoint}
+      </code>
       <button
         type="button"
         class="cursor-pointer border border-border px-2 py-0.5 text-[0.625rem] transition-colors hover:bg-muted"

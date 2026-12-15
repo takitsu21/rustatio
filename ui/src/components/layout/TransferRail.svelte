@@ -73,8 +73,10 @@
       <span
         class="tabular-nums font-semibold {totals && totals.ratio >= 1
           ? 'text-stat-upload'
-          : 'text-stat-ratio'}">{(totals?.ratio ?? 0).toFixed(2)}x</span
+          : 'text-stat-ratio'}"
       >
+        {(totals?.ratio ?? 0).toFixed(2)}x
+      </span>
     </span>
     <span class="hidden items-center gap-1 lg:flex" title="Cumulative transfer">
       <span class="text-stat-upload">{formatBytes(totals?.uploaded ?? 0)}</span>
@@ -127,8 +129,10 @@
         <span
           class="hidden max-w-[11.25rem] truncate lg:inline {networkStatus?.is_vpn
             ? 'text-stat-upload'
-            : 'text-stat-ratio'}">{network.label}</span
+            : 'text-stat-ratio'}"
         >
+          {network.label}
+        </span>
         {#if networkStatus?.ip}
           <span class="tabular-nums hidden xl:inline">{maskIp(networkStatus.ip)}</span>
         {/if}
