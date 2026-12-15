@@ -60,7 +60,7 @@ impl VpnPortSync {
             let _ = tx.send(()).await;
         }
         if let Some(handle) = self.task_handle.take() {
-            let _ = tokio::time::timeout(Duration::from_secs(5), handle).await;
+            rustatio_core::worker::finish(handle, Duration::from_secs(5)).await;
         }
         tracing::info!("VPN port sync stopped");
     }

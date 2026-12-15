@@ -66,6 +66,7 @@ pub struct WatchService<E: WatchEngine> {
     max_depth: Arc<AtomicU32>,
     auto_start: Arc<AtomicBool>,
     shutdown_tx: Option<mpsc::Sender<()>>,
+    task: Option<tokio::task::JoinHandle<()>>,
 }
 
 fn resolve_watch_file(watch_dir: &Path, filename: &str) -> Result<(PathBuf, PathBuf), String> {
@@ -129,6 +130,7 @@ impl<E: WatchEngine + 'static> WatchService<E> {
             max_depth: Arc::new(AtomicU32::new(max_depth)),
             auto_start: Arc::new(AtomicBool::new(auto_start)),
             shutdown_tx: None,
+            task: None,
         }
     }
 
@@ -152,6 +154,18 @@ impl<E: WatchEngine + 'static> WatchService<E> {
     }
 
     pub fn start(&mut self) -> Result<(), String> {
+        self.launch(true)
+    }
+
+    /// Resume monitoring without restarting previously paused or stopped instances.
+    pub fn resume(&mut self) -> Result<(), String> {
+        self.launch(false)
+    }
+
+    fn launch(&mut self, startup: bool) -> Result<(), String> {
+        if self.task.is_some() {
+            return Err("Watch folder service already started".into());
+        }
         if !self.config.enabled {
             tracing::info!("Watch folder service is disabled");
             return Ok(());
@@ -179,11 +193,11 @@ impl<E: WatchEngine + 'static> WatchService<E> {
 
         // The initial scan runs inside the runner so the HTTP server can bind
         // immediately instead of waiting for every torrent to be processed.
-        tokio::spawn(async move {
-            if let Err(e) = runner.run().await {
+        self.task = Some(tokio::spawn(async move {
+            if let Err(e) = runner.run(startup).await {
                 tracing::error!("Watch service error: {}", e);
             }
-        });
+        }));
 
         tracing::info!(
             "Watch folder service started: {:?} (auto_start={})",
@@ -197,6 +211,9 @@ impl<E: WatchEngine + 'static> WatchService<E> {
     pub async fn stop(&mut self) {
         if let Some(tx) = self.shutdown_tx.take() {
             let _ = tx.send(()).await;
+            if let Some(task) = self.task.take() {
+                rustatio_core::worker::finish(task, std::time::Duration::from_secs(5)).await;
+            }
             tracing::info!("Watch folder service stopped");
         }
     }
@@ -532,9 +549,13 @@ pub struct WatchRunner<E: WatchEngine> {
 }
 
 impl<E: WatchEngine> WatchRunner<E> {
-    async fn run(mut self) -> Result<(), String> {
-        init_instances(&self.engine, &self.loaded_hashes, self.auto_start.load(Ordering::Relaxed))
-            .await;
+    async fn run(mut self, startup: bool) -> Result<(), String> {
+        init_instances(
+            &self.engine,
+            &self.loaded_hashes,
+            startup && self.auto_start.load(Ordering::Relaxed),
+        )
+        .await;
 
         let context = WatchContext {
             auto_start: &self.auto_start,
@@ -850,6 +871,28 @@ mod tests {
         drop(updates);
 
         assert_eq!(paths.read().await.len(), 2, "both files must be mapped");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn recovery_preserves_stopped_watch_instances() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let temp = TempDir::new()?;
+        let engine = MockEngine::with_instances(vec![
+            watch_instance("w1", "paused"),
+            watch_instance("w2", "stopped"),
+        ]);
+        let config = EngineConfig {
+            watch_dir: temp.path().to_path_buf(),
+            auto_start: true,
+            enabled: true,
+            max_depth: 1,
+        };
+        let mut service = WatchService::new(config, Arc::new(engine.clone()));
+        service.resume()?;
+        service.stop().await;
+        assert!(!service.loaded_hashes.read().await.is_empty());
+        assert_eq!(engine.started_ids().await, Vec::<String>::new());
         Ok(())
     }
 

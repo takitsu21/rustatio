@@ -1,8 +1,9 @@
 use axum::{middleware, routing::get, Router};
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::signal;
-use tokio::sync::{oneshot, RwLock};
+use tokio::sync::{oneshot, OwnedRwLockWriteGuard, RwLock};
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::trace::{MakeSpan, TraceLayer};
 use tracing_subscriber::layer::SubscriberExt;
@@ -51,16 +52,7 @@ pub async fn run() {
 
     tracing::subscriber::set_global_default(subscriber).expect("Failed to set subscriber");
 
-    match state.load_saved_state().await {
-        Ok(count) => {
-            if count > 0 {
-                tracing::info!("Restored {} instance(s) from saved state", count);
-            }
-        }
-        Err(e) => {
-            tracing::error!("Failed to load saved state: {}", e);
-        }
-    }
+    let (_, mut pending) = state.restore().await;
 
     let catalog = Arc::clone(&state.catalog);
     tokio::spawn(async move {
@@ -68,8 +60,6 @@ pub async fn run() {
     });
 
     let mut scheduler = Scheduler::new();
-    scheduler.start(state.clone(), Arc::clone(&state.instances));
-    let scheduler = Arc::new(tokio::sync::Mutex::new(scheduler));
 
     let mut peer_listener = PeerListenerService::new();
     peer_listener.start(Arc::new(ServerPeerLookup { instances: Arc::clone(&state.instances) }));
@@ -93,8 +83,6 @@ pub async fn run() {
 
     let mut vpn_port_sync = VpnPortSync::new();
     let vpn_port_sync_config = VpnPortSyncConfig::from_env();
-    vpn_port_sync.start(state.clone(), vpn_port_sync_config);
-    let vpn_port_sync = Arc::new(tokio::sync::Mutex::new(vpn_port_sync));
 
     let (mut watch_config, disabled_reason) = WatchConfig::from_env();
 
@@ -119,10 +107,7 @@ pub async fn run() {
         }
     }
 
-    let mut watch_service = WatchService::new(watch_config.clone(), state.clone());
-    if let Err(e) = watch_service.start() {
-        tracing::error!("Failed to start watch folder service: {}", e);
-    }
+    let watch_service = WatchService::new(watch_config, state.clone());
     let watch_service = Arc::new(RwLock::new(watch_service));
 
     let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
@@ -136,6 +121,7 @@ pub async fn run() {
         mcp: mcp_clients.clone(),
     };
     let mcp_state = server_state.clone();
+    let (updates, mut restart) = crate::updates::start();
     let mut app = Router::new()
         .route("/health", get(|| async { "OK" }))
         .merge(
@@ -146,7 +132,13 @@ pub async fn run() {
             ),
         )
         .nest("/api", api::public_router())
-        .nest("/api", api::router().layer(middleware::from_fn(api::middleware::auth_middleware)))
+        .nest(
+            "/api",
+            api::router()
+                .layer(middleware::from_fn_with_state(Arc::clone(&state.requests), admit))
+                .merge(updates)
+                .layer(middleware::from_fn(api::middleware::auth_middleware)),
+        )
         .fallback(util::static_handler)
         .with_state(server_state);
 
@@ -167,50 +159,143 @@ pub async fn run() {
         tracing::warn!("Authentication disabled - API is open to all. Set AUTH_TOKEN to enable.");
     }
 
-    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
-    let state_for_shutdown = state.clone();
-    let watch_for_shutdown = Arc::clone(&watch_service);
-    let scheduler_for_shutdown = Arc::clone(&scheduler);
-    let vpn_port_sync_for_shutdown = Arc::clone(&vpn_port_sync);
-    let peer_listener_for_shutdown = Arc::clone(&peer_listener);
-
-    tokio::spawn(async move {
-        shutdown_signal().await;
-
-        tracing::info!("Stopping scheduler...");
-        scheduler_for_shutdown.lock().await.shutdown().await;
-
-        tracing::info!("Stopping VPN port sync...");
-        vpn_port_sync_for_shutdown.lock().await.shutdown().await;
-
-        tracing::info!("Stopping peer listener...");
-        peer_listener_for_shutdown.lock().await.shutdown().await;
-
-        tracing::info!("Stopping watch folder service...");
-        watch_for_shutdown.write().await.stop().await;
-
-        tracing::info!("Stopping running instances...");
-        state_for_shutdown.shutdown_all().await;
-
-        tracing::info!("Saving state before shutdown...");
-        if let Err(e) = state_for_shutdown.save_state().await {
-            tracing::error!("Failed to save state on shutdown: {}", e);
-        } else {
-            tracing::info!("State saved successfully");
-        }
-
-        let _ = shutdown_tx.send(());
-    });
-
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
     let listener = tokio::net::TcpListener::bind(addr).await.expect("failed to bind TCP listener");
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = shutdown_rx.await;
-        })
-        .await
-        .expect("server error");
+    let mut server = tokio::spawn(async move {
+        axum::serve(listener, app)
+            .with_graceful_shutdown(async {
+                let _ = shutdown_rx.await;
+            })
+            .await
+    });
+    let mut stopped = true;
+    let mut recovering = false;
+    let (update, _exclusive) = loop {
+        if stopped {
+            scheduler.start(state.clone(), std::mem::take(&mut pending));
+            vpn_port_sync.start(state.clone(), vpn_port_sync_config);
+            let started = if recovering {
+                watch_service.write().await.resume()
+            } else {
+                watch_service.write().await.start()
+            };
+            if let Err(error) = started {
+                tracing::error!("Failed to start watch folder service: {error}");
+            }
+            stopped = false;
+        }
+        let update = tokio::select! {
+            () = shutdown_signal() => None,
+            Some(request) = restart.recv() => Some(request),
+            result = &mut server => {
+                tracing::error!("HTTP server stopped unexpectedly: {result:?}");
+                std::process::exit(1);
+            }
+        };
+        // Hold the exclusive guard through exec. SSE responses have already
+        // returned from their handlers and do not hold request guards.
+        let Some(exclusive) = drain(&state.requests, Duration::from_secs(40)).await else {
+            tracing::error!("Timed out draining active requests");
+            if let Some(request) = update {
+                request.failed().await;
+                // Services are still running.
+                continue;
+            }
+            // Never snapshot while a handler may still be mutating state.
+            // Leaving the last persisted snapshot intact is safer than saving
+            // a concurrent mix of old and new instance state.
+            tracing::error!("Aborting shutdown because active requests did not drain");
+            std::process::exit(1);
+        };
+        tokio::join!(scheduler.shutdown(), vpn_port_sync.shutdown(), async {
+            watch_service.write().await.stop().await;
+        });
+        if let Some(request) = update {
+            if let Err(error) = state.save_state().await {
+                tracing::error!("Update cancelled: failed to save state: {error}");
+                pending = state.pending_restores().await;
+                recovering = true;
+                request.failed().await;
+                stopped = true;
+                continue;
+            }
+            break (Some(request.staged), exclusive);
+        }
+        break (None, exclusive);
+    };
+    let _ = shutdown_tx.send(());
+    // Long-lived SSE clients may never close voluntarily.
+    match tokio::time::timeout(std::time::Duration::from_secs(3), &mut server).await {
+        Err(_) => {
+            server.abort();
+            if let Err(error) = server.await {
+                if !error.is_cancelled() {
+                    tracing::error!("HTTP shutdown failed: {error}");
+                }
+            }
+        }
+        Ok(Ok(Ok(()))) => {}
+        Ok(result) => tracing::error!("HTTP shutdown failed: {result:?}"),
+    }
+    peer_listener.lock().await.shutdown().await;
+    if update.is_some() {
+        if tokio::time::timeout(Duration::from_secs(45), state.shutdown_all()).await.is_err() {
+            tracing::warn!("Tracker shutdown deadline reached; continuing restart");
+        }
+    } else {
+        state.shutdown_all().await;
+        if let Err(error) = state.save_state().await {
+            tracing::error!("Failed to save state on shutdown: {error}");
+        }
+    }
+    #[cfg(unix)]
+    if let Some(staged) = update {
+        if let Err(error) = staged.restart() {
+            tracing::error!("Failed to restart server: {error}");
+            std::process::exit(1);
+        }
+    }
 
     tracing::info!("Server shutdown complete");
+}
+
+async fn drain(requests: &Arc<RwLock<()>>, grace: Duration) -> Option<OwnedRwLockWriteGuard<()>> {
+    tokio::time::timeout(grace, Arc::clone(requests).write_owned()).await.ok()
+}
+
+async fn admit(
+    axum::extract::State(requests): axum::extract::State<Arc<RwLock<()>>>,
+    request: axum::extract::Request,
+    next: middleware::Next,
+) -> Result<axum::response::Response, axum::http::StatusCode> {
+    let _guard = requests.try_read().map_err(|_| axum::http::StatusCode::SERVICE_UNAVAILABLE)?;
+    Ok(next.run(request).await)
+}
+
+#[tokio::test]
+async fn snapshot_excludes_requests_until_recovery() -> anyhow::Result<()> {
+    use axum::{body::Body, http::StatusCode};
+    use tower::ServiceExt;
+
+    let gate = Arc::new(RwLock::new(()));
+    let app = Router::new()
+        .route("/", get(|| async { "ok" }))
+        .layer(middleware::from_fn_with_state(Arc::clone(&gate), admit));
+    let request = || app.clone().oneshot(axum::http::Request::new(Body::empty()));
+    let snapshot = gate.write().await;
+    assert_eq!(request().await?.status(), StatusCode::SERVICE_UNAVAILABLE);
+    drop(snapshot);
+    assert_eq!(request().await?.status(), StatusCode::OK);
+    Ok(())
+}
+
+#[tokio::test]
+async fn drain_times_out_until_active_readers_finish() {
+    let gate = Arc::new(RwLock::new(()));
+    let reader = gate.read().await;
+    assert!(drain(&gate, Duration::from_millis(10)).await.is_none());
+    drop(reader);
+    assert!(drain(&gate, Duration::from_millis(100)).await.is_some());
 }
 
 async fn shutdown_signal() {

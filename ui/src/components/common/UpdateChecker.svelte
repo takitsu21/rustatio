@@ -1,261 +1,309 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
+  import { RefreshCw, Minus, X } from '@lucide/svelte';
+  import { check } from '@tauri-apps/plugin-updater';
+  import { relaunch } from '@tauri-apps/plugin-process';
+  import { open } from '@tauri-apps/plugin-shell';
   import Button from '$lib/components/ui/button.svelte';
-  import { devLog } from '$lib/core/devLog.js';
-  import { X } from '@lucide/svelte';
+  import { desktopUpdate, installUpdate, serverUpdate, updateAction } from '$lib/updater.js';
+  import { getServerUpdate, installServerUpdate } from '$lib/api.js';
+  import { formatBytes } from '$lib/core/format.js';
 
-  let updateAvailable = $state(false);
-  let updateVersion = $state('');
-  let currentVersion = $state('');
-  let checking = $state(false);
-  let downloading = $state(false);
+  let { server = false } = $props();
+  const stages = {
+    downloading: 'Downloading server update…',
+    verifying: 'Verifying server update…',
+    restarting: 'Saving state and restarting the server…',
+  };
+  let timer;
+  let initialVersion;
+  let deadline = 0;
+  let disposed = false;
+
+  let update = $state.raw(null);
+  let visible = $state(false);
+  let phase = $state('');
+  let transfer = $state.raw();
+  const percent = $derived(transfer?.percent);
   let error = $state('');
-  let installMethod = $state('unknown');
-  let downloadUrl = $state('');
+  let installed = $state(false);
+  const action = $derived(
+    updateAction({ server, installable: update?.installable, phase, installed })
+  );
+  let panel = $state();
 
-  // Check if we're running in Tauri
-  const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
-
-  async function resolveLinuxPackageType() {
-    try {
-      const { invoke } = await import('@tauri-apps/api/core');
-      const detected = await invoke('detect_linux_package_type');
-      if (detected === 'rpm' || detected === 'deb') {
-        return detected;
-      }
-    } catch (e) {
-      console.error('Failed to detect Linux package type:', e);
+  onMount(() => {
+    if (server) {
+      poll();
+      return () => {
+        disposed = true;
+        clearTimeout(timer);
+      };
     }
+    desktopUpdate(null, check)
+      .then(result => {
+        if (disposed) return result?.close();
+        update = result;
+        visible = !!result;
+      })
+      .catch(reason => console.error('Update check failed:', reason));
+    return () => {
+      disposed = true;
+      if (phase !== 'Checking') {
+        update?.close().catch(reason => console.error('Failed to release update:', reason));
+      }
+    };
+  });
 
-    return 'unknown';
+  function schedule(delay) {
+    clearTimeout(timer);
+    if (!disposed) timer = setTimeout(poll, delay);
   }
 
-  async function detectInstallMethod() {
-    if (!isTauri) return;
-
-    try {
-      const { platform } = await import('@tauri-apps/plugin-os');
-      const currentPlatform = platform();
-
-      // Windows and macOS use native updater (MSI, NSIS, DMG, etc.)
-      if (currentPlatform === 'windows' || currentPlatform === 'macos') {
-        installMethod = 'appimage'; // Treat as auto-updatable
-        return;
-      }
-
-      // On Linux, check the executable path to determine install method
-      const { invoke } = await import('@tauri-apps/api/core');
-      const exePath = String(await invoke('plugin:process|current_dir').catch(() => ''));
-
-      // Check common installation paths
-      if (exePath.includes('tmp/.mount_') || exePath.includes('AppImage')) {
-        installMethod = 'appimage';
-      } else if (exePath.includes('/usr/') || exePath.includes('/opt/')) {
-        // Installed via package manager - try to detect which one
-        installMethod = await resolveLinuxPackageType();
-      } else {
-        installMethod = 'unknown';
-      }
-    } catch (e) {
-      console.error('Failed to detect install method:', e);
-      // Default to auto-updatable on error (safer for Windows/macOS)
-      installMethod = 'appimage';
-    }
+  function failed(message) {
+    error = message;
+    phase = '';
+    deadline = 0;
+    schedule(60000);
   }
 
-  async function checkForUpdates() {
-    if (!isTauri) return;
-
-    checking = true;
-    error = '';
-
-    try {
-      const { check } = await import('@tauri-apps/plugin-updater');
-
-      const update = await check();
-
-      if (update?.available) {
-        updateAvailable = true;
-        updateVersion = update.version;
-        currentVersion = update.currentVersion;
-        devLog('log', `Update available: ${update.currentVersion} -> ${update.version}`);
-
-        // If not AppImage, prepare download URL for manual download
-        if (installMethod !== 'appimage') {
-          await prepareManualDownload();
-        }
-      } else {
-        devLog('log', 'No updates available');
-      }
-    } catch (e) {
-      console.error('Failed to check for updates:', e);
-
-      // Check if this is the known Linux non-AppImage error
-      const errorMsg = `${e}`;
-      if (
-        errorMsg.includes('updater on this Linux') ||
-        errorMsg.includes('invalid updater binary format')
-      ) {
-        // This means running as .deb/.rpm on Linux - try manual update check
-        devLog('log', 'Using manual update check for package installation');
-        await checkManualUpdate();
-      } else {
-        error = `Failed to check for updates: ${e}`;
-      }
-    } finally {
-      checking = false;
-    }
-  }
-
-  async function checkManualUpdate() {
-    try {
-      // Fetch the latest.json to get version info
-      const response = await fetch(
-        'https://github.com/takitsu21/rustatio/releases/latest/download/latest.json'
-      );
-      const data = await response.json();
-
-      if (data.version) {
-        const { getVersion } = await import('@tauri-apps/api/app');
-        const current = await getVersion();
-
-        if (data.version !== current) {
-          updateAvailable = true;
-          updateVersion = data.version;
-          currentVersion = current;
-          devLog('log', `Manual update available: ${current} -> ${data.version}`);
-
-          await prepareManualDownload();
-        }
-      }
-    } catch (e) {
-      console.error('Failed to check for manual updates:', e);
-    }
-  }
-
-  async function prepareManualDownload() {
-    const { arch } = await import('@tauri-apps/plugin-os');
-    const currentArch = arch();
-
-    // Detect if system uses rpm or deb
-    if (installMethod === 'unknown') {
-      const detected = await resolveLinuxPackageType();
-      installMethod = detected === 'unknown' ? 'deb' : detected;
-    }
-
-    // Build download URL based on install method
-    const archString = currentArch === 'x86_64' ? 'amd64' : currentArch;
-
-    if (installMethod === 'deb') {
-      downloadUrl = `https://github.com/takitsu21/rustatio/releases/download/v${updateVersion}/Rustatio_${updateVersion}_${archString}.deb`;
-    } else if (installMethod === 'rpm') {
-      downloadUrl = `https://github.com/takitsu21/rustatio/releases/download/v${updateVersion}/Rustatio-${updateVersion}-1.x86_64.rpm`;
-    }
-  }
-
-  async function downloadAndInstall() {
-    if (!isTauri || !updateAvailable) return;
-
-    // For .deb/.rpm installations, open download URL instead of auto-update
-    if (installMethod === 'deb' || installMethod === 'rpm') {
-      if (downloadUrl) {
-        const { open } = await import('@tauri-apps/plugin-shell');
-        await open(downloadUrl);
-      }
+  async function poll() {
+    const pending = deadline;
+    const status = await getServerUpdate().catch(reason => {
+      if (!deadline) console.error('Server update check failed:', reason);
+      return null;
+    });
+    if (disposed || pending !== deadline) return;
+    initialVersion ??= status?.current;
+    if (status?.current && status.current !== initialVersion) {
+      window.location.reload();
       return;
     }
+    if (deadline && Date.now() >= deadline) {
+      failed('Could not confirm the update. Check the server logs and reload this page.');
+      return;
+    }
+    if (!status || status.phase === 'checking') {
+      if (deadline) phase = 'Reconnecting to the server…';
+      schedule(deadline || status ? 1000 : 60000);
+      return;
+    }
+    if (deadline && !stages[status.phase]) {
+      failed('Server update failed. Check the server logs and try again.');
+      return;
+    }
+    const next = serverUpdate(status);
+    if (next?.version !== update?.version) {
+      visible = !!next;
+      error = '';
+    }
+    update = next;
+    if (update && stages[status.phase]) {
+      deadline ||= Date.now() + 300000;
+      phase = stages[status.phase];
+    }
+    schedule(deadline ? 1000 : 300000);
+  }
 
-    // For AppImage, use the built-in updater
-    downloading = true;
+  async function activate() {
+    visible = true;
+    if (action === 'install') install();
+    await tick();
+    panel?.focus();
+  }
+
+  function dismiss() {
+    visible = false;
+    document.getElementById('update-trigger')?.focus();
+  }
+
+  function report(status, progress) {
+    phase = status;
+    transfer = progress;
+    if (status === 'Restarting') installed = true;
+  }
+
+  function install() {
+    if (action !== 'install') return;
     error = '';
-
-    try {
-      const { check } = await import('@tauri-apps/plugin-updater');
-      const process = await import('@tauri-apps/plugin-process');
-
-      const update = await check();
-
-      if (update?.available) {
-        devLog('log', 'Downloading update...');
-
-        await update.downloadAndInstall(progress => {
-          if (progress.event === 'Progress') {
-            devLog('log', `Download progress: ${progress.data.chunkLength} bytes received`);
-          }
+    panel?.focus();
+    if (server) {
+      clearTimeout(timer);
+      deadline = Date.now() + 300000;
+      phase = stages.downloading;
+      installServerUpdate(update.version)
+        .then(() => schedule(500))
+        .catch(reason => {
+          console.error('Server update request failed:', reason);
+          failed('Could not start the update. Check your connection and try again.');
         });
-
-        devLog('log', 'Update downloaded and installed, relaunching...');
-        await process.relaunch();
+      return;
+    }
+    refreshAndInstall().catch(reason => {
+      console.error('Update failed:', reason);
+      if (disposed && phase === 'Checking') {
+        update?.close().catch(reason => console.error('Failed to release update:', reason));
+        return;
       }
-    } catch (e) {
-      console.error('Failed to download and install update:', e);
-      error = `Failed to install update: ${e}`;
-    } finally {
-      downloading = false;
-    }
+      visible = true;
+      error = installed
+        ? 'Update installed. Close and reopen Rustatio to finish.'
+        : 'Update failed. Try again or download the release manually.';
+      report('');
+    });
   }
 
-  function dismissUpdate() {
-    updateAvailable = false;
+  async function refreshAndInstall() {
+    report('Checking');
+    const version = update.version;
+    const next = await desktopUpdate(update, check);
+    if (disposed) return next?.close();
+    update = next;
+    if (next?.version !== version) {
+      phase = '';
+      visible = !!next;
+      return;
+    }
+    await installUpdate(next, relaunch, report);
   }
 
-  // Check for updates on mount
-  onMount(async () => {
-    if (isTauri) {
-      await detectInstallMethod();
-      checkForUpdates();
-    }
-  });
+  function download() {
+    open(
+      `https://github.com/takitsu21/rustatio/releases/tag/v${encodeURIComponent(update.version)}`
+    ).catch(reason => {
+      console.error('Failed to open release:', reason);
+      error =
+        'Could not open your browser. Visit Rustatio’s GitHub releases to download the update.';
+    });
+  }
 </script>
 
-{#if isTauri && updateAvailable}
-  <div class="fixed bottom-10 right-3 z-50 max-w-sm border border-border bg-card p-3">
-    <div class="flex flex-col gap-3">
-      <div class="flex items-start justify-between">
+{#if update}
+  <Button
+    id="update-trigger"
+    size="sm"
+    class="mr-1 bg-emerald-700 text-white hover:bg-emerald-800 dark:bg-emerald-400 dark:text-emerald-950 dark:hover:bg-emerald-300"
+    aria-expanded={action === 'install' ? undefined : visible}
+    aria-controls={visible ? 'desktop-update' : undefined}
+    aria-label={action === 'progress'
+      ? 'Updating Rustatio — show progress'
+      : action === 'install'
+        ? `Update Rustatio to ${update.version} and restart`
+        : `Update Rustatio: show details for ${update.version}`}
+    onclick={activate}
+  >
+    <RefreshCw size={16} aria-hidden="true" />
+    <span class="hidden sm:inline">{phase ? 'Updating…' : `Update ${update.version}`}</span>
+  </Button>
+
+  {#if visible}
+    <section
+      bind:this={panel}
+      id="desktop-update"
+      tabindex="-1"
+      aria-labelledby="update-heading"
+      class="fixed bottom-10 right-3 z-50 flex w-[min(24rem,calc(100vw-1.5rem))] flex-col gap-3 border border-border bg-card p-3 focus-visible:ring-1 focus-visible:ring-ring"
+    >
+      <div class="flex justify-between" class:items-center={!!phase}>
         <div>
-          <h3 class="font-semibold text-foreground">Update Available</h3>
-          <p class="text-sm text-muted-foreground mt-1">
-            Version {updateVersion} is available
-          </p>
-          <p class="text-xs text-muted-foreground">
-            Current version: {currentVersion}
-          </p>
+          <h2 id="update-heading" class="font-semibold text-foreground">
+            {phase
+              ? `Rustatio${server ? ' Server' : ''} ${update.version}`
+              : installed
+                ? 'Update installed'
+                : server
+                  ? 'Server update available'
+                  : 'Update available'}
+          </h2>
+          {#if !phase && !installed}
+            <p class="mt-1 text-sm text-muted-foreground" role="status">
+              Rustatio{server ? ' Server' : ''}
+              {update.version} is available.
+            </p>
+            <p class="text-xs text-muted-foreground">Current version: {update.currentVersion}</p>
+          {/if}
         </div>
-        <button
-          onclick={dismissUpdate}
-          class="text-muted-foreground hover:text-foreground"
-          aria-label="Dismiss"
-        >
-          <X size={20} />
-        </button>
+        {#if phase && !server}
+          <Button size="icon" variant="ghost" onclick={dismiss} aria-label="Minimize update">
+            <Minus size={18} aria-hidden="true" />
+          </Button>
+        {:else if !phase}
+          <Button size="icon" variant="ghost" onclick={dismiss} aria-label="Dismiss update">
+            <X size={18} aria-hidden="true" />
+          </Button>
+        {/if}
       </div>
 
       {#if error}
-        <p class="text-sm text-destructive">{error}</p>
+        <p role="alert" class="text-sm text-destructive">{error}</p>
       {/if}
-
-      <div class="flex gap-2">
-        <Button onclick={downloadAndInstall} disabled={downloading} class="flex-1">
-          {#if installMethod === 'deb' || installMethod === 'rpm'}
-            Download (.{installMethod})
-          {:else}
-            {downloading ? 'Installing...' : 'Update Now'}
+      {#if phase}
+        <div class="flex flex-col gap-2 text-sm tabular-nums">
+          <div class="flex items-baseline justify-between gap-2">
+            <span role="status" aria-atomic="true">
+              {phase}
+              {#if percent !== undefined}
+                <span class="sr-only">{Math.floor(percent / 10) * 10}% downloaded</span>
+              {/if}
+            </span>
+            {#if percent !== undefined}
+              <span aria-hidden="true" class="progress-color font-semibold">
+                {percent}%
+              </span>
+            {/if}
+          </div>
+          {#if percent !== undefined}
+            <div
+              class="progress-color h-1.5 overflow-hidden rounded-full bg-border"
+              role="progressbar"
+              aria-label="Download progress"
+              aria-valuenow={percent}
+            >
+              <div
+                class="h-full rounded-full bg-current motion-safe:transition-[width] motion-safe:duration-150"
+                style:width={`${percent}%`}
+              ></div>
+            </div>
           {/if}
-        </Button>
-        <Button onclick={dismissUpdate} variant="outline">Later</Button>
-      </div>
-
-      {#if installMethod === 'deb' || installMethod === 'rpm'}
-        <p class="text-xs text-muted-foreground">
-          The package will be downloaded. Install it with your package manager.
-        </p>
+          {#if transfer}
+            <span class="text-xs text-muted-foreground">
+              {formatBytes(transfer.received)}
+              {transfer.total ? `of ${formatBytes(transfer.total)}` : 'downloaded'}
+            </span>
+          {/if}
+        </div>
+      {:else if !installed}
+        {#if server}
+          <p class="text-sm text-muted-foreground">
+            {#if update.docker}
+              Update your container to the latest version of Rustatio Server.
+            {:else if update.installable}
+              Your instances and settings will be saved. The server will restart automatically.
+            {:else}
+              Update your server binary manually to use the latest version.
+            {/if}
+          </p>
+        {/if}
+        {#if !server || update.installable}
+          <div class="flex gap-2">
+            <Button onclick={install} class="flex-1">
+              {error ? 'Retry' : 'Update and restart'}
+            </Button>
+            <Button onclick={dismiss} variant="outline">Later</Button>
+          </div>
+        {/if}
+        {#if !server && error}
+          <Button variant="link" onclick={download}>Download manually</Button>
+        {:else if !server}
+          <p class="text-xs text-muted-foreground">Administrator permission may be needed.</p>
+        {/if}
       {/if}
-    </div>
-  </div>
+    </section>
+  {/if}
 {/if}
 
-{#if isTauri && !updateAvailable && checking}
-  <div class="fixed bottom-10 right-3 z-50 border border-border bg-card p-3">
-    <p class="text-sm text-muted-foreground">Checking for updates...</p>
-  </div>
-{/if}
+<style>
+  .progress-color {
+    color: light-dark(var(--color-emerald-700), var(--color-emerald-400));
+  }
+</style>

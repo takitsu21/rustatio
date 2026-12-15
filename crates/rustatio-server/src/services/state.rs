@@ -1,10 +1,10 @@
 use super::events::{EventBroadcaster, InstanceEvent, LogEvent};
 use super::instance::{FakerInstance, InstanceInfo};
-use super::lifecycle::InstanceLifecycle;
 use super::persistence::{
     now_timestamp, CustomPreset, DefaultPreset, InstanceSource, PersistedInstance,
     PersistedRuntime, PersistedState, Persistence, WatchSettings,
 };
+use futures::{stream, StreamExt};
 use rustatio_core::logger::set_instance_context_str;
 use rustatio_core::{
     primary_tracker_host, CatalogService, FakerConfig, FakerState, FakerStats, InstanceSummary,
@@ -18,9 +18,11 @@ use std::time::Duration;
 use tokio::sync::{broadcast, Mutex, RwLock};
 
 type PeerListenerHandle = Arc<Mutex<PeerListenerService>>;
+const TRACKER_CONCURRENCY: usize = 16;
 
 #[derive(Clone)]
 pub struct AppState {
+    pub requests: Arc<RwLock<()>>,
     pub instances: Arc<RwLock<HashMap<String, FakerInstance>>>,
     pub catalog: Arc<CatalogService>,
     pub log_sender: broadcast::Sender<LogEvent>,
@@ -142,6 +144,7 @@ impl AppState {
             }),
             peer_listener: Arc::new(RwLock::new(None)),
             peer_listener_status: Arc::new(RwLock::new(PeerListenerStatus::default())),
+            requests: Arc::default(),
         }
     }
 
@@ -373,7 +376,7 @@ impl AppState {
         self.save_state().await
     }
 
-    pub async fn load_saved_state(&self) -> Result<usize, String> {
+    pub async fn restore(&self) -> (usize, Vec<String>) {
         let saved = self.persistence.load().await;
 
         if let Some(config) = saved.default_config.clone() {
@@ -440,7 +443,7 @@ impl AppState {
                 Some(self.http_client().await),
             ) {
                 Ok(faker) => {
-                    let restored_stats = runtime.map_or_else(
+                    let mut restored_stats = runtime.map_or_else(
                         || Self::default_runtime_stats(&persisted.config),
                         |value| {
                             Self::stats_from_runtime(
@@ -451,6 +454,10 @@ impl AppState {
                         },
                     );
 
+                    if matches!(persisted.state, FakerState::Starting | FakerState::Running) {
+                        restored_stats.state = FakerState::Running;
+                        auto_start_ids.push(id.clone());
+                    }
                     let instance = FakerInstance {
                         faker: Arc::new(RatioFakerHandle::new(faker)),
                         torrent,
@@ -475,10 +482,6 @@ impl AppState {
                         auto_started: false,
                     });
 
-                    if matches!(persisted.state, FakerState::Starting | FakerState::Running) {
-                        auto_start_ids.push(id.clone());
-                    }
-
                     restored_count += 1;
                 }
                 Err(e) => {
@@ -491,17 +494,36 @@ impl AppState {
             tracing::info!("Restored {} instances from saved state", restored_count);
         }
 
-        // Second pass: auto-start instances that were previously running
-        if !auto_start_ids.is_empty() {
-            tracing::info!("Auto-starting {} instance(s)...", auto_start_ids.len());
-            for id in &auto_start_ids {
-                if let Err(e) = self.start_instance(id).await {
-                    tracing::warn!("Failed to auto-start instance {}: {}", id, e);
-                }
-            }
-        }
+        (restored_count, auto_start_ids)
+    }
 
-        Ok(restored_count)
+    pub async fn pending_restores(&self) -> Vec<String> {
+        self.instances
+            .read()
+            .await
+            .iter()
+            .filter(|(_, instance)| {
+                instance.faker.with_stats(|stats| {
+                    matches!(stats.state, FakerState::Running | FakerState::Starting)
+                        && stats.next_announce.is_none()
+                })
+            })
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    pub async fn resume_saved(&self, pending: Vec<String>) {
+        stream::iter(pending)
+            .for_each_concurrent(TRACKER_CONCURRENCY, |id| async move {
+                let faker = self.instances.read().await.get(&id).map(|i| Arc::clone(&i.faker));
+                let Some(faker) = faker else { return };
+                if let Err(error) = faker.restore_running().await {
+                    tracing::warn!("Failed to restore {id}: {error}");
+                }
+                self.emit_instance_summaries(&[id]).await;
+            })
+            .await;
+        self.refresh_peer_listener_port().await;
     }
 
     pub async fn save_state(&self) -> Result<(), String> {
@@ -1219,19 +1241,26 @@ impl AppState {
     pub async fn shutdown_all(&self) {
         tracing::info!("Stopping all running faker instances...");
 
-        let instances = self.instances.read().await;
-        for (id, instance) in instances.iter() {
-            let stats = instance.faker.stats_snapshot();
-            if matches!(
-                stats.state,
-                FakerState::Starting | FakerState::Running | FakerState::Paused
-            ) {
-                if let Err(e) = instance.faker.stop().await {
-                    tracing::warn!("Failed to stop instance {}: {}", id, e);
+        let items: Vec<_> = self
+            .instances
+            .read()
+            .await
+            .iter()
+            .map(|(id, instance)| (id.clone(), Arc::clone(&instance.faker)))
+            .collect();
+        stream::iter(items)
+            .for_each_concurrent(TRACKER_CONCURRENCY, |(id, faker)| async move {
+                let stats = faker.stats_snapshot();
+                if matches!(
+                    stats.state,
+                    FakerState::Starting | FakerState::Running | FakerState::Paused
+                ) {
+                    if let Err(e) = faker.stop().await {
+                        tracing::warn!("Failed to stop instance {}: {}", id, e);
+                    }
                 }
-            }
-        }
-        drop(instances);
+            })
+            .await;
 
         tracing::info!("All faker instances stopped");
         self.refresh_peer_listener_port().await;
@@ -1345,6 +1374,7 @@ impl EventBroadcaster for AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::InstanceLifecycle;
     use rustatio_core::{
         ClientType, FakerConfig, FakerState, PostStopAction, PresetSettings, TorrentInfo,
     };
@@ -1402,6 +1432,56 @@ mod tests {
         if let Ok(instance) = instance {
             state.instances.write().await.insert(id.to_string(), instance);
         }
+    }
+
+    #[tokio::test]
+    async fn restart_restores_running_state_before_contacting_trackers() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().to_string_lossy();
+        let state = AppState::new(&path);
+        insert_test_instance(&state, "active", torrent(), InstanceSource::Manual).await;
+        set_instance_state(&state, "active", FakerState::Running).await;
+        state.save_state().await.map_err(anyhow::Error::msg)?;
+        set_instance_state(&state, "active", FakerState::Stopped).await;
+
+        let restored = AppState::new(&path);
+        let (_, pending) = restored.restore().await;
+        assert_eq!(pending, ["active"]);
+        assert_eq!(restored.pending_restores().await, pending);
+        set_instance_state(&restored, "active", FakerState::Stopped).await;
+        assert_eq!(restored.pending_restores().await, Vec::<String>::new());
+        restored.resume_saved(pending).await;
+        let instances = restored.instances.read().await;
+        let stats = instances
+            .get("active")
+            .ok_or_else(|| anyhow::anyhow!("missing"))?
+            .faker
+            .stats_snapshot();
+        assert!(matches!(stats.state, FakerState::Stopped));
+        assert_eq!(stats.announce_count, 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn restore_refreshes_listener_after_port_changes() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let state = AppState::new(&dir.path().to_string_lossy());
+        state
+            .attach_peer_listener(Arc::new(tokio::sync::Mutex::new(
+                rustatio_core::PeerListenerService::new(),
+            )))
+            .await;
+        for (id, port) in [("a", 5001), ("b", 5002)] {
+            insert_test_instance(&state, id, torrent(), InstanceSource::Manual).await;
+            set_instance_state(&state, id, FakerState::Paused).await;
+            let mut instances = state.instances.write().await;
+            let instance = instances.get_mut(id).ok_or_else(|| anyhow::anyhow!("missing"))?;
+            instance.config.port = port;
+            instance.config.vpn_port_sync = false;
+        }
+        state.resume_saved(vec!["a".into(), "b".into()]).await;
+        assert!(state.peer_listener_status().await.last_error.is_some());
+        Ok(())
     }
 
     #[tokio::test]
@@ -1632,9 +1712,7 @@ mod tests {
         assert!(saved.is_ok());
 
         let restored = AppState::new(&path);
-        let loaded = restored.load_saved_state().await;
-        assert!(loaded.is_ok());
-        let restored_count = loaded.unwrap_or(0);
+        let (restored_count, _) = restored.restore().await;
         assert_eq!(restored_count, 1);
 
         let instances = restored.list_instances().await;
@@ -1744,8 +1822,7 @@ mod tests {
         assert!(saved.is_ok());
 
         let restored = AppState::new(&path);
-        let loaded = restored.load_saved_state().await;
-        assert!(loaded.is_ok());
+        restored.restore().await;
 
         let instances = restored.list_instances().await;
         assert_eq!(instances.len(), 1);
@@ -1813,9 +1890,8 @@ mod tests {
         assert!(failed.is_empty(), "no delete should fail");
 
         let restored = AppState::new(&path);
-        let loaded = restored.load_saved_state().await;
-        assert!(loaded.is_ok());
-        assert_eq!(loaded.unwrap_or(0), 5, "only the unselected instances must remain");
+        let (loaded, _) = restored.restore().await;
+        assert_eq!(loaded, 5, "only the unselected instances must remain");
 
         let remaining: BTreeSet<String> =
             restored.list_instances().await.into_iter().map(|inst| inst.id).collect();
@@ -1839,7 +1915,7 @@ mod tests {
         assert!(state.set_proxy_settings(settings.clone()).await.is_ok());
 
         let restored = AppState::new(&dir);
-        assert!(restored.load_saved_state().await.is_ok());
+        restored.restore().await;
         assert_eq!(restored.proxy_settings().await, settings);
     }
 

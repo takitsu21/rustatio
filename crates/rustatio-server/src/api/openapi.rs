@@ -34,6 +34,7 @@ impl Modify for SecurityAddon {
         license(name = "MIT")
     ),
     tags(
+        (name = "updates", description = "Server updates"),
         (name = "auth", description = "Authentication endpoints"),
         (name = "instances", description = "Faker instance management"),
         (name = "faker", description = "Faker control operations"),
@@ -46,6 +47,8 @@ impl Modify for SecurityAddon {
         (name = "events", description = "Server-Sent Events streams")
     ),
     paths(
+        crate::updates::http::status,
+        crate::updates::http::install,
         // Auth
         routes::auth::auth_status,
         routes::auth::verify_auth,

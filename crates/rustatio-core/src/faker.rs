@@ -1838,11 +1838,19 @@ impl RatioFakerHandle {
     pub async fn restore_running(&self) -> Result<()> {
         let plan = {
             let mut guard = self.inner.lock().await;
+            // A user may have stopped or paused this instance while it was
+            // waiting for a background restore slot.
+            if !matches!(guard.stats.state, FakerState::Running | FakerState::Starting) {
+                return Ok(());
+            }
             guard.begin_restore_running()
         };
 
         let result = plan.execute().await;
         let mut guard = self.inner.lock().await;
+        if !matches!(guard.stats.state, FakerState::Running) {
+            return Ok(());
+        }
         guard.apply_start_result(result);
         let _ = self.stats_tx.send(guard.stats_snapshot());
         Ok(())
@@ -1874,12 +1882,17 @@ impl RatioFakerHandle {
                 let plan = {
                     let mut guard = self.inner.lock().await;
                     guard.stats.stop_condition_met = true;
-                    guard.begin_stop()
+                    let plan = guard.begin_stop();
+                    // This stop is final even if shutdown cancels the tracker request.
+                    guard.stats.state = FakerState::Stopped;
+                    self.stats_tx.send_replace(guard.stats_snapshot());
+                    plan
                 };
                 if let Some(plan) = plan {
-                    let result = plan.execute().await;
-                    let mut guard = self.inner.lock().await;
-                    guard.apply_stop_result(result);
+                    match plan.execute().await {
+                        Ok(_) => self.inner.lock().await.stats.announce_count += 1,
+                        Err(error) => log_warn!("Stop announce failed: {error}"),
+                    }
                 }
             }
         }
@@ -2067,6 +2080,40 @@ mod tests {
         assert_eq!(config.download_rate, 100.0);
         assert!(!config.vpn_port_sync);
         assert_eq!(config.update_interval_seconds, 5);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn cancelled_stop_announce_leaves_a_stopped_snapshot(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let torrent = Arc::new(TorrentInfo {
+            info_hash: [16; 20],
+            announce: format!("http://{}/announce", listener.local_addr()?),
+            announce_list: None,
+            name: "sample".into(),
+            total_size: 1024,
+            piece_length: 256,
+            num_pieces: 4,
+            creation_date: None,
+            comment: None,
+            created_by: None,
+            is_single_file: true,
+            file_count: 1,
+            files: Vec::new(),
+        });
+        let config =
+            FakerConfig { post_stop_action: PostStopAction::StopSeeding, ..FakerConfig::default() };
+        let mut faker = RatioFaker::new(torrent, config, None)?;
+        faker.stats.state = FakerState::Running;
+        let handle = RatioFakerHandle::new(faker);
+        tokio::select! {
+            result = handle.apply_post_stop_action() => return Err(format!("unexpected completion: {result:?}").into()),
+            connection = tokio::time::timeout(Duration::from_secs(3), listener.accept()) => { connection??; }
+        }
+        assert!(matches!(handle.stats_snapshot().state, FakerState::Stopped));
+        assert!(handle.stats_snapshot().stop_condition_met);
+        Ok(())
     }
 
     #[test]
