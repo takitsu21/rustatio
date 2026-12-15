@@ -34,6 +34,11 @@
   const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
   const isServer = getRunMode() === 'server';
   const isWasm = !isTauri && !isServer;
+  const MODE_OPTIONS = [
+    { value: 'seed', label: 'Seed (100% complete)' },
+    { value: 'leech', label: 'Leech (0% complete)' },
+    { value: 'custom', label: 'Custom' },
+  ];
 
   // Import mode: 'files' or 'folder'
   let importMode = $state('files');
@@ -765,13 +770,7 @@
       <!-- Mode Selection -->
       <div>
         <Label>Mode</Label>
-        <Select bind:value={mode} class="mt-1">
-          {#snippet children()}
-            <option value="seed">Seed (100% complete)</option>
-            <option value="leech">Leech (0% complete)</option>
-            <option value="custom">Custom</option>
-          {/snippet}
-        </Select>
+        <Select bind:value={mode} class="mt-1" label="Mode" options={MODE_OPTIONS} />
         {#if mode === 'custom'}
           <div class="mt-2">
             <Label>Completion %</Label>

@@ -2,6 +2,7 @@
   import Checkbox from '$lib/components/ui/checkbox.svelte';
   import Input from '$lib/components/ui/input.svelte';
   import Label from '$lib/components/ui/label.svelte';
+  import Select from '$lib/components/ui/select.svelte';
   import {
     Percent,
     Upload,
@@ -37,6 +38,12 @@
   let hasThresholdCondition = $derived(
     stopAtRatioEnabled || stopAtUploadedEnabled || stopAtDownloadedEnabled || stopAtSeedTimeEnabled
   );
+
+  const POST_STOP_ACTIONS = [
+    { value: 'idle', label: 'Continue (idle)' },
+    { value: 'stop_seeding', label: 'Stop' },
+    { value: 'delete_instance', label: 'Delete instance' },
+  ];
 </script>
 
 <div class="overflow-hidden border border-border bg-background">
@@ -325,17 +332,18 @@
       <Label for="post-stop-action" class="flex-1 text-[0.6875rem] font-medium">
         When conditions are met
       </Label>
-      <select
+      <Select
         id="post-stop-action"
-        bind:value={postStopAction}
+        class="w-40"
+        label="When conditions are met"
+        value={postStopAction}
+        options={POST_STOP_ACTIONS}
         {disabled}
-        class="h-7 border border-input bg-background px-2 text-[0.6875rem] text-foreground focus:border-ring focus:outline-none"
-        onchange={() => onchange?.({ postStopAction })}
-      >
-        <option value="idle">Continue (idle)</option>
-        <option value="stop_seeding">Stop</option>
-        <option value="delete_instance">Delete instance</option>
-      </select>
+        onchange={action => {
+          postStopAction = action;
+          onchange?.({ postStopAction: action });
+        }}
+      />
     </div>
   {/if}
 </div>

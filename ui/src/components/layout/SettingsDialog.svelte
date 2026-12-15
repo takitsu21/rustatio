@@ -13,6 +13,7 @@
     validateProxyForm,
   } from '$lib/proxy.js';
   import Button from '$lib/components/ui/button.svelte';
+  import Select from '$lib/components/ui/select.svelte';
   import BaseModal from '../common/BaseModal.svelte';
   import { builtInPresets } from '$lib/presets/index.js';
   import {
@@ -55,6 +56,20 @@
   } from '@lucide/svelte';
   import PresetIcon from '../config/PresetIcon.svelte';
   import McpSettings from '../common/McpSettings.svelte';
+
+  const LOG_LEVEL_OPTIONS = [
+    { value: 'error', label: 'Error' },
+    { value: 'warn', label: 'Warning' },
+    { value: 'info', label: 'Info' },
+    { value: 'debug', label: 'Debug' },
+    { value: 'trace', label: 'Trace' },
+  ];
+  const CLOSE_BEHAVIOR_OPTIONS = [
+    { value: 'prompt', label: 'Ask every time' },
+    { value: 'tray', label: 'Minimize to tray' },
+    { value: 'quit', label: 'Quit application' },
+  ];
+  const PROXY_TYPE_OPTIONS = PROXY_TYPES.map(type => ({ value: type.id, label: type.label }));
 
   // Theme picker options, split by tone for the automatic light/dark pair
   const allThemeIds = Object.keys(THEMES);
@@ -664,18 +679,14 @@
               <label for="logLevel" class="min-w-[3.75rem] text-[0.6875rem] text-muted-foreground">
                 Level
               </label>
-              <select
+              <Select
                 id="logLevel"
+                class="w-40"
+                label="Log level"
                 value={logLevel}
-                onchange={e => saveLogLevel(e.target.value)}
-                class="h-8 w-40 border border-input bg-background px-2.5 text-xs text-foreground focus:border-ring focus:outline-none"
-              >
-                <option value="error">Error</option>
-                <option value="warn">Warning</option>
-                <option value="info">Info</option>
-                <option value="debug">Debug</option>
-                <option value="trace">Trace</option>
-              </select>
+                options={LOG_LEVEL_OPTIONS}
+                onchange={saveLogLevel}
+              />
             </div>
             <div class="mt-3 text-xs text-muted-foreground space-y-1">
               <p><strong>Error:</strong> Only critical errors</p>
@@ -707,16 +718,14 @@
                 >
                   On Close
                 </label>
-                <select
+                <Select
                   id="closeBehavior"
+                  class="w-56"
+                  label="Window close behavior"
                   value={closeBehavior}
-                  onchange={e => saveCloseBehavior(e.target.value)}
-                  class="h-8 border border-input bg-background px-2.5 text-xs text-foreground focus:border-ring focus:outline-none w-56"
-                >
-                  <option value="prompt">Ask every time</option>
-                  <option value="tray">Minimize to tray</option>
-                  <option value="quit">Quit application</option>
-                </select>
+                  options={CLOSE_BEHAVIOR_OPTIONS}
+                  onchange={saveCloseBehavior}
+                />
               </div>
               <div class="mt-3 text-xs text-muted-foreground space-y-1">
                 <p><strong>Ask every time:</strong> Show a prompt to choose action</p>
@@ -880,16 +889,14 @@
 
             <div class="flex flex-wrap items-center gap-2">
               <label for="proxyType" class="text-[0.6875rem] text-muted-foreground">Type</label>
-              <select
+              <Select
                 id="proxyType"
+                class="w-28"
+                label="Proxy type"
                 value={proxyForm.type}
-                onchange={e => handleProxyTypeChange(e.target.value)}
-                class="h-8 w-28 border border-input bg-background px-2 text-xs text-foreground focus:border-ring focus:outline-none"
-              >
-                {#each PROXY_TYPES as type (type.id)}
-                  <option value={type.id}>{type.label}</option>
-                {/each}
-              </select>
+                options={PROXY_TYPE_OPTIONS}
+                onchange={handleProxyTypeChange}
+              />
 
               <label for="proxyHost" class="ml-1 text-[0.6875rem] text-muted-foreground">
                 Host
