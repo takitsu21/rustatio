@@ -1,5 +1,6 @@
 <script>
-  import { Menu, Settings, Github, ChevronDown, Check } from '@lucide/svelte';
+  import { Menu, Settings, ChevronDown, Check } from '@lucide/svelte';
+  import Github from '../common/Github.svelte';
   import { cn } from '$lib/core/utils.js';
   import ThemeIcon from '../common/ThemeIcon.svelte';
   import DownloadButton from '../common/DownloadButton.svelte';
