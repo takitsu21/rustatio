@@ -76,7 +76,7 @@ impl PeerListenerService {
             let _ = tx.send(()).await;
         }
         if let Some(handle) = self.task_handle.take() {
-            let _ = tokio::time::timeout(Duration::from_secs(5), handle).await;
+            crate::worker::finish(handle, Duration::from_secs(5)).await;
         }
     }
 }

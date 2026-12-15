@@ -265,6 +265,10 @@ impl WatchServiceWrapper {
         self.inner.start()
     }
 
+    pub fn resume(&mut self) -> Result<(), String> {
+        self.inner.resume()
+    }
+
     pub async fn stop(&mut self) {
         self.inner.stop().await;
     }

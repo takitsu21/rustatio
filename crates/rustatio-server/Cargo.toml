@@ -43,6 +43,12 @@ tracing-log = "0.2"
 nanoid = "0.5"
 urlencoding = "2.1"
 hex = "0.4"
+anyhow = "1"
+semver = "1"
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
+sha2 = "0.11"
+tempfile = "=3.27.0"
 
 # HTTP client for network status
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
@@ -54,6 +60,5 @@ mime_guess = "2"
 
 [dev-dependencies]
 base64 = "=0.23.1"
-tempfile = "=3.27.0"
 [lints]
 workspace = true

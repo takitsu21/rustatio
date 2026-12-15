@@ -52,6 +52,7 @@ RUN mkdir -p /data && chown -R rustatio:rustatio /app /data
 
 # Set environment variables (can be overridden at runtime)
 ENV PORT=8080
+ENV RUSTATIO_CONTAINER=1
 ENV RUST_LOG=info
 ENV DATA_DIR=/data
 # Watch folder is auto-detected: enabled only if WATCH_DIR exists (mounted volume)

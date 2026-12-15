@@ -402,6 +402,18 @@ async function serverFetch(endpoint, options = {}, logMessage = null) {
   }
 }
 
+export function getServerUpdate() {
+  return serverFetch('/updates', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+}
+
+export function installServerUpdate(version) {
+  return serverFetch('/updates', {
+    method: 'POST',
+    body: JSON.stringify({ version }),
+    signal: AbortSignal.timeout(10000),
+  });
+}
+
 // Server API implementation
 const serverApi = {
   createInstance: async () => {

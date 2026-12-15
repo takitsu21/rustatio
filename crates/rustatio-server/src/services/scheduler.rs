@@ -13,22 +13,36 @@ pub struct Scheduler {
     task_handle: Option<tokio::task::JoinHandle<()>>,
 }
 
+#[tokio::test]
+async fn timeout_joins_stuck_worker_before_returning() {
+    let (tx, mut rx) = tokio::sync::oneshot::channel::<()>();
+    let handle = tokio::spawn(async move {
+        let _tx = tx;
+        std::future::pending::<()>().await;
+    });
+    rustatio_core::worker::finish(handle, Duration::ZERO).await;
+    assert!(matches!(rx.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Closed)));
+}
+
 impl Scheduler {
     pub const fn new() -> Self {
         Self { shutdown_tx: None, task_handle: None }
     }
 
-    pub fn start(
-        &mut self,
-        state: AppState,
-        instances: Arc<RwLock<HashMap<String, FakerInstance>>>,
-    ) {
+    pub fn start(&mut self, state: AppState, pending: Vec<String>) {
         if self.task_handle.is_some() {
             return;
         }
 
-        let (shutdown_tx, shutdown_rx) = mpsc::channel(1);
-        let handle = tokio::spawn(scheduler_loop(state, instances, shutdown_rx));
+        let (shutdown_tx, mut shutdown_rx) = mpsc::channel(1);
+        let handle = tokio::spawn(async move {
+            tokio::select! {
+                _ = shutdown_rx.recv() => return,
+                () = state.resume_saved(pending) => {}
+            }
+            let instances = Arc::clone(&state.instances);
+            scheduler_loop(state, instances, shutdown_rx).await;
+        });
 
         self.shutdown_tx = Some(shutdown_tx);
         self.task_handle = Some(handle);
@@ -41,7 +55,7 @@ impl Scheduler {
             let _ = tx.send(()).await;
         }
         if let Some(handle) = self.task_handle.take() {
-            let _ = tokio::time::timeout(Duration::from_secs(5), handle).await;
+            rustatio_core::worker::finish(handle, Duration::from_secs(5)).await;
         }
         tracing::info!("Centralized scheduler stopped");
     }

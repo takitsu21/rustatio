@@ -9,6 +9,8 @@ pub mod protocol;
 pub mod proxy;
 pub mod torrent;
 pub mod validation;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod worker;
 
 // Re-export main types explicitly to avoid ambiguous Result types
 pub use config::{AppConfig, ClientSettings, ConfigError, FakerSettings, UiSettings};

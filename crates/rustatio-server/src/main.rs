@@ -6,6 +6,7 @@ mod app;
 mod cli;
 mod mcp;
 mod services;
+mod updates;
 mod util;
 
 fn main() {

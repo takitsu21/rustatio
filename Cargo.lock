@@ -4278,9 +4278,11 @@ dependencies = [
 name = "rustatio-server"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "async-trait",
  "axum",
  "base64 0.23.1",
+ "flate2",
  "futures",
  "hex",
  "mime_guess",
@@ -4291,8 +4293,11 @@ dependencies = [
  "rustatio-core",
  "rustatio-mcp",
  "rustatio-watch",
+ "semver",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
+ "tar",
  "tempfile",
  "tokio",
  "tokio-stream",

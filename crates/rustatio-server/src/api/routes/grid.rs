@@ -338,6 +338,7 @@ pub async fn grid_start(
     let ids = request.ids;
     tokio::spawn(async move {
         for id in &ids {
+            let _guard = state.app.requests.read().await;
             if let Err(e) = state.app.start_instance(id).await {
                 tracing::warn!("Background grid_start failed for {}: {}", id, e);
             }
@@ -353,6 +354,7 @@ pub async fn grid_stop(
     let ids = request.ids;
     tokio::spawn(async move {
         for id in &ids {
+            let _guard = state.app.requests.read().await;
             if let Err(e) = state.app.stop_instance(id).await {
                 tracing::warn!("Background grid_stop failed for {}: {}", id, e);
             }
