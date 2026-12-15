@@ -314,8 +314,9 @@
             <Label
               for="client"
               class="mb-1 block text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-              >Type</Label
             >
+              Type
+            </Label>
             <ClientSelect
               {clients}
               bind:value={localSelectedClient}
@@ -327,8 +328,9 @@
             <Label
               for="clientVersion"
               class="mb-1 block text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-              >Version</Label
             >
+              Version
+            </Label>
             <VersionSelect
               versions={clientVersions[localSelectedClient] || []}
               bind:value={localSelectedClientVersion}
@@ -402,9 +404,9 @@
               </p>
             {:else if vpnPortSyncVisible && !vpnPortSyncEnabled}
               <p class="mt-1 text-[0.6875rem] text-amber-400">
-                VPN sync is disabled on the server. Set <span class="font-mono"
-                  >VPN_PORT_SYNC=on</span
-                >
+                VPN sync is disabled on the server. Set <span class="font-mono">
+                  VPN_PORT_SYNC=on
+                </span>
                 and restart Rustatio to enable it.
               </p>
             {:else if vpnPortSyncVisible && networkStatusUnavailable}
@@ -414,9 +416,9 @@
               </p>
             {:else if vpnPortSyncVisible && useSyncedPort && !currentForwardedPort}
               <p class="mt-1 text-[0.6875rem] text-amber-400">
-                Waiting for a forwarded port from Gluetun. Make sure <span class="font-mono"
-                  >VPN_PORT_FORWARDING=on</span
-                >
+                Waiting for a forwarded port from Gluetun. Make sure <span class="font-mono">
+                  VPN_PORT_FORWARDING=on
+                </span>
                 is enabled and the VPN provider supports it.
               </p>
             {/if}
@@ -498,8 +500,9 @@
             <Label
               for="completion"
               class="mb-1 block text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-              >Completion</Label
             >
+              Completion
+            </Label>
             <div class="flex items-center gap-2">
               <Input
                 id="completion"
@@ -520,8 +523,9 @@
             <Label
               for="initialUp"
               class="mb-1 block text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-              >Already uploaded</Label
             >
+              Already uploaded
+            </Label>
             <div class="flex items-center gap-2">
               <Input
                 id="initialUp"
@@ -557,8 +561,9 @@
             <Label
               for="updateInterval"
               class="mb-1 block text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-              >Refresh interval</Label
             >
+              Refresh interval
+            </Label>
             <div class="flex items-center gap-2">
               <Input
                 id="updateInterval"
@@ -580,8 +585,9 @@
             <Label
               for="scrapeInterval"
               class="mb-1 block text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-              >Scrape interval</Label
             >
+              Scrape interval
+            </Label>
             <div class="flex items-center gap-2">
               <Input
                 id="scrapeInterval"

@@ -347,8 +347,9 @@
       {#if $instances.length > 0}
         <span
           class={cn('tabular-nums text-[0.625rem] text-muted-foreground', isCompact && 'lg:hidden')}
-          >{$instances.length}</span
         >
+          {$instances.length}
+        </span>
       {/if}
     </button>
 
@@ -415,8 +416,9 @@
       <span class={cn('flex items-center gap-2', isCompact && 'lg:hidden')}>
         <span
           class="text-[0.625rem] font-semibold uppercase tracking-[0.16em] text-muted-foreground"
-          >Instances</span
         >
+          Instances
+        </span>
         {#if search.trim()}
           <span class="tabular-nums text-[0.625rem] text-muted-foreground">
             {filteredInstances.length} / {$instances.length}

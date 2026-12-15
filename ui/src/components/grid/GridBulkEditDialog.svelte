@@ -485,9 +485,9 @@
                 </div>
               </div>
             </div>
-            <span class="text-[0.6875rem] text-muted-foreground"
-              >{sections.client.apply ? 'Will apply' : 'Skipped'}</span
-            >
+            <span class="text-[0.6875rem] text-muted-foreground">
+              {sections.client.apply ? 'Will apply' : 'Skipped'}
+            </span>
           </div>
           <div class="p-4">
             <GridClientConfigFields
@@ -587,9 +587,9 @@
                 </div>
               </div>
             </div>
-            <span class="text-[0.6875rem] text-muted-foreground"
-              >{sections.rates.apply ? 'Will apply' : 'Skipped'}</span
-            >
+            <span class="text-[0.6875rem] text-muted-foreground">
+              {sections.rates.apply ? 'Will apply' : 'Skipped'}
+            </span>
           </div>
           <div class="p-4">
             <GridClientConfigFields
@@ -628,9 +628,9 @@
                 </div>
               </div>
             </div>
-            <span class="text-[0.6875rem] text-muted-foreground"
-              >{sections.initial.apply ? 'Will apply' : 'Skipped'}</span
-            >
+            <span class="text-[0.6875rem] text-muted-foreground">
+              {sections.initial.apply ? 'Will apply' : 'Skipped'}
+            </span>
           </div>
           <div class="grid gap-3 p-4 md:grid-cols-2">
             <div>
@@ -691,9 +691,9 @@
                 </div>
               </div>
             </div>
-            <span class="text-[0.6875rem] text-muted-foreground"
-              >{sections.timing.apply ? 'Will apply' : 'Skipped'}</span
-            >
+            <span class="text-[0.6875rem] text-muted-foreground">
+              {sections.timing.apply ? 'Will apply' : 'Skipped'}
+            </span>
           </div>
           <div class="p-4">
             <GridClientConfigFields
@@ -735,9 +735,9 @@
                 </div>
               </div>
             </div>
-            <span class="text-[0.6875rem] text-muted-foreground"
-              >{sections.randomization.apply ? 'Will apply' : 'Skipped'}</span
-            >
+            <span class="text-[0.6875rem] text-muted-foreground">
+              {sections.randomization.apply ? 'Will apply' : 'Skipped'}
+            </span>
           </div>
           <div class="p-4">
             <RandomizationSettings
@@ -772,9 +772,9 @@
                 </div>
               </div>
             </div>
-            <span class="text-[0.6875rem] text-muted-foreground"
-              >{sections.progressive.apply ? 'Will apply' : 'Skipped'}</span
-            >
+            <span class="text-[0.6875rem] text-muted-foreground">
+              {sections.progressive.apply ? 'Will apply' : 'Skipped'}
+            </span>
           </div>
           <div class="p-4">
             <ProgressiveRateSettings
@@ -812,9 +812,9 @@
                 </div>
               </div>
             </div>
-            <span class="text-[0.6875rem] text-muted-foreground"
-              >{sections.stopConditions.apply ? 'Will apply' : 'Skipped'}</span
-            >
+            <span class="text-[0.6875rem] text-muted-foreground">
+              {sections.stopConditions.apply ? 'Will apply' : 'Skipped'}
+            </span>
           </div>
           <div class="p-4">
             <StopConditionSettings

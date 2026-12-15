@@ -6,7 +6,7 @@ use crate::{log_debug, log_info, log_trace, log_warn};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{peer_listener::handle_is_connectable, protocol::peer_id_to_array};
 use instant::Instant;
-use rand::Rng;
+use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;

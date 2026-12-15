@@ -87,8 +87,9 @@
         <label
           for="proxy-url"
           class="text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-          >Proxy URL (leave empty to disable)</label
         >
+          Proxy URL (leave empty to disable)
+        </label>
         <input
           id="proxy-url"
           type="url"

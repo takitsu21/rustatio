@@ -233,9 +233,9 @@
                         Primary
                       </span>
                     {:else}
-                      <span class="w-8 flex-shrink-0 text-right tabular-nums text-muted-foreground"
-                        >#{index + 1}</span
-                      >
+                      <span class="w-8 flex-shrink-0 text-right tabular-nums text-muted-foreground">
+                        #{index + 1}
+                      </span>
                     {/if}
                     <code class="min-w-0 flex-1 break-all text-stat-upload">
                       {tracker}

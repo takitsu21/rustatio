@@ -130,9 +130,9 @@
                 <FileText size={14} class="text-muted-foreground shrink-0" />
                 <span class="truncate text-muted-foreground">{entry.name}</span>
                 {#if entry.size != null}
-                  <span class="text-xs text-muted-foreground ml-auto shrink-0"
-                    >{formatBytes(entry.size)}</span
-                  >
+                  <span class="text-xs text-muted-foreground ml-auto shrink-0">
+                    {formatBytes(entry.size)}
+                  </span>
                 {/if}
               </div>
             {/if}

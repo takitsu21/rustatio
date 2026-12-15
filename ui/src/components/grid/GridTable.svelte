@@ -576,9 +576,9 @@
                   <TagBadge {tag} compact />
                 {/each}
                 {#if (instance.tags || []).length > 2}
-                  <span class="text-[0.625rem] text-muted-foreground"
-                    >+{instance.tags.length - 2}</span
-                  >
+                  <span class="text-[0.625rem] text-muted-foreground">
+                    +{instance.tags.length - 2}
+                  </span>
                 {/if}
               </div>
             </td>

@@ -604,9 +604,9 @@
               <div>
                 <div class="mb-1 flex items-center justify-between">
                   <span class="text-[0.6875rem] text-muted-foreground">Seeders</span>
-                  <span class="tabular-nums text-[0.6875rem] font-semibold text-stat-upload"
-                    >{stats.seeders}</span
-                  >
+                  <span class="tabular-nums text-[0.6875rem] font-semibold text-stat-upload">
+                    {stats.seeders}
+                  </span>
                 </div>
                 <div class="h-1 w-full bg-muted">
                   <div
@@ -620,9 +620,9 @@
               <div>
                 <div class="mb-1 flex items-center justify-between">
                   <span class="text-[0.6875rem] text-muted-foreground">Leechers</span>
-                  <span class="tabular-nums text-[0.6875rem] font-semibold text-stat-leecher"
-                    >{stats.leechers}</span
-                  >
+                  <span class="tabular-nums text-[0.6875rem] font-semibold text-stat-leecher">
+                    {stats.leechers}
+                  </span>
                 </div>
                 <div class="h-1 w-full bg-muted">
                   <div

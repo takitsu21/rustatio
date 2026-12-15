@@ -41,8 +41,9 @@
       <div class="flex items-center gap-3 p-2.5">
         <span
           class="whitespace-nowrap text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-          >Duration</span
         >
+          Duration
+        </span>
         <input
           id="progressiveDuration"
           type="range"
@@ -59,9 +60,9 @@
           oninput={() => onchange?.({ progressiveDurationHours: durationHours })}
         />
         <div class="flex min-w-[5ch] items-center gap-1">
-          <span class="text-[0.6875rem] font-semibold tabular-nums text-foreground"
-            >{durationHours}</span
-          >
+          <span class="text-[0.6875rem] font-semibold tabular-nums text-foreground">
+            {durationHours}
+          </span>
           <span class="text-[0.625rem] text-muted-foreground">hrs</span>
         </div>
       </div>

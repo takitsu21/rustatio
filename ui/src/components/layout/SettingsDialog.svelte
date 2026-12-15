@@ -661,9 +661,9 @@
               information for debugging.
             </p>
             <div class="flex items-center gap-4">
-              <label for="logLevel" class="min-w-[3.75rem] text-[0.6875rem] text-muted-foreground"
-                >Level</label
-              >
+              <label for="logLevel" class="min-w-[3.75rem] text-[0.6875rem] text-muted-foreground">
+                Level
+              </label>
               <select
                 id="logLevel"
                 value={logLevel}
@@ -703,8 +703,10 @@
               <div class="flex items-center gap-4">
                 <label
                   for="closeBehavior"
-                  class="min-w-[3.75rem] text-[0.6875rem] text-muted-foreground">On Close</label
+                  class="min-w-[3.75rem] text-[0.6875rem] text-muted-foreground"
                 >
+                  On Close
+                </label>
                 <select
                   id="closeBehavior"
                   value={closeBehavior}
@@ -737,8 +739,10 @@
             <div class="flex items-center gap-4">
               <label
                 for="themeSelect"
-                class="min-w-[3.75rem] text-[0.6875rem] text-muted-foreground">Theme</label
+                class="min-w-[3.75rem] text-[0.6875rem] text-muted-foreground"
               >
+                Theme
+              </label>
               <ThemeSelect
                 id="themeSelect"
                 class="w-56"
@@ -758,8 +762,10 @@
             <div class="flex items-center gap-4">
               <label
                 for="lightThemeSelect"
-                class="min-w-[3.75rem] text-[0.6875rem] text-muted-foreground">Light</label
+                class="min-w-[3.75rem] text-[0.6875rem] text-muted-foreground"
               >
+                Light
+              </label>
               <ThemeSelect
                 id="lightThemeSelect"
                 class="w-56"
@@ -772,8 +778,10 @@
             <div class="mt-2 flex items-center gap-4">
               <label
                 for="darkThemeSelect"
-                class="min-w-[3.75rem] text-[0.6875rem] text-muted-foreground">Dark</label
+                class="min-w-[3.75rem] text-[0.6875rem] text-muted-foreground"
               >
+                Dark
+              </label>
               <ThemeSelect
                 id="darkThemeSelect"
                 class="w-56"
@@ -883,8 +891,9 @@
                 {/each}
               </select>
 
-              <label for="proxyHost" class="ml-1 text-[0.6875rem] text-muted-foreground">Host</label
-              >
+              <label for="proxyHost" class="ml-1 text-[0.6875rem] text-muted-foreground">
+                Host
+              </label>
               <input
                 id="proxyHost"
                 type="text"
@@ -933,9 +942,9 @@
 
               <div class="space-y-1.5">
                 <div class="flex items-center gap-2">
-                  <label for="proxyUsername" class="w-20 text-[0.6875rem] text-muted-foreground"
-                    >Username</label
-                  >
+                  <label for="proxyUsername" class="w-20 text-[0.6875rem] text-muted-foreground">
+                    Username
+                  </label>
                   <input
                     id="proxyUsername"
                     type="text"
@@ -945,9 +954,9 @@
                   />
                 </div>
                 <div class="flex items-center gap-2">
-                  <label for="proxyPassword" class="w-20 text-[0.6875rem] text-muted-foreground"
-                    >Password</label
-                  >
+                  <label for="proxyPassword" class="w-20 text-[0.6875rem] text-muted-foreground">
+                    Password
+                  </label>
                   <input
                     id="proxyPassword"
                     type="password"
@@ -1070,57 +1079,57 @@
 
                   <!-- Settings preview -->
                   <div class="flex flex-wrap gap-2 text-xs mb-2">
-                    <span class="px-2 py-1 bg-muted rounded"
-                      >↑ {preset.settings.uploadRate} KB/s</span
-                    >
-                    <span class="px-2 py-1 bg-muted rounded"
-                      >↓ {preset.settings.downloadRate} KB/s</span
-                    >
+                    <span class="px-2 py-1 bg-muted rounded">
+                      ↑ {preset.settings.uploadRate} KB/s
+                    </span>
+                    <span class="px-2 py-1 bg-muted rounded">
+                      ↓ {preset.settings.downloadRate} KB/s
+                    </span>
                     {#if preset.settings.randomizeRates}
-                      <span class="px-2 py-1 bg-muted rounded"
-                        >±{preset.settings.randomRangePercent}%</span
-                      >
+                      <span class="px-2 py-1 bg-muted rounded">
+                        ±{preset.settings.randomRangePercent}%
+                      </span>
                     {/if}
                     {#if preset.settings.progressiveRatesEnabled}
-                      <span class="px-2 py-1 bg-stat-upload/20 text-stat-upload rounded"
-                        >Progressive</span
-                      >
+                      <span class="px-2 py-1 bg-stat-upload/20 text-stat-upload rounded">
+                        Progressive
+                      </span>
                     {/if}
                     {#if preset.settings.selectedClient}
-                      <span class="px-2 py-1 bg-purple-500/20 text-purple-500 rounded capitalize"
-                        >{preset.settings.selectedClient}</span
-                      >
+                      <span class="px-2 py-1 bg-purple-500/20 text-purple-500 rounded capitalize">
+                        {preset.settings.selectedClient}
+                      </span>
                     {/if}
                     <!-- Stop conditions -->
                     {#if preset.settings.stopAtRatioEnabled}
-                      <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded"
-                        >Stop @ {preset.settings.stopAtRatio}x</span
-                      >
+                      <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded">
+                        Stop @ {preset.settings.stopAtRatio}x
+                      </span>
                     {/if}
                     {#if preset.settings.stopAtUploadedEnabled}
-                      <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded"
-                        >Stop @ {preset.settings.stopAtUploadedGB} GB ↑</span
-                      >
+                      <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded">
+                        Stop @ {preset.settings.stopAtUploadedGB} GB ↑
+                      </span>
                     {/if}
                     {#if preset.settings.stopAtDownloadedEnabled}
-                      <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded"
-                        >Stop @ {preset.settings.stopAtDownloadedGB} GB ↓</span
-                      >
+                      <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded">
+                        Stop @ {preset.settings.stopAtDownloadedGB} GB ↓
+                      </span>
                     {/if}
                     {#if preset.settings.stopAtSeedTimeEnabled}
-                      <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded"
-                        >Stop @ {preset.settings.stopAtSeedTimeHours}h</span
-                      >
+                      <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded">
+                        Stop @ {preset.settings.stopAtSeedTimeHours}h
+                      </span>
                     {/if}
                     {#if preset.settings.idleWhenNoLeechers}
-                      <span class="px-2 py-1 bg-purple-500/20 text-purple-500 rounded"
-                        >Idle: No Leechers</span
-                      >
+                      <span class="px-2 py-1 bg-purple-500/20 text-purple-500 rounded">
+                        Idle: No Leechers
+                      </span>
                     {/if}
                     {#if preset.settings.idleWhenNoSeeders}
-                      <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded"
-                        >Idle: No Seeders</span
-                      >
+                      <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded">
+                        Idle: No Seeders
+                      </span>
                     {/if}
                   </div>
 
@@ -1212,57 +1221,57 @@
 
                     <!-- Settings preview -->
                     <div class="flex flex-wrap gap-2 text-xs">
-                      <span class="px-2 py-1 bg-muted rounded"
-                        >↑ {preset.settings.uploadRate} KB/s</span
-                      >
-                      <span class="px-2 py-1 bg-muted rounded"
-                        >↓ {preset.settings.downloadRate} KB/s</span
-                      >
+                      <span class="px-2 py-1 bg-muted rounded">
+                        ↑ {preset.settings.uploadRate} KB/s
+                      </span>
+                      <span class="px-2 py-1 bg-muted rounded">
+                        ↓ {preset.settings.downloadRate} KB/s
+                      </span>
                       {#if preset.settings.randomizeRates}
-                        <span class="px-2 py-1 bg-muted rounded"
-                          >±{preset.settings.randomRangePercent}%</span
-                        >
+                        <span class="px-2 py-1 bg-muted rounded">
+                          ±{preset.settings.randomRangePercent}%
+                        </span>
                       {/if}
                       {#if preset.settings.progressiveRatesEnabled}
-                        <span class="px-2 py-1 bg-stat-upload/20 text-stat-upload rounded"
-                          >Progressive</span
-                        >
+                        <span class="px-2 py-1 bg-stat-upload/20 text-stat-upload rounded">
+                          Progressive
+                        </span>
                       {/if}
                       {#if preset.settings.selectedClient}
-                        <span class="px-2 py-1 bg-purple-500/20 text-purple-500 rounded capitalize"
-                          >{preset.settings.selectedClient}</span
-                        >
+                        <span class="px-2 py-1 bg-purple-500/20 text-purple-500 rounded capitalize">
+                          {preset.settings.selectedClient}
+                        </span>
                       {/if}
                       <!-- Stop conditions -->
                       {#if preset.settings.stopAtRatioEnabled}
-                        <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded"
-                          >Stop @ {preset.settings.stopAtRatio}x</span
-                        >
+                        <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded">
+                          Stop @ {preset.settings.stopAtRatio}x
+                        </span>
                       {/if}
                       {#if preset.settings.stopAtUploadedEnabled}
-                        <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded"
-                          >Stop @ {preset.settings.stopAtUploadedGB} GB ↑</span
-                        >
+                        <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded">
+                          Stop @ {preset.settings.stopAtUploadedGB} GB ↑
+                        </span>
                       {/if}
                       {#if preset.settings.stopAtDownloadedEnabled}
-                        <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded"
-                          >Stop @ {preset.settings.stopAtDownloadedGB} GB ↓</span
-                        >
+                        <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded">
+                          Stop @ {preset.settings.stopAtDownloadedGB} GB ↓
+                        </span>
                       {/if}
                       {#if preset.settings.stopAtSeedTimeEnabled}
-                        <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded"
-                          >Stop @ {preset.settings.stopAtSeedTimeHours}h</span
-                        >
+                        <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded">
+                          Stop @ {preset.settings.stopAtSeedTimeHours}h
+                        </span>
                       {/if}
                       {#if preset.settings.idleWhenNoLeechers}
-                        <span class="px-2 py-1 bg-purple-500/20 text-purple-500 rounded"
-                          >Idle: No Leechers</span
-                        >
+                        <span class="px-2 py-1 bg-purple-500/20 text-purple-500 rounded">
+                          Idle: No Leechers
+                        </span>
                       {/if}
                       {#if preset.settings.idleWhenNoSeeders}
-                        <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded"
-                          >Idle: No Seeders</span
-                        >
+                        <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded">
+                          Idle: No Seeders
+                        </span>
                       {/if}
                     </div>
                   </div>

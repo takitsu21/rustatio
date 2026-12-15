@@ -110,8 +110,9 @@
       <div class="flex h-9 shrink-0 items-center gap-2 border-b border-border px-2.5">
         <span
           class="flex-1 text-[0.625rem] font-semibold uppercase tracking-[0.16em] text-muted-foreground"
-          >Filters</span
         >
+          Filters
+        </span>
         {#if activeFiltersCount > 0}
           <button
             class="text-[0.625rem] text-primary transition-colors hover:text-primary/80 cursor-pointer"
@@ -165,9 +166,9 @@
                     {/if}
                   </span>
                   <span class="flex-1 truncate text-left">{option.label}</span>
-                  <span class="tabular-nums text-[0.625rem] text-muted-foreground"
-                    >{entry.count}</span
-                  >
+                  <span class="tabular-nums text-[0.625rem] text-muted-foreground">
+                    {entry.count}
+                  </span>
                 </button>
               {/each}
             {/if}
@@ -229,9 +230,9 @@
                         <TagBadge tag={entry.label} compact />
                       {/if}
                     </div>
-                    <span class="tabular-nums text-[0.625rem] text-muted-foreground"
-                      >{entry.count}</span
-                    >
+                    <span class="tabular-nums text-[0.625rem] text-muted-foreground">
+                      {entry.count}
+                    </span>
                   </label>
                 {/each}
               {/if}
@@ -295,9 +296,9 @@
                       initial={entry.initial}
                     />
                     <span class="min-w-0 flex-1 truncate text-left">{entry.label}</span>
-                    <span class="tabular-nums text-[0.625rem] text-muted-foreground"
-                      >{entry.count}</span
-                    >
+                    <span class="tabular-nums text-[0.625rem] text-muted-foreground">
+                      {entry.count}
+                    </span>
                   </label>
                 {/each}
               {/if}

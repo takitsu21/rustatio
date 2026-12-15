@@ -52,16 +52,13 @@ export default defineConfig({
 
   build: {
     target: 'esnext', // Required for top-level await in WASM
-    minify: 'esbuild',
     sourcemap: false,
     chunkSizeWarningLimit: 1500,
 
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks(id) {
-          if (id.includes('echarts') || id.includes('zrender')) {
-            return 'echarts';
-          }
+        codeSplitting: {
+          groups: [{ name: 'echarts', test: /echarts|zrender/ }],
         },
       },
     },

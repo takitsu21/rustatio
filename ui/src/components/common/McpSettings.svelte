@@ -341,9 +341,9 @@
                   <div>
                     <p class="text-foreground">
                       {client.name || client.userAgent || 'Unknown client'}
-                      {#if client.version}<span class="text-muted-foreground"
-                          >v{client.version}</span
-                        >{/if}
+                      {#if client.version}<span class="text-muted-foreground">
+                          v{client.version}
+                        </span>{/if}
                     </p>
                     <p class="text-[0.625rem] text-muted-foreground">
                       {active

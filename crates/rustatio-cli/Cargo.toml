@@ -22,9 +22,9 @@ clap_complete = "4.5"
 tokio = { version = "1.48", features = ["full", "signal"] }
 
 # TUI
-ratatui = "0.29"
-crossterm = "0.28"
-comfy-table = "7.1"
+ratatui = "0.30"
+crossterm = "0.29"
+comfy-table = "8"
 
 # JSON serialization
 serde = { version = "1.0", features = ["derive"] }

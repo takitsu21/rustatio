@@ -194,9 +194,9 @@
             />
           </div>
           <p class="mt-1.5 text-[0.625rem] text-muted-foreground">
-            This is the <code class="border border-border bg-muted px-1 py-px text-foreground"
-              >AUTH_TOKEN</code
-            > environment variable set on the server.
+            This is the <code class="border border-border bg-muted px-1 py-px text-foreground">
+              AUTH_TOKEN
+            </code> environment variable set on the server.
           </p>
         </div>
 

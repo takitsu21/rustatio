@@ -37,15 +37,16 @@
     {#if isLeeching}
       <div>
         <div class="mb-1 flex flex-wrap items-center gap-2">
-          <span class="flex-1 text-[0.6875rem] font-medium text-stat-leecher">Torrent download</span
-          >
-          <span class="tabular-nums text-[0.625rem] text-muted-foreground"
-            >{formatBytes(torrentDownloaded)} / {formatBytes(torrentSize)}</span
-          >
+          <span class="flex-1 text-[0.6875rem] font-medium text-stat-leecher">
+            Torrent download
+          </span>
+          <span class="tabular-nums text-[0.625rem] text-muted-foreground">
+            {formatBytes(torrentDownloaded)} / {formatBytes(torrentSize)}
+          </span>
           {#if stats.eta_download_completion}
-            <span class="tabular-nums text-[0.625rem] italic text-muted-foreground"
-              >ETA {formatDuration(stats.eta_download_completion.secs)}</span
-            >
+            <span class="tabular-nums text-[0.625rem] italic text-muted-foreground">
+              ETA {formatDuration(stats.eta_download_completion.secs)}
+            </span>
           {/if}
         </div>
         <div class="flex items-center gap-2">
@@ -55,9 +56,9 @@
               style="width: {torrentCompletion}%"
             ></div>
           </div>
-          <span class="w-9 shrink-0 text-right tabular-nums text-[0.625rem] text-foreground"
-            >{torrentCompletion.toFixed(0)}%</span
-          >
+          <span class="w-9 shrink-0 text-right tabular-nums text-[0.625rem] text-foreground">
+            {torrentCompletion.toFixed(0)}%
+          </span>
         </div>
         {#if torrentCompletion >= 100}
           <p class="mt-1 text-[0.625rem] text-stat-upload">Download complete — now seeding</p>
@@ -69,13 +70,13 @@
       <div>
         <div class="mb-1 flex flex-wrap items-center gap-2">
           <span class="flex-1 text-[0.6875rem] font-medium text-foreground">Ratio</span>
-          <span class="tabular-nums text-[0.625rem] text-muted-foreground"
-            >{(stats.ratio ?? 0).toFixed(2)} / {stopAtRatio}</span
-          >
+          <span class="tabular-nums text-[0.625rem] text-muted-foreground">
+            {(stats.ratio ?? 0).toFixed(2)} / {stopAtRatio}
+          </span>
           {#if stats.eta_ratio}
-            <span class="tabular-nums text-[0.625rem] italic text-muted-foreground"
-              >ETA {formatDuration(stats.eta_ratio.secs)}</span
-            >
+            <span class="tabular-nums text-[0.625rem] italic text-muted-foreground">
+              ETA {formatDuration(stats.eta_ratio.secs)}
+            </span>
           {/if}
         </div>
         <div class="flex items-center gap-2">
@@ -85,9 +86,9 @@
               style="width: {stats.ratio_progress}%"
             ></div>
           </div>
-          <span class="w-9 shrink-0 text-right tabular-nums text-[0.625rem] text-foreground"
-            >{(stats.ratio_progress ?? 0).toFixed(0)}%</span
-          >
+          <span class="w-9 shrink-0 text-right tabular-nums text-[0.625rem] text-foreground">
+            {(stats.ratio_progress ?? 0).toFixed(0)}%
+          </span>
         </div>
       </div>
     {/if}
@@ -96,13 +97,13 @@
       <div>
         <div class="mb-1 flex flex-wrap items-center gap-2">
           <span class="flex-1 text-[0.6875rem] font-medium text-foreground">Uploaded ↑</span>
-          <span class="tabular-nums text-[0.625rem] text-muted-foreground"
-            >{formatBytes(stats.session_uploaded)} / {stopAtUploadedGB} GB</span
-          >
+          <span class="tabular-nums text-[0.625rem] text-muted-foreground">
+            {formatBytes(stats.session_uploaded)} / {stopAtUploadedGB} GB
+          </span>
           {#if stats.eta_uploaded}
-            <span class="tabular-nums text-[0.625rem] italic text-muted-foreground"
-              >ETA {formatDuration(stats.eta_uploaded.secs)}</span
-            >
+            <span class="tabular-nums text-[0.625rem] italic text-muted-foreground">
+              ETA {formatDuration(stats.eta_uploaded.secs)}
+            </span>
           {/if}
         </div>
         <div class="flex items-center gap-2">
@@ -112,9 +113,9 @@
               style="width: {stats.upload_progress}%"
             ></div>
           </div>
-          <span class="w-9 shrink-0 text-right tabular-nums text-[0.625rem] text-foreground"
-            >{(stats.upload_progress ?? 0).toFixed(0)}%</span
-          >
+          <span class="w-9 shrink-0 text-right tabular-nums text-[0.625rem] text-foreground">
+            {(stats.upload_progress ?? 0).toFixed(0)}%
+          </span>
         </div>
       </div>
     {/if}
@@ -123,9 +124,9 @@
       <div>
         <div class="mb-1 flex flex-wrap items-center gap-2">
           <span class="flex-1 text-[0.6875rem] font-medium text-foreground">Downloaded ↓</span>
-          <span class="tabular-nums text-[0.625rem] text-muted-foreground"
-            >{formatBytes(stats.session_downloaded)} / {stopAtDownloadedGB} GB</span
-          >
+          <span class="tabular-nums text-[0.625rem] text-muted-foreground">
+            {formatBytes(stats.session_downloaded)} / {stopAtDownloadedGB} GB
+          </span>
         </div>
         <div class="flex items-center gap-2">
           <div class="h-1.5 min-w-0 flex-1 bg-muted">
@@ -134,9 +135,9 @@
               style="width: {stats.download_progress}%"
             ></div>
           </div>
-          <span class="w-9 shrink-0 text-right tabular-nums text-[0.625rem] text-foreground"
-            >{(stats.download_progress ?? 0).toFixed(0)}%</span
-          >
+          <span class="w-9 shrink-0 text-right tabular-nums text-[0.625rem] text-foreground">
+            {(stats.download_progress ?? 0).toFixed(0)}%
+          </span>
         </div>
       </div>
     {/if}
@@ -145,13 +146,13 @@
       <div>
         <div class="mb-1 flex flex-wrap items-center gap-2">
           <span class="flex-1 text-[0.6875rem] font-medium text-foreground">Seed time</span>
-          <span class="tabular-nums text-[0.625rem] text-muted-foreground"
-            >{formatDuration(stats.elapsed_time?.secs || 0)} / {stopAtSeedTimeHours}h</span
-          >
+          <span class="tabular-nums text-[0.625rem] text-muted-foreground">
+            {formatDuration(stats.elapsed_time?.secs || 0)} / {stopAtSeedTimeHours}h
+          </span>
           {#if stats.eta_seed_time}
-            <span class="tabular-nums text-[0.625rem] italic text-muted-foreground"
-              >ETA {formatDuration(stats.eta_seed_time.secs)}</span
-            >
+            <span class="tabular-nums text-[0.625rem] italic text-muted-foreground">
+              ETA {formatDuration(stats.eta_seed_time.secs)}
+            </span>
           {/if}
         </div>
         <div class="flex items-center gap-2">
@@ -161,9 +162,9 @@
               style="width: {stats.seed_time_progress}%"
             ></div>
           </div>
-          <span class="w-9 shrink-0 text-right tabular-nums text-[0.625rem] text-foreground"
-            >{(stats.seed_time_progress ?? 0).toFixed(0)}%</span
-          >
+          <span class="w-9 shrink-0 text-right tabular-nums text-[0.625rem] text-foreground">
+            {(stats.seed_time_progress ?? 0).toFixed(0)}%
+          </span>
         </div>
       </div>
     {/if}

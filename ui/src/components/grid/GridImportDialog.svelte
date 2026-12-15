@@ -848,9 +848,9 @@
               </p>
             {:else if vpnPortSyncVisible && !vpnPortSyncEnabled}
               <p class="mt-1 text-[0.6875rem] text-amber-400">
-                VPN sync is disabled on the server. Set <span class="font-mono"
-                  >VPN_PORT_SYNC=on</span
-                >
+                VPN sync is disabled on the server. Set <span class="font-mono">
+                  VPN_PORT_SYNC=on
+                </span>
                 and restart Rustatio.
               </p>
             {:else if vpnPortSyncVisible && networkStatusUnavailable}
@@ -866,9 +866,9 @@
               </div>
             {:else if vpnPortSyncVisible && useSyncedPort && !currentForwardedPort}
               <p class="mt-1 text-[0.6875rem] text-amber-400">
-                Waiting for a forwarded port from Gluetun. Make sure <span class="font-mono"
-                  >VPN_PORT_FORWARDING=on</span
-                >
+                Waiting for a forwarded port from Gluetun. Make sure <span class="font-mono">
+                  VPN_PORT_FORWARDING=on
+                </span>
                 is enabled and the VPN provider supports it.
               </p>
             {:else if vpnPortSyncVisible && useSyncedPort && currentForwardedPort}

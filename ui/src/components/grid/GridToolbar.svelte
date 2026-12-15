@@ -222,8 +222,10 @@
             gridActions.selectByTag(tag);
             selectMenuOpen = false;
             overflowOpen = false;
-          }}>{tag}</button
+          }}
         >
+          {tag}
+        </button>
       {/each}
     </div>
   {/if}
@@ -415,22 +417,28 @@
               onclick={() => {
                 gridActions.selectAll();
                 selectMenuOpen = false;
-              }}>Select all</button
+              }}
             >
+              Select all
+            </button>
             <button
               class={menuItemClass}
               onclick={() => {
                 gridActions.deselectAll();
                 selectMenuOpen = false;
-              }}>Deselect all</button
+              }}
             >
+              Deselect all
+            </button>
             <button
               class={menuItemClass}
               onclick={() => {
                 gridActions.invertSelection();
                 selectMenuOpen = false;
-              }}>Invert selection</button
+              }}
             >
+              Invert selection
+            </button>
 
             <div class="mx-2 my-1 h-px bg-border"></div>
 
@@ -439,22 +447,28 @@
               onclick={() => {
                 gridActions.selectByState('running');
                 selectMenuOpen = false;
-              }}>All running</button
+              }}
             >
+              All running
+            </button>
             <button
               class={menuItemClass}
               onclick={() => {
                 gridActions.selectByState('stopped');
                 selectMenuOpen = false;
-              }}>All stopped</button
+              }}
             >
+              All stopped
+            </button>
             <button
               class={menuItemClass}
               onclick={() => {
                 gridActions.selectByState('paused');
                 selectMenuOpen = false;
-              }}>All paused</button
+              }}
             >
+              All paused
+            </button>
 
             {@render tagSelection()}
           </div>
@@ -517,23 +531,24 @@
           <div class="px-2.5 py-1 text-[0.625rem] uppercase tracking-wider text-muted-foreground">
             Select
           </div>
-          <button class={menuItemClass} onclick={() => runOverflow('select-all')}>Select all</button
-          >
-          <button class={menuItemClass} onclick={() => runOverflow('deselect-all')}
-            >Deselect all</button
-          >
-          <button class={menuItemClass} onclick={() => runOverflow('invert')}
-            >Invert selection</button
-          >
-          <button class={menuItemClass} onclick={() => runOverflow('select-running')}
-            >All running</button
-          >
-          <button class={menuItemClass} onclick={() => runOverflow('select-stopped')}
-            >All stopped</button
-          >
-          <button class={menuItemClass} onclick={() => runOverflow('select-paused')}
-            >All paused</button
-          >
+          <button class={menuItemClass} onclick={() => runOverflow('select-all')}>
+            Select all
+          </button>
+          <button class={menuItemClass} onclick={() => runOverflow('deselect-all')}>
+            Deselect all
+          </button>
+          <button class={menuItemClass} onclick={() => runOverflow('invert')}>
+            Invert selection
+          </button>
+          <button class={menuItemClass} onclick={() => runOverflow('select-running')}>
+            All running
+          </button>
+          <button class={menuItemClass} onclick={() => runOverflow('select-stopped')}>
+            All stopped
+          </button>
+          <button class={menuItemClass} onclick={() => runOverflow('select-paused')}>
+            All paused
+          </button>
           {@render tagSelection()}
         </div>
       {/if}
