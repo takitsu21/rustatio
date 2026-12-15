@@ -1,0 +1,4 @@
+# Remove once actionlint recognizes GitHub's hosted Ubuntu 26.04 runner.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
