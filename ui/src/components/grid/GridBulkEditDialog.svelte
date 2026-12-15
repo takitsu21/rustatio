@@ -78,6 +78,10 @@
 
   let selectedCount = $derived(selectedIds.length);
   let allPresets = $derived([...builtInPresets, ...normalizePresets(customPresets)]);
+  let presetOptions = $derived([
+    { value: '', label: 'No preset' },
+    ...allPresets.map(preset => ({ value: preset.id, label: preset.name })),
+  ]);
   let networkStatusUnavailable = $derived(networkStatusError === 'unavailable');
   let vpnPortSyncBlocked = $derived(
     !networkStatusConfigured || !vpnPortSyncEnabled || networkStatusUnavailable
@@ -335,8 +339,7 @@
     }
   }
 
-  function handlePresetChange(event) {
-    const presetId = event.target.value;
+  function handlePresetChange(presetId) {
     selectedPresetId = presetId;
     if (!presetId) {
       return;
@@ -451,12 +454,13 @@
       {:else if hydratedInstances.length > 0}
         <div class="rounded-lg border border-border bg-muted/20 p-4 space-y-2">
           <Label for="bulk-preset" class="text-sm font-medium">Preset</Label>
-          <Select id="bulk-preset" value={selectedPresetId} onchange={handlePresetChange}>
-            <option value="">No preset</option>
-            {#each allPresets as preset (preset.id)}
-              <option value={preset.id}>{preset.name}</option>
-            {/each}
-          </Select>
+          <Select
+            id="bulk-preset"
+            label="Preset"
+            value={selectedPresetId}
+            options={presetOptions}
+            onchange={handlePresetChange}
+          />
           <p class="text-xs text-muted-foreground">
             Presets enable and fill the sections they define. Tags stay in the separate tag action.
           </p>
