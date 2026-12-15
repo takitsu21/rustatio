@@ -1,6 +1,7 @@
 //! MCP environment configuration.
 
 use crate::api::middleware;
+use crate::util::env::env_bool;
 use std::time::Instant;
 
 /// Runtime options for the MCP endpoint.
@@ -16,9 +17,7 @@ pub struct McpConfig {
 /// authentication token. A token is mandatory because `/mcp` is reachable over
 /// the network and exposes control operations.
 pub fn config() -> Option<McpConfig> {
-    let enabled = std::env::var("MCP_ENABLED")
-        .is_ok_and(|value| value.eq_ignore_ascii_case("true") || value == "1");
-    if !enabled {
+    if !env_bool("MCP_ENABLED", false) {
         return None;
     }
 
@@ -29,8 +28,7 @@ pub fn config() -> Option<McpConfig> {
         return None;
     }
 
-    let read_only = std::env::var("MCP_READ_ONLY")
-        .is_ok_and(|value| value.eq_ignore_ascii_case("true") || value == "1");
+    let read_only = env_bool("MCP_READ_ONLY", false);
     tracing::info!("MCP endpoint enabled at /mcp (read_only={})", read_only);
 
     Some(McpConfig { read_only, started_at: Instant::now() })

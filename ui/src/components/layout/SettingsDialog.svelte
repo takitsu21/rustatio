@@ -42,19 +42,9 @@
   import ThemeSelect from '../common/ThemeSelect.svelte';
   import { ZOOM_MAX, ZOOM_MIN, zoomPercent } from '$lib/core/zoom.js';
   import { getZoom, resetZoom, zoomIn, zoomOut } from '$lib/core/zoomStore.svelte.js';
-  import {
-    Settings,
-    X,
-    Check,
-    Trash2,
-    Download,
-    Upload,
-    Save,
-    Monitor,
-    ZoomIn,
-    ZoomOut,
-  } from '@lucide/svelte';
-  import PresetIcon from '../config/PresetIcon.svelte';
+  import { Settings, X, Download, Upload, Save, Monitor, ZoomIn, ZoomOut } from '@lucide/svelte';
+  import PresetCard from '../config/PresetCard.svelte';
+  import PresetFormDialog from '../config/PresetFormDialog.svelte';
   import McpSettings from '../common/McpSettings.svelte';
 
   const LOG_LEVEL_OPTIONS = [
@@ -1032,128 +1022,14 @@
             </h3>
             <div class="space-y-3">
               {#each builtInPresets as preset (preset.id)}
-                <div
-                  class="border border-border p-3 transition-colors hover:border-primary/40 {preset.recommended
-                    ? 'ring-1 ring-primary/30'
-                    : ''}"
-                >
-                  <!-- Header row with title and action button -->
-                  <div class="flex items-start justify-between gap-3 mb-2">
-                    <div class="flex items-center gap-2 flex-wrap flex-1 min-w-0">
-                      <PresetIcon icon={preset.icon} size={20} class="flex-shrink-0 text-primary" />
-                      <h3 class="font-semibold text-foreground">{preset.name}</h3>
-                      {#if preset.recommended}
-                        <span
-                          class="border border-primary/40 bg-primary/10 px-1.5 py-px text-[0.5625rem] font-semibold uppercase tracking-wider text-primary"
-                        >
-                          Recommended
-                        </span>
-                      {/if}
-                    </div>
-                    <!-- Action buttons in header -->
-                    <div class="flex items-center gap-1 flex-shrink-0">
-                      {#if appliedPresetId === preset.id}
-                        <span
-                          class="inline-flex items-center gap-1 border border-stat-upload/40 bg-stat-upload/10 px-1.5 py-0.5 text-[0.625rem] font-semibold text-stat-upload"
-                        >
-                          <Check size={14} strokeWidth={2.5} />
-                          Applied
-                        </span>
-                      {:else}
-                        <Button size="sm" onclick={() => applyPreset(preset)}>Apply</Button>
-                      {/if}
-                      {#if defaultPresetId === preset.id}
-                        <button
-                          onclick={() => clearDefault()}
-                          class="ml-1 cursor-pointer border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[0.625rem] font-medium text-primary transition-colors hover:bg-primary/20"
-                          title="Click to clear default"
-                        >
-                          ★ Default
-                        </button>
-                      {:else}
-                        <button
-                          onclick={() => setAsDefault(preset)}
-                          class="ml-1 cursor-pointer border border-border px-1.5 py-0.5 text-[0.625rem] font-medium transition-colors hover:bg-muted"
-                          title="Set as default for new instances"
-                        >
-                          Set Default
-                        </button>
-                      {/if}
-                    </div>
-                  </div>
-
-                  <p class="mb-2 text-[0.6875rem] text-muted-foreground">{preset.description}</p>
-
-                  <!-- Settings preview -->
-                  <div class="flex flex-wrap gap-2 text-xs mb-2">
-                    <span class="px-2 py-1 bg-muted rounded">
-                      ↑ {preset.settings.uploadRate} KB/s
-                    </span>
-                    <span class="px-2 py-1 bg-muted rounded">
-                      ↓ {preset.settings.downloadRate} KB/s
-                    </span>
-                    {#if preset.settings.randomizeRates}
-                      <span class="px-2 py-1 bg-muted rounded">
-                        ±{preset.settings.randomRangePercent}%
-                      </span>
-                    {/if}
-                    {#if preset.settings.progressiveRatesEnabled}
-                      <span class="px-2 py-1 bg-stat-upload/20 text-stat-upload rounded">
-                        Progressive
-                      </span>
-                    {/if}
-                    {#if preset.settings.selectedClient}
-                      <span class="px-2 py-1 bg-purple-500/20 text-purple-500 rounded capitalize">
-                        {preset.settings.selectedClient}
-                      </span>
-                    {/if}
-                    <!-- Stop conditions -->
-                    {#if preset.settings.stopAtRatioEnabled}
-                      <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded">
-                        Stop @ {preset.settings.stopAtRatio}x
-                      </span>
-                    {/if}
-                    {#if preset.settings.stopAtUploadedEnabled}
-                      <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded">
-                        Stop @ {preset.settings.stopAtUploadedGB} GB ↑
-                      </span>
-                    {/if}
-                    {#if preset.settings.stopAtDownloadedEnabled}
-                      <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded">
-                        Stop @ {preset.settings.stopAtDownloadedGB} GB ↓
-                      </span>
-                    {/if}
-                    {#if preset.settings.stopAtSeedTimeEnabled}
-                      <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded">
-                        Stop @ {preset.settings.stopAtSeedTimeHours}h
-                      </span>
-                    {/if}
-                    {#if preset.settings.idleWhenNoLeechers}
-                      <span class="px-2 py-1 bg-purple-500/20 text-purple-500 rounded">
-                        Idle: No Leechers
-                      </span>
-                    {/if}
-                    {#if preset.settings.idleWhenNoSeeders}
-                      <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded">
-                        Idle: No Seeders
-                      </span>
-                    {/if}
-                  </div>
-
-                  <!-- Tips -->
-                  <details class="text-xs">
-                    <summary
-                      class="cursor-pointer text-muted-foreground hover:text-foreground transition-colors"
-                    >
-                      Why these settings?
-                    </summary>
-                    <ul class="mt-2 space-y-1 text-muted-foreground pl-4">
-                      {#each preset.tips as tip, tipIndex (tipIndex)}
-                        <li class="list-disc">{tip}</li>
-                      {/each}
-                    </ul>
-                  </details>
-                </div>
+                <PresetCard
+                  {preset}
+                  applied={appliedPresetId === preset.id}
+                  isDefault={defaultPresetId === preset.id}
+                  onApply={() => applyPreset(preset)}
+                  onSetDefault={() => setAsDefault(preset)}
+                  onClearDefault={clearDefault}
+                />
               {/each}
             </div>
           </div>
@@ -1169,119 +1045,16 @@
             {#if customPresets.length > 0}
               <div class="space-y-3 mb-4">
                 {#each customPresets as preset (preset.id)}
-                  <div class="border border-border p-3 transition-colors hover:border-primary/40">
-                    <!-- Header row with title and action buttons -->
-                    <div class="flex items-start justify-between gap-3 mb-2">
-                      <div class="flex items-center gap-2 flex-wrap flex-1 min-w-0">
-                        <PresetIcon
-                          icon={preset.icon}
-                          size={20}
-                          class="flex-shrink-0 text-primary"
-                        />
-                        <h3 class="font-semibold text-foreground">{preset.name}</h3>
-                        <span
-                          class="border border-border bg-muted px-1.5 py-px text-[0.5625rem] uppercase tracking-wider text-muted-foreground"
-                        >
-                          Custom
-                        </span>
-                      </div>
-                      <!-- Action buttons in header -->
-                      <div class="flex items-center gap-1 flex-shrink-0">
-                        {#if appliedPresetId === preset.id}
-                          <span
-                            class="inline-flex items-center gap-1 border border-stat-upload/40 bg-stat-upload/10 px-1.5 py-0.5 text-[0.625rem] font-semibold text-stat-upload"
-                          >
-                            <Check size={14} strokeWidth={2.5} />
-                            Applied
-                          </span>
-                        {:else}
-                          <Button size="sm" onclick={() => applyPreset(preset)}>Apply</Button>
-                        {/if}
-                        {#if defaultPresetId === preset.id}
-                          <button
-                            onclick={() => clearDefault()}
-                            class="cursor-pointer border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[0.625rem] font-medium text-primary transition-colors hover:bg-primary/20"
-                            title="Click to clear default"
-                          >
-                            ★ Default
-                          </button>
-                        {:else}
-                          <button
-                            onclick={() => setAsDefault(preset)}
-                            class="cursor-pointer border border-border px-1.5 py-0.5 text-[0.625rem] font-medium transition-colors hover:bg-muted"
-                            title="Set as default for new instances"
-                          >
-                            Set Default
-                          </button>
-                        {/if}
-                        <button
-                          onclick={() => deleteCustomPreset(preset.id)}
-                          class="p-2 rounded hover:bg-stat-leecher/10 text-muted-foreground hover:text-stat-leecher transition-colors"
-                          aria-label="Delete preset"
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      </div>
-                    </div>
-
-                    <p class="mb-2 text-[0.6875rem] text-muted-foreground">{preset.description}</p>
-
-                    <!-- Settings preview -->
-                    <div class="flex flex-wrap gap-2 text-xs">
-                      <span class="px-2 py-1 bg-muted rounded">
-                        ↑ {preset.settings.uploadRate} KB/s
-                      </span>
-                      <span class="px-2 py-1 bg-muted rounded">
-                        ↓ {preset.settings.downloadRate} KB/s
-                      </span>
-                      {#if preset.settings.randomizeRates}
-                        <span class="px-2 py-1 bg-muted rounded">
-                          ±{preset.settings.randomRangePercent}%
-                        </span>
-                      {/if}
-                      {#if preset.settings.progressiveRatesEnabled}
-                        <span class="px-2 py-1 bg-stat-upload/20 text-stat-upload rounded">
-                          Progressive
-                        </span>
-                      {/if}
-                      {#if preset.settings.selectedClient}
-                        <span class="px-2 py-1 bg-purple-500/20 text-purple-500 rounded capitalize">
-                          {preset.settings.selectedClient}
-                        </span>
-                      {/if}
-                      <!-- Stop conditions -->
-                      {#if preset.settings.stopAtRatioEnabled}
-                        <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded">
-                          Stop @ {preset.settings.stopAtRatio}x
-                        </span>
-                      {/if}
-                      {#if preset.settings.stopAtUploadedEnabled}
-                        <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded">
-                          Stop @ {preset.settings.stopAtUploadedGB} GB ↑
-                        </span>
-                      {/if}
-                      {#if preset.settings.stopAtDownloadedEnabled}
-                        <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded">
-                          Stop @ {preset.settings.stopAtDownloadedGB} GB ↓
-                        </span>
-                      {/if}
-                      {#if preset.settings.stopAtSeedTimeEnabled}
-                        <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded">
-                          Stop @ {preset.settings.stopAtSeedTimeHours}h
-                        </span>
-                      {/if}
-                      {#if preset.settings.idleWhenNoLeechers}
-                        <span class="px-2 py-1 bg-purple-500/20 text-purple-500 rounded">
-                          Idle: No Leechers
-                        </span>
-                      {/if}
-                      {#if preset.settings.idleWhenNoSeeders}
-                        <span class="px-2 py-1 bg-orange-500/20 text-orange-500 rounded">
-                          Idle: No Seeders
-                        </span>
-                      {/if}
-                    </div>
-                  </div>
+                  <PresetCard
+                    {preset}
+                    custom
+                    applied={appliedPresetId === preset.id}
+                    isDefault={defaultPresetId === preset.id}
+                    onApply={() => applyPreset(preset)}
+                    onSetDefault={() => setAsDefault(preset)}
+                    onClearDefault={clearDefault}
+                    onDelete={() => deleteCustomPreset(preset.id)}
+                  />
                 {/each}
               </div>
             {:else}
@@ -1390,174 +1163,26 @@
 
 <!-- Save Preset Dialog -->
 {#if showSaveDialog}
-  <BaseModal
+  <PresetFormDialog
     bind:open={showSaveDialog}
+    mode="save"
+    bind:name={exportPresetName}
+    bind:description={exportPresetDescription}
+    error={exportError}
     onClose={() => (showSaveDialog = false)}
-    titleId="save-dialog-title"
-    maxWidthClass="max-w-md"
-    panelClass="max-h-[85vh] flex flex-col"
-  >
-    <div class="flex items-center justify-between p-4 border-b border-border">
-      <h3
-        id="save-dialog-title"
-        class="text-xs font-semibold uppercase tracking-wider text-foreground"
-      >
-        Save preset
-      </h3>
-      <button
-        onclick={() => (showSaveDialog = false)}
-        class="p-1 flex h-6 w-6 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-        aria-label="Close dialog"
-      >
-        <X size={18} />
-      </button>
-    </div>
-
-    <div class="p-4 space-y-4">
-      <div>
-        <label
-          for="save-preset-name"
-          class="mb-1 block text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-        >
-          Preset Name <span class="text-stat-leecher">*</span>
-        </label>
-        <input
-          id="save-preset-name"
-          type="text"
-          bind:value={exportPresetName}
-          placeholder="e.g., My Tracker Config"
-          class="w-full h-8 border border-input bg-background px-2.5 text-xs text-foreground focus:border-ring focus:outline-none"
-        />
-      </div>
-
-      <div>
-        <label
-          for="save-preset-description"
-          class="mb-1 block text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-        >
-          Description <span class="text-muted-foreground text-xs">(optional)</span>
-        </label>
-        <textarea
-          id="save-preset-description"
-          bind:value={exportPresetDescription}
-          placeholder="Describe what this preset is for..."
-          rows="2"
-          class="w-full h-8 border border-input bg-background px-2.5 text-xs text-foreground focus:border-ring focus:outline-none resize-none"
-        ></textarea>
-      </div>
-
-      {#if exportError}
-        <p class="text-sm text-stat-leecher">{exportError}</p>
-      {/if}
-    </div>
-
-    <div class="flex justify-end gap-3 p-4 border-t border-border">
-      <button
-        type="button"
-        onclick={() => (showSaveDialog = false)}
-        class="cursor-pointer border border-border px-2.5 py-1 text-[0.6875rem] font-medium transition-colors hover:bg-muted"
-      >
-        Cancel
-      </button>
-      <button
-        type="button"
-        onclick={() => savePreset(false)}
-        class="cursor-pointer border border-border px-2.5 py-1 text-[0.6875rem] font-medium transition-colors hover:bg-muted"
-      >
-        Save
-      </button>
-      <button
-        type="button"
-        onclick={() => savePreset(true)}
-        class="cursor-pointer bg-primary px-2.5 py-1 text-[0.6875rem] font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
-      >
-        Save and Set Default
-      </button>
-    </div>
-  </BaseModal>
+    onSave={savePreset}
+  />
 {/if}
 
 <!-- Export Preset Dialog -->
 {#if showExportDialog}
-  <BaseModal
+  <PresetFormDialog
     bind:open={showExportDialog}
+    mode="export"
+    bind:name={exportPresetName}
+    bind:description={exportPresetDescription}
+    error={exportError}
     onClose={() => (showExportDialog = false)}
-    titleId="export-dialog-title"
-    maxWidthClass="max-w-md"
-    panelClass="max-h-[85vh] flex flex-col"
-  >
-    <!-- Header -->
-    <div class="flex items-center justify-between p-4 border-b border-border">
-      <h3
-        id="export-dialog-title"
-        class="text-xs font-semibold uppercase tracking-wider text-foreground"
-      >
-        Export preset
-      </h3>
-      <button
-        onclick={() => (showExportDialog = false)}
-        class="p-1 flex h-6 w-6 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-        aria-label="Close dialog"
-      >
-        <X size={18} />
-      </button>
-    </div>
-
-    <!-- Content -->
-    <div class="p-4 space-y-4">
-      <div>
-        <label
-          for="preset-name"
-          class="mb-1 block text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-        >
-          Preset Name <span class="text-stat-leecher">*</span>
-        </label>
-        <input
-          id="preset-name"
-          type="text"
-          bind:value={exportPresetName}
-          placeholder="e.g., My Tracker Config"
-          class="w-full h-8 border border-input bg-background px-2.5 text-xs text-foreground focus:border-ring focus:outline-none"
-        />
-      </div>
-
-      <div>
-        <label
-          for="preset-description"
-          class="mb-1 block text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-        >
-          Description <span class="text-muted-foreground text-xs">(optional)</span>
-        </label>
-        <textarea
-          id="preset-description"
-          bind:value={exportPresetDescription}
-          placeholder="Describe what this preset is for..."
-          rows="2"
-          class="w-full h-8 border border-input bg-background px-2.5 text-xs text-foreground focus:border-ring focus:outline-none resize-none"
-        ></textarea>
-      </div>
-
-      {#if exportError}
-        <p class="text-sm text-stat-leecher">{exportError}</p>
-      {/if}
-    </div>
-
-    <!-- Footer -->
-    <div class="flex justify-end gap-3 p-4 border-t border-border">
-      <button
-        type="button"
-        onclick={() => (showExportDialog = false)}
-        class="cursor-pointer border border-border px-2.5 py-1 text-[0.6875rem] font-medium transition-colors hover:bg-muted"
-      >
-        Cancel
-      </button>
-      <button
-        type="button"
-        onclick={exportPreset}
-        class="cursor-pointer bg-primary px-2.5 py-1 text-[0.6875rem] font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
-      >
-        Export
-      </button>
-    </div>
-  </BaseModal>
+    onExport={exportPreset}
+  />
 {/if}

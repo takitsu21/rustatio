@@ -1,6 +1,8 @@
 use crate::state::{build_summary, AppState};
 use rustatio_core::logger::set_instance_context_str;
-use rustatio_core::{FakerState, FakerStats, InstanceSummary, PostStopAction, RatioFakerHandle};
+use rustatio_core::{
+    apply_runtime_stats, FakerState, FakerStats, InstanceSummary, PostStopAction, RatioFakerHandle,
+};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -8,12 +10,13 @@ use tauri::{AppHandle, Emitter};
 
 const TICK: Duration = Duration::from_secs(5);
 
+fn tracker_retryable(state: FakerState, tracker_error: Option<&str>) -> bool {
+    rustatio_core::should_retry_tracker(state, tracker_error)
+}
+
 fn should_update(state: FakerState, tracker_error: Option<&str>, retry_due: bool) -> bool {
-    match state {
-        FakerState::Running => true,
-        FakerState::Stopped if tracker_error == Some("Tracker unavailable") => retry_due,
-        _ => false,
-    }
+    matches!(state, FakerState::Running)
+        || (rustatio_core::should_retry_tracker(state, tracker_error) && retry_due)
 }
 
 fn should_delete(stats: &FakerStats) -> bool {
@@ -82,10 +85,9 @@ async fn snapshot(state: &AppState) -> Vec<(u32, Arc<RatioFakerHandle>, String, 
             } else {
                 instance.summary.name.clone()
             };
-            let retry = instance.faker.with_stats(|stats| {
-                matches!(stats.state, FakerState::Stopped)
-                    && stats.tracker_error.as_deref() == Some("Tracker unavailable")
-            });
+            let retry = instance
+                .faker
+                .with_stats(|stats| tracker_retryable(stats.state, stats.tracker_error.as_deref()));
             (*id, Arc::clone(&instance.faker), name, instance.config.update_interval_seconds, retry)
         })
         .collect()
@@ -118,8 +120,7 @@ async fn run(id: u32, faker: &RatioFakerHandle, name: &str) -> Option<(FakerStat
 }
 
 async fn retry_due(stats: &FakerStats, faker: &RatioFakerHandle) -> bool {
-    matches!(stats.state, FakerState::Stopped)
-        && stats.tracker_error.as_deref() == Some("Tracker unavailable")
+    tracker_retryable(stats.state, stats.tracker_error.as_deref())
         && faker.tracker_retry_due_now().await
 }
 
@@ -150,17 +151,12 @@ async fn store(state: &AppState, id: u32, stats: &FakerStats) {
     if let Some(instance) = fakers.get_mut(&id) {
         instance.cumulative_uploaded = stats.uploaded;
         instance.cumulative_downloaded = stats.downloaded;
-        instance.config.completion_percent = stats.torrent_completion;
+        apply_runtime_stats(&mut instance.config, stats);
     }
 }
 
 fn changed(before: &FakerStats, after: &FakerStats) -> bool {
-    std::mem::discriminant(&after.state) != std::mem::discriminant(&before.state)
-        || after.stop_condition_met != before.stop_condition_met
-        || after.is_idling != before.is_idling
-        || after.tracker_error != before.tracker_error
-        || after.tracker_retry_attempt != before.tracker_retry_attempt
-        || after.tracker_retry_at_ms != before.tracker_retry_at_ms
+    rustatio_core::stats_dirty(before, after)
 }
 
 async fn summaries(state: &AppState, ids: &[u32]) -> Vec<InstanceSummary> {
@@ -202,14 +198,42 @@ async fn publish(state: &AppState, app: &AppHandle, dirty: bool, updated: &[u32]
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustatio_core::{RatioFaker, TRACKER_UNAVAILABLE};
 
     #[test]
     fn only_running_or_due_tracker_retries_are_updated() {
         assert!(should_update(FakerState::Running, None, false));
-        assert!(should_update(FakerState::Stopped, Some("Tracker unavailable"), true));
-        assert!(!should_update(FakerState::Stopped, Some("Tracker unavailable"), false));
+        assert!(should_update(FakerState::Stopped, Some(TRACKER_UNAVAILABLE), true));
+        assert!(!should_update(FakerState::Stopped, Some(TRACKER_UNAVAILABLE), false));
         assert!(!should_update(FakerState::Stopped, Some("Other error"), true));
         assert!(!should_update(FakerState::Paused, None, false));
         assert!(!should_update(FakerState::Idle, None, false));
+    }
+
+    #[test]
+    fn tracker_retryable_requires_stopped_and_unavailable_error() {
+        assert!(tracker_retryable(FakerState::Stopped, Some(TRACKER_UNAVAILABLE)));
+        assert!(!tracker_retryable(FakerState::Running, Some(TRACKER_UNAVAILABLE)));
+        assert!(!tracker_retryable(FakerState::Stopped, Some("Other error")));
+        assert!(!tracker_retryable(FakerState::Stopped, None));
+    }
+
+    #[test]
+    fn changed_compares_summary_fields() {
+        let mut before = RatioFaker::stats_from_config(&rustatio_core::FakerConfig::default());
+        let mut after = before.clone();
+        assert!(!changed(&before, &after));
+
+        after.state = FakerState::Running;
+        assert!(changed(&before, &after));
+
+        after = before.clone();
+        after.tracker_error = Some(TRACKER_UNAVAILABLE.to_string());
+        assert!(changed(&before, &after));
+
+        before.uploaded = 100;
+        after = before.clone();
+        after.uploaded = 200;
+        assert!(!changed(&before, &after));
     }
 }

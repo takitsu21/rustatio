@@ -26,21 +26,24 @@ pub fn emit_log(app: &AppHandle, level: &str, message: String) {
     let _ = app.emit("log-event", log_event);
 }
 
-pub fn resolve_instance_label(app: &AppHandle, instance_id: u32) -> String {
-    let state = app.state::<AppState>();
-    let Ok(fakers) = state.fakers.try_read() else {
-        return instance_id.to_string();
-    };
+pub fn resolve_instance_label(
+    state: &AppState,
+    instance_id: u32,
+    fallback: Option<&str>,
+) -> String {
+    let name =
+        state.fakers.try_read().ok().and_then(|fakers| {
+            fakers.get(&instance_id).map(|instance| instance.summary.name.clone())
+        });
 
-    fakers
-        .get(&instance_id)
-        .map(|instance| instance.summary.name.clone())
-        .filter(|name| !name.is_empty())
+    name.filter(|name| !name.is_empty())
+        .or_else(|| fallback.map(str::to_string))
         .unwrap_or_else(|| instance_id.to_string())
 }
 
 pub fn format_instance_message(app: &AppHandle, instance_id: u32, message: &str) -> String {
-    let label = resolve_instance_label(app, instance_id);
+    let state = app.state::<AppState>();
+    let label = resolve_instance_label(&state, instance_id, None);
     format!("[{label}] {message}")
 }
 

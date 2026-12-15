@@ -162,6 +162,16 @@ function recordResult(ids, result) {
   return successful;
 }
 
+function selectedWhere(predicate) {
+  const ids = gridActions.getSelectedIds();
+  if (ids.length === 0) return [];
+  const instances = get(gridInstances);
+  return ids.filter(id => {
+    const inst = instances.find(i => sameId(i.id, id));
+    return predicate(inst);
+  });
+}
+
 function changeState(ids, request, isRunning, isPaused = false) {
   return runAction(ids, request, successful =>
     Promise.all(
@@ -302,23 +312,13 @@ export const gridActions = {
   },
 
   gridStart: async () => {
-    const ids = gridActions.getSelectedIds();
-    if (ids.length === 0) return;
-    const instances = get(gridInstances);
-    const startable = ids.filter(id => {
-      const inst = instances.find(i => sameId(i.id, id));
-      return inst?.state?.toLowerCase() === 'stopped';
-    });
+    const startable = selectedWhere(inst => inst?.state?.toLowerCase() === 'stopped');
     if (startable.length === 0) return;
     return transition(startable, true);
   },
 
   gridStop: async () => {
-    const ids = gridActions.getSelectedIds();
-    if (ids.length === 0) return;
-    const instances = get(gridInstances);
-    const stoppable = ids.filter(id => {
-      const inst = instances.find(i => sameId(i.id, id));
+    const stoppable = selectedWhere(inst => {
       const s = inst?.state?.toLowerCase();
       return s === 'running' || s === 'idle' || s === 'paused' || s === 'starting';
     });
@@ -327,11 +327,7 @@ export const gridActions = {
   },
 
   gridPause: async () => {
-    const ids = gridActions.getSelectedIds();
-    if (ids.length === 0) return;
-    const instances = get(gridInstances);
-    const pauseable = ids.filter(id => {
-      const inst = instances.find(i => sameId(i.id, id));
+    const pauseable = selectedWhere(inst => {
       const s = inst?.state?.toLowerCase();
       return s === 'running' || s === 'idle';
     });
@@ -340,13 +336,7 @@ export const gridActions = {
   },
 
   gridResume: async () => {
-    const ids = gridActions.getSelectedIds();
-    if (ids.length === 0) return;
-    const instances = get(gridInstances);
-    const resumable = ids.filter(id => {
-      const inst = instances.find(i => sameId(i.id, id));
-      return inst?.state?.toLowerCase() === 'paused';
-    });
+    const resumable = selectedWhere(inst => inst?.state?.toLowerCase() === 'paused');
     if (resumable.length === 0) return;
     return changeState(resumable, api.gridResume, true);
   },

@@ -18,17 +18,16 @@ pub(super) struct McpServer {
     state: ServerState,
     read_only: bool,
     started_at: Instant,
-    clients: Arc<McpClients>,
     tool_router: ToolRouter<Self>,
 }
 
 impl McpServer {
-    pub(super) fn new(state: ServerState, config: McpConfig, clients: Arc<McpClients>) -> Self {
+    /// Transport layers (activity middleware and session manager) own client observation.
+    pub(super) fn new(state: ServerState, config: McpConfig, _clients: Arc<McpClients>) -> Self {
         Self {
             state,
             read_only: config.read_only,
             started_at: config.started_at,
-            clients,
             tool_router: Self::tools(),
         }
     }
@@ -79,13 +78,6 @@ impl ServerHandler for McpServer {
         request: rmcp::model::InitializeRequestParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::InitializeResult, rmcp::ErrorData> {
-        let user_agent = context
-            .extensions
-            .get::<axum::http::request::Parts>()
-            .and_then(|parts| parts.headers.get(axum::http::header::USER_AGENT))
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_string);
-        self.clients.observe(&request.client_info.name, &request.client_info.version, user_agent);
         context.peer.set_peer_info(request.clone());
         self.negotiate_initialize(&request)
     }

@@ -32,6 +32,16 @@ struct CatalogState {
 }
 
 impl CatalogState {
+    fn bundled() -> Self {
+        Self {
+            catalog: ClientCatalog::bundled().clone(),
+            fetched_at: None,
+            etag: None,
+            source: "bundled".into(),
+            error: None,
+        }
+    }
+
     fn status(&self, updated: bool) -> CatalogStatus {
         CatalogStatus {
             revision: self.catalog.revision,
@@ -53,11 +63,6 @@ pub struct CatalogService {
 }
 
 impl CatalogService {
-    /// Build the service from cache, falling back to the bundled catalog.
-    pub fn new(cache_path: impl Into<PathBuf>, url: Option<String>) -> Self {
-        Self::new_with_client(cache_path, url, Arc::new(RwLock::new(build_client())))
-    }
-
     /// Build the service with a shared HTTP client so proxy changes are picked up.
     pub fn new_with_client(
         cache_path: impl Into<PathBuf>,
@@ -80,21 +85,9 @@ impl CatalogService {
                     cached.catalog.revision,
                     bundled.revision
                 );
-                CatalogState {
-                    catalog: bundled.clone(),
-                    fetched_at: None,
-                    etag: None,
-                    source: "bundled".into(),
-                    error: None,
-                }
+                CatalogState::bundled()
             }
-            None => CatalogState {
-                catalog: bundled.clone(),
-                fetched_at: None,
-                etag: None,
-                source: "bundled".into(),
-                error: None,
-            },
+            None => CatalogState::bundled(),
         };
 
         Self {
@@ -109,13 +102,7 @@ impl CatalogService {
     /// Service with no cache or network access, used by tests and WASM-like callers.
     pub fn bundled_only() -> Self {
         Self {
-            state: RwLock::new(CatalogState {
-                catalog: ClientCatalog::bundled().clone(),
-                fetched_at: None,
-                etag: None,
-                source: "bundled".into(),
-                error: None,
-            }),
+            state: RwLock::new(CatalogState::bundled()),
             cache: CatalogCache::new(std::env::temp_dir().join("rustatio-client-versions.json")),
             client: Arc::new(RwLock::new(build_client())),
             url: None,
@@ -259,14 +246,7 @@ impl CatalogService {
         state.source = "remote".into();
         state.error = None;
 
-        let cached = CachedCatalog {
-            fetched_at: now,
-            etag: state.etag.clone(),
-            catalog: state.catalog.clone(),
-        };
-        if let Err(error) = self.cache.save(&cached) {
-            log::warn!("Failed to save client catalog cache: {error}");
-        }
+        self.persist_cache(&state, now);
 
         state.status(updated)
     }
@@ -276,16 +256,17 @@ impl CatalogService {
         state.fetched_at = Some(now);
         state.error = None;
 
-        let cached = CachedCatalog {
-            fetched_at: now,
-            etag: state.etag.clone(),
-            catalog: state.catalog.clone(),
-        };
+        self.persist_cache(&state, now);
+
+        state.status(false)
+    }
+
+    fn persist_cache(&self, state: &CatalogState, fetched_at: u64) {
+        let cached =
+            CachedCatalog { fetched_at, etag: state.etag.clone(), catalog: state.catalog.clone() };
         if let Err(error) = self.cache.save(&cached) {
             log::warn!("Failed to save client catalog cache: {error}");
         }
-
-        state.status(false)
     }
 
     async fn fail(&self, message: String) -> CatalogStatus {
@@ -340,6 +321,9 @@ mod tests {
         let service = CatalogService::bundled_only();
         let infos = service.infos().await;
         assert_eq!(infos.len(), ClientType::all().len());
+        let status = service.status().await;
+        assert_eq!(status.source, "bundled");
+        assert_eq!(status.revision, ClientCatalog::bundled().revision);
     }
 
     #[tokio::test]
@@ -363,7 +347,9 @@ mod tests {
         let cached = CachedCatalog { fetched_at: 1, etag: None, catalog };
         assert!(cache.save(&cached).is_ok(), "cache should be written");
 
-        let service = CatalogService::new(dir.path().join("client-versions.json"), None);
+        let client = Arc::new(RwLock::new(build_client()));
+        let service =
+            CatalogService::new_with_client(dir.path().join("client-versions.json"), None, client);
         let status = service.status().await;
         assert_eq!(status.revision, 7);
         assert_eq!(status.source, "cache");

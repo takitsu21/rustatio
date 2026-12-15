@@ -39,7 +39,7 @@ pub fn router() -> Router<ServerState> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::{AppState, WatchConfig, WatchService};
+    use crate::services::{new_watch_service, AppState, WatchConfig};
     use serde_json::Value;
     use std::error::Error;
     use std::sync::Arc;
@@ -47,7 +47,7 @@ mod tests {
 
     fn state(temp: &tempfile::TempDir, mcp: Option<Arc<crate::mcp::McpClients>>) -> ServerState {
         let app = AppState::new(&temp.path().to_string_lossy());
-        let watch = WatchService::new(
+        let watch = new_watch_service(
             WatchConfig {
                 watch_dir: temp.path().join("watch"),
                 auto_start: false,

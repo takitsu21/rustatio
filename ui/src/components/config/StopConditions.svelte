@@ -4,85 +4,42 @@
   import StopConditionSettings from './StopConditionSettings.svelte';
 
   let {
-    stopAtRatioEnabled,
-    stopAtRatio,
-    randomizeRatio,
-    randomRatioRangePercent,
-    effectiveStopAtRatio,
-    stopAtUploadedEnabled,
-    stopAtUploadedGB,
-    stopAtDownloadedEnabled,
-    stopAtDownloadedGB,
-    stopAtSeedTimeEnabled,
-    stopAtSeedTimeHours,
-    idleWhenNoLeechers,
-    idleWhenNoSeeders,
-    postStopAction,
+    stopAtRatioEnabled = $bindable(),
+    stopAtRatio = $bindable(),
+    randomizeRatio = $bindable(),
+    randomRatioRangePercent = $bindable(),
+    effectiveStopAtRatio = null,
+    stopAtUploadedEnabled = $bindable(),
+    stopAtUploadedGB = $bindable(),
+    stopAtDownloadedEnabled = $bindable(),
+    stopAtDownloadedGB = $bindable(),
+    stopAtSeedTimeEnabled = $bindable(),
+    stopAtSeedTimeHours = $bindable(),
+    idleWhenNoLeechers = $bindable(),
+    idleWhenNoSeeders = $bindable(),
+    postStopAction = $bindable(),
     completionPercent = 100,
     isRunning,
     onUpdate,
   } = $props();
 
-  // Local state (defaults match createDefaultInstance)
-  let localStopAtRatioEnabled = $state(false);
-  let localStopAtRatio = $state(2.0);
-  let localRandomizeRatio = $state(false);
-  let localRandomRatioRangePercent = $state(10);
-  let localStopAtUploadedEnabled = $state(false);
-  let localStopAtUploadedGB = $state(10);
-  let localStopAtDownloadedEnabled = $state(false);
-  let localStopAtDownloadedGB = $state(10);
-  let localStopAtSeedTimeEnabled = $state(false);
-  let localStopAtSeedTimeHours = $state(24);
-  let localIdleWhenNoLeechers = $state(false);
-  let localIdleWhenNoSeeders = $state(false);
-  let localPostStopAction = $state('idle');
+  function handleChange(updates) {
+    if (!onUpdate) return;
 
-  // Track if we're currently editing to prevent external updates from interfering
-  let isEditing = $state(false);
-  let editTimeout;
-
-  // Update local state when props change (only when not actively editing)
-  $effect(() => {
-    if (!isEditing) {
-      localStopAtRatioEnabled = stopAtRatioEnabled;
-      localStopAtRatio = stopAtRatio;
-      localRandomizeRatio = randomizeRatio;
-      localRandomRatioRangePercent = randomRatioRangePercent;
-      localStopAtUploadedEnabled = stopAtUploadedEnabled;
-      localStopAtUploadedGB = stopAtUploadedGB;
-      localStopAtDownloadedEnabled = stopAtDownloadedEnabled;
-      localStopAtDownloadedGB = stopAtDownloadedGB;
-      localStopAtSeedTimeEnabled = stopAtSeedTimeEnabled;
-      localStopAtSeedTimeHours = stopAtSeedTimeHours;
-      localIdleWhenNoLeechers = idleWhenNoLeechers;
-      localIdleWhenNoSeeders = idleWhenNoSeeders;
-      localPostStopAction = postStopAction;
-    }
-  });
-
-  function updateValue(key, value) {
-    isEditing = true;
-    clearTimeout(editTimeout);
-
-    if (onUpdate) {
+    for (const [key, value] of Object.entries(updates)) {
       onUpdate({ [key]: value });
     }
-
-    editTimeout = setTimeout(() => {
-      isEditing = false;
-    }, 100);
   }
 
   // Count active conditions
   let activeCount = $derived(
     [
-      localStopAtRatioEnabled,
-      localStopAtUploadedEnabled,
-      localStopAtDownloadedEnabled,
-      localStopAtSeedTimeEnabled,
-      localIdleWhenNoLeechers,
-      localIdleWhenNoSeeders,
+      stopAtRatioEnabled,
+      stopAtUploadedEnabled,
+      stopAtDownloadedEnabled,
+      stopAtSeedTimeEnabled,
+      idleWhenNoLeechers,
+      idleWhenNoSeeders,
     ].filter(Boolean).length
   );
 </script>
@@ -106,25 +63,23 @@
 
   <div class="p-2.5">
     <StopConditionSettings
-      bind:stopAtRatioEnabled={localStopAtRatioEnabled}
-      bind:stopAtRatio={localStopAtRatio}
-      bind:randomizeRatio={localRandomizeRatio}
-      bind:randomRatioRangePercent={localRandomRatioRangePercent}
+      bind:stopAtRatioEnabled
+      bind:stopAtRatio
+      bind:randomizeRatio
+      bind:randomRatioRangePercent
       {effectiveStopAtRatio}
-      bind:stopAtUploadedEnabled={localStopAtUploadedEnabled}
-      bind:stopAtUploadedGB={localStopAtUploadedGB}
-      bind:stopAtDownloadedEnabled={localStopAtDownloadedEnabled}
-      bind:stopAtDownloadedGB={localStopAtDownloadedGB}
-      bind:stopAtSeedTimeEnabled={localStopAtSeedTimeEnabled}
-      bind:stopAtSeedTimeHours={localStopAtSeedTimeHours}
-      bind:idleWhenNoLeechers={localIdleWhenNoLeechers}
-      bind:idleWhenNoSeeders={localIdleWhenNoSeeders}
-      bind:postStopAction={localPostStopAction}
+      bind:stopAtUploadedEnabled
+      bind:stopAtUploadedGB
+      bind:stopAtDownloadedEnabled
+      bind:stopAtDownloadedGB
+      bind:stopAtSeedTimeEnabled
+      bind:stopAtSeedTimeHours
+      bind:idleWhenNoLeechers
+      bind:idleWhenNoSeeders
+      bind:postStopAction
       {completionPercent}
       disabled={isRunning}
-      onchange={updates => {
-        for (const [key, value] of Object.entries(updates)) updateValue(key, value);
-      }}
+      onchange={handleChange}
     />
   </div>
 </Card>

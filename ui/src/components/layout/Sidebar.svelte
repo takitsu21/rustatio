@@ -211,10 +211,6 @@
     return getTrackerIssue(instance.stats)?.statusMessage || null;
   }
 
-  function getRowTitle(instance) {
-    return instance.torrent ? instance.torrent.name : `Instance ${instance.id}`;
-  }
-
   async function handleAddInstance() {
     try {
       await instanceActions.addInstance();
@@ -499,7 +495,7 @@
         onkeydown={e => e.key === 'Enter' && handleSelectInstance(instance.id)}
         role="button"
         tabindex="0"
-        title="{getRowTitle(instance)} · {meta.label}"
+        title="{getInstanceLabel(instance)} · {meta.label}"
       >
         <span class={cn('h-1.5 w-1.5 flex-shrink-0 rounded-full', tone.dot)} aria-label={meta.label}
         ></span>

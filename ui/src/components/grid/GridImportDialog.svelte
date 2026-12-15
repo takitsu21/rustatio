@@ -5,7 +5,6 @@
   import Label from '$lib/components/ui/label.svelte';
   import Select from '$lib/components/ui/select.svelte';
   import Checkbox from '$lib/components/ui/checkbox.svelte';
-  import InlineHelp from '$lib/components/common/InlineHelp.svelte';
   import BaseModal from '../common/BaseModal.svelte';
   import { gridActions } from '$lib/grid/gridStore.js';
   import { api, getRunMode } from '$lib/api.js';
@@ -20,6 +19,14 @@
   import ProgressiveRateSettings from '../config/ProgressiveRateSettings.svelte';
   import StopConditionSettings from '../config/StopConditionSettings.svelte';
   import GridClientConfigFields from './GridClientConfigFields.svelte';
+  import { createDropdown } from '../common/dropdown.svelte.js';
+  import VpnPortSyncMessages from '../common/VpnPortSyncMessages.svelte';
+  import VpnPortSyncToggle from '../common/VpnPortSyncToggle.svelte';
+  import {
+    getVpnPortSyncFlags,
+    getVpnPortSyncUpdate,
+    shouldSyncPort,
+  } from '../common/vpnPortSync.js';
 
   let {
     isOpen = $bindable(false),
@@ -72,8 +79,6 @@
 
   // Preset selection
   let selectedPresetId = $state('');
-  let presetDropdownOpen = $state(false);
-  let presetDropdownRef = $state(null);
 
   // Advanced settings
   let randomizeRates = $state(true);
@@ -202,23 +207,12 @@
     if (preset) applyPreset(preset);
   }
 
-  function selectPreset(presetId) {
-    selectedPresetId = presetId;
-    presetDropdownOpen = false;
-    handlePresetChange();
-  }
-
-  function handlePresetClickOutside(event) {
-    if (presetDropdownRef && !presetDropdownRef.contains(event.target)) {
-      presetDropdownOpen = false;
-    }
-  }
-
-  $effect(() => {
-    if (presetDropdownOpen) {
-      document.addEventListener('click', handlePresetClickOutside);
-      return () => document.removeEventListener('click', handlePresetClickOutside);
-    }
+  const presetDropdown = createDropdown({
+    keyboard: false,
+    onSelect: presetId => {
+      selectedPresetId = presetId;
+      handlePresetChange();
+    },
   });
 
   async function handleFileSelect(e) {
@@ -281,41 +275,45 @@
     return Number.isFinite(parsed) ? parsed : fallback;
   }
 
+  const vpnFlags = $derived(
+    getVpnPortSyncFlags({
+      visible: vpnPortSyncVisible,
+      enabled: vpnPortSyncEnabled,
+      configured: networkStatusConfigured,
+      error: networkStatusError,
+      synced: vpnPortSync,
+    })
+  );
+
   function handleVpnPortSyncChange(checked) {
     if (!vpnPortSyncVisible) {
       return;
     }
 
-    if (checked && vpnPortSyncBlocked) {
+    if (checked && vpnFlags.blocked) {
       return;
     }
 
     vpnPortSync = checked;
-    if (checked && currentForwardedPort) {
-      port = currentForwardedPort;
+    const updates = getVpnPortSyncUpdate(checked, currentForwardedPort);
+    if (updates.port !== undefined) {
+      port = updates.port;
     }
   }
 
   $effect(() => {
     if (
-      vpnPortSyncVisible &&
-      vpnPortSync &&
-      vpnPortSyncEnabled &&
-      currentForwardedPort &&
-      port !== currentForwardedPort
+      shouldSyncPort({
+        visible: vpnPortSyncVisible,
+        synced: vpnPortSync,
+        enabled: vpnPortSyncEnabled,
+        port,
+        forwarded: currentForwardedPort,
+      })
     ) {
       port = currentForwardedPort;
     }
   });
-
-  let networkStatusUnavailable = $derived(networkStatusError === 'unavailable');
-  let vpnPortSyncBlocked = $derived(
-    !networkStatusConfigured || !vpnPortSyncEnabled || networkStatusUnavailable
-  );
-  let useSyncedPort = $derived(
-    vpnPortSyncVisible && vpnPortSync && networkStatusConfigured && vpnPortSyncEnabled
-  );
-  let disableVpnPortSyncToggle = $derived(vpnPortSyncBlocked && !vpnPortSync);
 
   function buildConfig() {
     const tags = tagsInput
@@ -441,7 +439,7 @@
     port = 6881;
     vpnPortSync = false;
     selectedPresetId = '';
-    presetDropdownOpen = false;
+    presetDropdown.close();
     randomizeRates = true;
     randomRangePercent = 20;
     progressiveRatesEnabled = false;
@@ -704,10 +702,10 @@
       {#if allPresets.length > 0}
         <div>
           <Label>Preset</Label>
-          <div class="relative mt-1" bind:this={presetDropdownRef}>
+          <div class="relative mt-1" bind:this={presetDropdown.state.container}>
             <button
               type="button"
-              onclick={() => (presetDropdownOpen = !presetDropdownOpen)}
+              onclick={presetDropdown.toggle}
               class="flex h-10 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
             >
               <span class="flex items-center gap-2">
@@ -723,19 +721,19 @@
               </span>
               <ChevronDown
                 size={16}
-                class="text-muted-foreground transition-transform {presetDropdownOpen
+                class="text-muted-foreground transition-transform {presetDropdown.state.open
                   ? 'rotate-180'
                   : ''}"
               />
             </button>
 
-            {#if presetDropdownOpen}
+            {#if presetDropdown.state.open}
               <div
                 class="absolute z-50 mt-1 max-h-48 w-full overflow-y-auto border border-border bg-popover"
               >
                 <button
                   type="button"
-                  onclick={() => selectPreset('')}
+                  onclick={() => presetDropdown.select('')}
                   class="flex w-full items-center gap-2 px-3 py-2 text-sm hover:bg-muted transition-colors first:rounded-t-md {!selectedPresetId
                     ? 'bg-muted'
                     : ''}"
@@ -745,7 +743,7 @@
                 {#each allPresets as preset (preset.id)}
                   <button
                     type="button"
-                    onclick={() => selectPreset(preset.id)}
+                    onclick={() => presetDropdown.select(preset.id)}
                     class="flex w-full items-center gap-2 px-3 py-2 text-sm hover:bg-muted transition-colors last:rounded-b-md {preset.id ===
                     selectedPresetId
                       ? 'bg-muted'
@@ -814,16 +812,13 @@
             <Label>Client</Label>
           </div>
           {#if vpnPortSyncVisible}
-            <div class="flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
-              <Checkbox
-                checked={vpnPortSync}
-                disabled={disableVpnPortSyncToggle}
-                id="grid-vpn-port-sync"
-                onchange={handleVpnPortSyncChange}
-              />
-              <Label for="grid-vpn-port-sync" class="cursor-pointer">VPN sync</Label>
-              <InlineHelp text="Imported instances will sync their announce port from Gluetun." />
-            </div>
+            <VpnPortSyncToggle
+              id="grid-vpn-port-sync"
+              checked={vpnPortSync}
+              disabled={vpnFlags.disableToggle}
+              onchange={handleVpnPortSyncChange}
+              help="Imported instances will sync their announce port from Gluetun."
+            />
           {/if}
         </div>
         <GridClientConfigFields
@@ -834,47 +829,21 @@
           bind:selectedVersion
           bind:port
           showVersion={selectedClient && clientVersions.length > 0}
-          portDisabled={useSyncedPort}
+          portDisabled={vpnFlags.useSyncedPort}
           portInputClass="h-9"
         >
           {#snippet portFooter()}
-            {#if vpnPortSyncVisible && !networkStatusConfigured}
-              <p class="mt-1 text-[0.6875rem] text-amber-400">No VPN configured.</p>
-            {:else if vpnPortSyncVisible && !vpnPortSyncEnabled && vpnPortSync}
-              <p class="mt-1 text-[0.6875rem] text-amber-400">
-                VPN sync is disabled on the server. Uncheck it or enable
-                <span class="font-mono">VPN_PORT_SYNC=on</span> and restart Rustatio.
-              </p>
-            {:else if vpnPortSyncVisible && !vpnPortSyncEnabled}
-              <p class="mt-1 text-[0.6875rem] text-amber-400">
-                VPN sync is disabled on the server. Set <span class="font-mono">
-                  VPN_PORT_SYNC=on
-                </span>
-                and restart Rustatio.
-              </p>
-            {:else if vpnPortSyncVisible && networkStatusUnavailable}
-              <div class="mt-1 flex items-center gap-2 text-[0.6875rem] text-amber-400">
-                <span>Gluetun status is unavailable.</span>
-                <button
-                  type="button"
-                  class="underline underline-offset-2 hover:text-amber-300"
-                  onclick={onRefreshNetworkStatus}
-                >
-                  Retry
-                </button>
-              </div>
-            {:else if vpnPortSyncVisible && useSyncedPort && !currentForwardedPort}
-              <p class="mt-1 text-[0.6875rem] text-amber-400">
-                Waiting for a forwarded port from Gluetun. Make sure <span class="font-mono">
-                  VPN_PORT_FORWARDING=on
-                </span>
-                is enabled and the VPN provider supports it.
-              </p>
-            {:else if vpnPortSyncVisible && useSyncedPort && currentForwardedPort}
-              <p class="mt-1 text-[0.6875rem] text-foreground/80">
-                Current forwarded port: <span class="font-mono">{currentForwardedPort}</span>
-              </p>
-            {/if}
+            <VpnPortSyncMessages
+              variant="import"
+              visible={vpnPortSyncVisible}
+              configured={networkStatusConfigured}
+              enabled={vpnPortSyncEnabled}
+              unavailable={vpnFlags.unavailable}
+              synced={vpnFlags.useSyncedPort}
+              checked={vpnPortSync}
+              forwarded={currentForwardedPort}
+              onRefresh={onRefreshNetworkStatus}
+            />
           {/snippet}
         </GridClientConfigFields>
       </div>

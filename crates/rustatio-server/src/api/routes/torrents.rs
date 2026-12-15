@@ -12,7 +12,7 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 use crate::api::{
-    common::{ApiError, ApiSuccess},
+    common::{read_torrent_upload, ApiError, ApiSuccess},
     ServerState,
 };
 
@@ -37,42 +37,10 @@ pub struct LoadTorrentResponse {
     )
 )]
 pub async fn load_torrent(State(_state): State<ServerState>, mut multipart: Multipart) -> Response {
-    loop {
-        match multipart.next_field().await {
-            Ok(Some(field)) => {
-                if field.name() == Some("file") {
-                    match field.bytes().await {
-                        Ok(bytes) => match TorrentSummary::from_bytes(&bytes) {
-                            Ok(torrent) => {
-                                return ApiSuccess::response(LoadTorrentResponse { torrent });
-                            }
-                            Err(e) => {
-                                return ApiError::response(
-                                    StatusCode::BAD_REQUEST,
-                                    format!("Failed to parse torrent: {e}"),
-                                );
-                            }
-                        },
-                        Err(e) => {
-                            return ApiError::response(
-                                StatusCode::BAD_REQUEST,
-                                format!("Failed to read file: {e}"),
-                            );
-                        }
-                    }
-                }
-            }
-            Ok(None) => break,
-            Err(e) => {
-                return ApiError::response(
-                    StatusCode::BAD_REQUEST,
-                    format!("Failed to parse upload: {e}"),
-                );
-            }
-        }
+    match read_torrent_upload(&mut multipart).await {
+        Ok(torrent) => ApiSuccess::response(LoadTorrentResponse { torrent }),
+        Err(e) => ApiError::response(StatusCode::BAD_REQUEST, e),
     }
-
-    ApiError::response(StatusCode::BAD_REQUEST, "No torrent file provided")
 }
 
 pub fn router() -> Router<ServerState> {

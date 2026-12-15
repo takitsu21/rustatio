@@ -1,9 +1,15 @@
 #[cfg(test)]
 mod tests {
-    use crate::watch::default_watch_dir;
+    use crate::state::AppState;
+    use crate::watch::{default_watch_dir, DesktopWatchEngine};
+    use rustatio_core::{AppConfig, CatalogService, FakerConfig, PeerListenerStatus, TorrentInfo};
+    use rustatio_watch::{InstanceSource, NewInstance, WatchEngine};
+    use std::collections::HashMap;
     use std::env;
-    use std::sync::{Mutex, OnceLock};
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex, OnceLock};
     use tempfile::TempDir;
+    use tokio::sync::RwLock;
 
     fn env_lock() -> &'static Mutex<()> {
         static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -88,5 +94,73 @@ mod tests {
         assert!(parsed.is_ok(), "persisted instance should deserialize");
         let loaded = parsed.unwrap_or_else(|_| unreachable!());
         assert!(!loaded.from_watch_folder);
+    }
+
+    fn app_state() -> AppState {
+        AppState {
+            fakers: Arc::new(RwLock::new(HashMap::new())),
+            catalog: Arc::new(CatalogService::bundled_only()),
+            next_instance_id: Arc::new(RwLock::new(1)),
+            config: Arc::new(RwLock::new(AppConfig::default())),
+            http_client: Arc::new(RwLock::new(rustatio_core::reqwest::Client::new())),
+            proxy_settings: Arc::new(RwLock::new(None)),
+            watch: Arc::new(RwLock::new(None)),
+            default_config: Arc::new(RwLock::new(None)),
+            default_preset: Arc::new(RwLock::new(None)),
+            custom_presets: Arc::new(RwLock::new(Vec::new())),
+            watch_settings: Arc::new(RwLock::new(None)),
+            mcp_settings: Arc::new(RwLock::new(crate::persistence::McpSettings::default())),
+            should_exit: Arc::new(AtomicBool::new(false)),
+            close_prompt_open: Arc::new(AtomicBool::new(false)),
+            peer_listener: Arc::new(RwLock::new(None)),
+            peer_listener_status: Arc::new(RwLock::new(PeerListenerStatus::default())),
+        }
+    }
+
+    fn torrent() -> TorrentInfo {
+        TorrentInfo {
+            info_hash: [5u8; 20],
+            announce: "https://tracker.test/announce".to_string(),
+            announce_list: None,
+            name: "watched-torrent".to_string(),
+            total_size: 512,
+            piece_length: 128,
+            num_pieces: 4,
+            creation_date: None,
+            comment: None,
+            created_by: None,
+            is_single_file: true,
+            file_count: 1,
+            files: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn desktop_watch_engine_creates_and_lists_watch_instances() {
+        let state = app_state();
+        let engine = DesktopWatchEngine::new(
+            state.clone(),
+            Arc::new(RwLock::new(Some(FakerConfig::default()))),
+        );
+
+        let created = engine
+            .create_instance(NewInstance {
+                id: "7".to_string(),
+                info: torrent(),
+                config: FakerConfig::default(),
+                auto_start: false,
+            })
+            .await;
+        assert!(created.is_ok());
+
+        let instances = engine.list_instances().await;
+        assert_eq!(instances.len(), 1);
+        assert_eq!(instances[0].id, "7");
+        assert_eq!(instances[0].name, "watched-torrent");
+        assert_eq!(instances[0].state, "stopped");
+        assert!(matches!(instances[0].source, InstanceSource::WatchFolder));
+
+        let fakers = state.fakers.read().await;
+        assert!(fakers.contains_key(&7));
     }
 }

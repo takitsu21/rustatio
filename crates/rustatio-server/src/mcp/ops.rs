@@ -5,17 +5,10 @@
 //! report which ids succeeded without dropping the response.
 
 use crate::api::{middleware, ServerState};
-use crate::services::persistence::{CustomPreset, DefaultPreset, InstanceSource, WatchSettings};
+use crate::services::persistence::{CustomPreset, DefaultPreset, WatchSettings};
 use crate::services::{AppState, InstanceInfo, InstanceLifecycle};
 use rmcp::model::CallToolResult;
-use rustatio_core::{validate_torrent_path, FakerStats, TorrentSummary};
-use rustatio_mcp::{
-    browse_paths, build_preset, decode_torrent_base64, default_from_preset, guidelines_value,
-    normalize_tags, sanitize_stats, validate_preset, AddTorrentInput, BatchAction,
-    BrowsePathsInput, DefaultRecord, DeletePresetInput, DeleteWatchFileInput, InstancePatch,
-    PresetInput, PresetRecord, SetDefaultPresetInput, UpdateDefaultConfigInput, WatchConfigInput,
-    WatchFileInput, MAX_TORRENT_BYTES,
-};
+use rustatio_core::{validate_torrent_path, FakerConfig, FakerStats, TorrentSummary};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
@@ -40,7 +33,7 @@ pub fn detail_value(info: &InstanceInfo) -> Result<Value, String> {
         .map_err(|error| format!("Failed to serialize torrent: {error}"))?;
     let config = serde_json::to_value(&info.config)
         .map_err(|error| format!("Failed to serialize instance config: {error}"))?;
-    let stats = sanitize_stats(&info.stats)?;
+    let stats = rustatio_mcp::sanitize_stats(&info.stats)?;
 
     Ok(json!({
         "id": info.id,
@@ -58,10 +51,10 @@ async fn read_torrent_path(path: &str) -> Result<Vec<u8>, String> {
     let metadata = tokio::fs::metadata(&path)
         .await
         .map_err(|error| format!("Failed to read torrent metadata: {error}"))?;
-    if metadata.len() > MAX_TORRENT_BYTES {
+    if metadata.len() > rustatio_mcp::MAX_TORRENT_BYTES {
         return Err(format!(
             "Torrent file is larger than the {} MiB limit",
-            MAX_TORRENT_BYTES / (1024 * 1024)
+            rustatio_mcp::MAX_TORRENT_BYTES / (1024 * 1024)
         ));
     }
     tokio::fs::read(&path).await.map_err(|error| format!("Failed to read torrent file: {error}"))
@@ -79,7 +72,7 @@ pub async fn load_torrent(
             return Err("Provide a torrent with either path or base64".to_string());
         }
         (Some(path), None) => read_torrent_path(path).await?,
-        (None, Some(encoded)) => decode_torrent_base64(encoded)?,
+        (None, Some(encoded)) => rustatio_mcp::decode_torrent_base64(encoded)?,
     };
 
     TorrentSummary::from_bytes(&bytes)
@@ -94,7 +87,7 @@ pub async fn list_watch_files(state: &ServerState) -> Result<Value, String> {
 
 pub async fn reload_watch_file(
     state: &ServerState,
-    input: &WatchFileInput,
+    input: &rustatio_mcp::WatchFileInput,
 ) -> Result<Value, String> {
     let watch = state.watch.read().await;
     watch.reload_file(&input.filename).await?;
@@ -103,7 +96,7 @@ pub async fn reload_watch_file(
 
 pub async fn delete_watch_file(
     state: &ServerState,
-    input: &DeleteWatchFileInput,
+    input: &rustatio_mcp::DeleteWatchFileInput,
 ) -> Result<Value, String> {
     if !input.confirm {
         return Err("Deleting a watch file requires confirm=true".to_string());
@@ -127,7 +120,7 @@ pub async fn get_watch_config(state: &ServerState) -> Result<Value, String> {
 
 pub async fn update_watch_config(
     state: &ServerState,
-    input: &WatchConfigInput,
+    input: &rustatio_mcp::WatchConfigInput,
 ) -> Result<Value, String> {
     let current = {
         let watch = state.watch.read().await;
@@ -154,7 +147,7 @@ pub async fn get_default_config(state: &ServerState) -> Value {
 
 pub async fn update_default_config(
     state: &ServerState,
-    input: &UpdateDefaultConfigInput,
+    input: &rustatio_mcp::UpdateDefaultConfigInput,
 ) -> Result<Value, String> {
     if input.settings.tags.is_some() {
         return Err("Tags cannot be set on the default configuration".to_string());
@@ -166,16 +159,16 @@ pub async fn update_default_config(
     Ok(json!({ "config": config }))
 }
 
-pub fn browse_server_paths(input: &BrowsePathsInput) -> Result<Value, String> {
-    browse_paths(input.path.as_deref().unwrap_or("/"))
+pub fn browse_server_paths(input: &rustatio_mcp::BrowsePathsInput) -> Result<Value, String> {
+    rustatio_mcp::browse_paths(input.path.as_deref().unwrap_or("/"))
 }
 
 pub fn preset_guidelines() -> Value {
-    guidelines_value()
+    rustatio_mcp::guidelines_value()
 }
 
-fn preset_record(preset: &CustomPreset) -> PresetRecord {
-    PresetRecord {
+fn preset_record(preset: &CustomPreset) -> rustatio_mcp::PresetRecord {
+    rustatio_mcp::PresetRecord {
         id: preset.id.clone(),
         name: preset.name.clone(),
         description: preset.description.clone(),
@@ -186,7 +179,7 @@ fn preset_record(preset: &CustomPreset) -> PresetRecord {
     }
 }
 
-fn custom_preset(record: PresetRecord) -> CustomPreset {
+fn custom_preset(record: rustatio_mcp::PresetRecord) -> CustomPreset {
     CustomPreset {
         id: record.id,
         name: record.name,
@@ -198,71 +191,77 @@ fn custom_preset(record: PresetRecord) -> CustomPreset {
     }
 }
 
-fn default_preset(record: DefaultRecord) -> DefaultPreset {
+fn default_record(preset: &DefaultPreset) -> rustatio_mcp::DefaultRecord {
+    rustatio_mcp::DefaultRecord {
+        id: preset.id.clone(),
+        name: preset.name.clone(),
+        settings: preset.settings.clone(),
+    }
+}
+
+fn default_preset(record: rustatio_mcp::DefaultRecord) -> DefaultPreset {
     DefaultPreset { id: record.id, name: record.name, settings: record.settings }
 }
 
-pub async fn save_preset(state: &ServerState, input: &PresetInput) -> Result<Value, String> {
-    validate_preset(input)?;
+struct ServerPresetStore<'a> {
+    state: &'a ServerState,
+}
 
-    let existing_id = input.id.as_deref().map(str::trim);
-    let existing = state
-        .app
-        .list_custom_presets()
-        .await
-        .into_iter()
-        .find(|preset| existing_id.is_some_and(|id| preset.id == id))
-        .map(|preset| preset_record(&preset));
-    let preset = custom_preset(build_preset(input, existing.as_ref()));
+#[async_trait::async_trait]
+impl rustatio_mcp::PresetStore for ServerPresetStore<'_> {
+    async fn list(&self) -> Vec<rustatio_mcp::PresetRecord> {
+        self.state.app.list_custom_presets().await.iter().map(preset_record).collect()
+    }
 
-    state.app.upsert_custom_preset(preset.clone()).await?;
-    Ok(json!({ "preset": preset }))
+    async fn upsert(&self, preset: rustatio_mcp::PresetRecord) -> Result<(), String> {
+        self.state.app.upsert_custom_preset(custom_preset(preset)).await
+    }
+
+    async fn delete(&self, id: &str) -> Result<(), String> {
+        self.state.app.delete_custom_preset(id).await
+    }
+
+    async fn get_default(&self) -> Option<rustatio_mcp::DefaultRecord> {
+        self.state.app.get_default_preset().await.as_ref().map(default_record)
+    }
+
+    async fn set_default(&self, preset: Option<rustatio_mcp::DefaultRecord>) -> Result<(), String> {
+        self.state.app.set_default_preset(preset.map(default_preset)).await
+    }
+}
+
+pub async fn save_preset(
+    state: &ServerState,
+    input: &rustatio_mcp::PresetInput,
+) -> Result<Value, String> {
+    let store = ServerPresetStore { state };
+    rustatio_mcp::save_preset(&store, input).await
 }
 
 pub async fn delete_preset(
     state: &ServerState,
-    input: &DeletePresetInput,
+    input: &rustatio_mcp::DeletePresetInput,
 ) -> Result<Value, String> {
-    if !input.confirm {
-        return Err("Deleting a preset requires confirm=true".to_string());
-    }
-    let id = input.id.trim();
-    if id.is_empty() {
-        return Err("Preset id must not be empty".to_string());
-    }
-
-    state.app.delete_custom_preset(id).await?;
-    if state.app.get_default_preset().await.is_some_and(|preset| preset.id == id) {
-        state.app.set_default_preset(None).await?;
-    }
-
-    Ok(json!({ "deleted": id }))
+    let store = ServerPresetStore { state };
+    rustatio_mcp::delete_preset(&store, input).await
 }
 
 pub async fn get_default_preset(state: &ServerState) -> Value {
-    json!({ "preset": state.app.get_default_preset().await })
+    let store = ServerPresetStore { state };
+    rustatio_mcp::get_default_preset(&store).await
 }
 
 pub async fn set_default_preset(
     state: &ServerState,
-    input: &SetDefaultPresetInput,
+    input: &rustatio_mcp::SetDefaultPresetInput,
 ) -> Result<Value, String> {
-    let id = input.id.trim();
-    let preset = state
-        .app
-        .list_custom_presets()
-        .await
-        .into_iter()
-        .find(|preset| preset.id == id)
-        .ok_or_else(|| format!("Preset {id} not found"))?;
-    let default = default_preset(default_from_preset(&preset_record(&preset)));
-    state.app.set_default_preset(Some(default.clone())).await?;
-    Ok(json!({ "preset": default }))
+    let store = ServerPresetStore { state };
+    rustatio_mcp::set_default_preset(&store, input).await
 }
 
 pub async fn clear_default_preset(state: &ServerState) -> Result<Value, String> {
-    state.app.set_default_preset(None).await?;
-    Ok(json!({ "cleared": true }))
+    let store = ServerPresetStore { state };
+    rustatio_mcp::clear_default_preset(&store).await
 }
 
 pub async fn server_status(state: &ServerState, started_at: Instant, read_only: bool) -> Value {
@@ -296,20 +295,20 @@ pub async fn server_status(state: &ServerState, started_at: Instant, read_only: 
 async fn run_action(
     app: &AppState,
     id: &str,
-    action: BatchAction,
+    action: rustatio_mcp::BatchAction,
 ) -> Result<Option<FakerStats>, String> {
     match action {
-        BatchAction::Start => app.start_instance(id).await.map(|()| None),
-        BatchAction::Stop => app.stop_instance(id).await.map(Some),
-        BatchAction::Pause => app.pause_instance(id).await.map(|()| None),
-        BatchAction::Resume => app.resume_instance(id).await.map(|()| None),
-        BatchAction::Recover => app.recover_tracker_instance(id).await.map(Some),
+        rustatio_mcp::BatchAction::Start => app.start_instance(id).await.map(|()| None),
+        rustatio_mcp::BatchAction::Stop => app.stop_instance(id).await.map(Some),
+        rustatio_mcp::BatchAction::Pause => app.pause_instance(id).await.map(|()| None),
+        rustatio_mcp::BatchAction::Resume => app.resume_instance(id).await.map(|()| None),
+        rustatio_mcp::BatchAction::Recover => app.recover_tracker_instance(id).await.map(Some),
     }
 }
 
 fn action_value(id: &str, result: Result<Option<FakerStats>, String>) -> Value {
     match result {
-        Ok(Some(stats)) => match sanitize_stats(&stats) {
+        Ok(Some(stats)) => match rustatio_mcp::sanitize_stats(&stats) {
             Ok(stats) => json!({ "id": id, "ok": true, "stats": stats }),
             Err(error) => json!({ "id": id, "ok": false, "error": error }),
         },
@@ -318,7 +317,7 @@ fn action_value(id: &str, result: Result<Option<FakerStats>, String>) -> Value {
     }
 }
 
-pub async fn run_batch(app: &AppState, ids: &[String], action: BatchAction) -> Value {
+pub async fn run_batch(app: &AppState, ids: &[String], action: rustatio_mcp::BatchAction) -> Value {
     let mut results = Vec::with_capacity(ids.len());
     for id in ids {
         let result = run_action(app, id, action).await;
@@ -327,55 +326,136 @@ pub async fn run_batch(app: &AppState, ids: &[String], action: BatchAction) -> V
     json!({ "action": action.name(), "results": results })
 }
 
-pub async fn update_instances(app: &AppState, ids: &[String], patch: &InstancePatch) -> Value {
+enum UpdateStep {
+    Invalid { id: String, error: String },
+    Unchanged { id: String },
+    Changed { id: String, config: Box<FakerConfig> },
+}
+
+fn plan_updates(
+    instances: &mut HashMap<String, InstanceInfo>,
+    ids: &[String],
+    patch: &rustatio_mcp::InstancePatch,
+) -> Vec<UpdateStep> {
+    ids.iter()
+        .map(|id| {
+            let Some(info) = instances.remove(id) else {
+                return UpdateStep::Invalid {
+                    id: id.clone(),
+                    error: "Instance not found".to_string(),
+                };
+            };
+            let mut config = info.config;
+            match patch.apply(&mut config) {
+                Err(error) => UpdateStep::Invalid { id: id.clone(), error: error.to_string() },
+                Ok(()) if patch.has_config_changes() => {
+                    UpdateStep::Changed { id: id.clone(), config: Box::new(config) }
+                }
+                Ok(()) => UpdateStep::Unchanged { id: id.clone() },
+            }
+        })
+        .collect()
+}
+
+async fn update_tags_if_requested(
+    app: &AppState,
+    id: &str,
+    tags: Option<&[String]>,
+) -> Result<bool, String> {
+    match tags {
+        Some(tags) => {
+            app.update_instance_tags(id, tags.to_vec()).await?;
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
+struct UpdateSummary {
+    changed: bool,
+    config_updated: bool,
+    tags_updated: bool,
+    error: Option<String>,
+}
+
+fn update_result(id: &str, summary: UpdateSummary) -> Value {
+    let mut value = json!({
+        "id": id,
+        "ok": summary.error.is_none(),
+        "changed": summary.changed,
+        "config_updated": summary.config_updated,
+        "tags_updated": summary.tags_updated,
+    });
+    if let Some(error) = summary.error {
+        value["error"] = Value::String(error);
+    }
+    value
+}
+
+pub async fn update_instances(
+    app: &AppState,
+    ids: &[String],
+    patch: &rustatio_mcp::InstancePatch,
+) -> Value {
     let mut instances: HashMap<String, InstanceInfo> =
         app.list_instances().await.into_iter().map(|info| (info.id.clone(), info)).collect();
     let tags = patch.normalized_tags();
-    let mut results = Vec::with_capacity(ids.len());
+    let steps = plan_updates(&mut instances, ids, patch);
+    let entries: Vec<(String, FakerConfig)> = steps
+        .iter()
+        .filter_map(|step| match step {
+            UpdateStep::Changed { id, config } => Some((id.clone(), config.as_ref().clone())),
+            UpdateStep::Invalid { .. } | UpdateStep::Unchanged { .. } => None,
+        })
+        .collect();
+    let (succeeded, failed) = if entries.is_empty() {
+        (Vec::new(), Vec::new())
+    } else {
+        app.bulk_update_configs(entries).await
+    };
+    let succeeded: HashSet<String> = succeeded.into_iter().collect();
+    let failed: HashMap<String, String> = failed.into_iter().collect();
+    let mut results = Vec::with_capacity(steps.len());
 
-    for id in ids {
-        let Some(info) = instances.remove(id) else {
-            results.push(json!({ "id": id, "ok": false, "error": "Instance not found" }));
-            continue;
-        };
-
-        let mut config = info.config.clone();
-        if let Err(error) = patch.apply(&mut config) {
-            results.push(json!({ "id": id, "ok": false, "error": error.to_string() }));
-            continue;
-        }
-
-        let changed = patch.has_config_changes();
-        let mut config_updated = false;
-        let mut tags_updated = false;
-        let mut error = None;
-
-        if changed {
-            match app.update_instance_config_only(id, config).await {
-                Ok(()) => config_updated = true,
-                Err(message) => error = Some(message),
+    for step in steps {
+        let value = match step {
+            UpdateStep::Invalid { id, error } => json!({ "id": id, "ok": false, "error": error }),
+            UpdateStep::Unchanged { id } => {
+                let (tags_updated, error) =
+                    match update_tags_if_requested(app, &id, tags.as_deref()).await {
+                        Ok(updated) => (updated, None),
+                        Err(error) => (false, Some(error)),
+                    };
+                update_result(
+                    &id,
+                    UpdateSummary { changed: false, config_updated: false, tags_updated, error },
+                )
             }
-        }
-
-        if error.is_none() {
-            if let Some(tags) = &tags {
-                match app.update_instance_tags(id, tags.clone()).await {
-                    Ok(()) => tags_updated = true,
-                    Err(message) => error = Some(message),
+            UpdateStep::Changed { id, .. } => {
+                let config_updated = succeeded.contains(&id);
+                let mut error = if config_updated {
+                    None
+                } else {
+                    Some(
+                        failed
+                            .get(&id)
+                            .cloned()
+                            .unwrap_or_else(|| "Instance not found".to_string()),
+                    )
+                };
+                let mut tags_updated = false;
+                if error.is_none() {
+                    match update_tags_if_requested(app, &id, tags.as_deref()).await {
+                        Ok(updated) => tags_updated = updated,
+                        Err(message) => error = Some(message),
+                    }
                 }
+                update_result(
+                    &id,
+                    UpdateSummary { changed: true, config_updated, tags_updated, error },
+                )
             }
-        }
-
-        let mut value = json!({
-            "id": id,
-            "ok": error.is_none(),
-            "changed": changed,
-            "config_updated": config_updated,
-            "tags_updated": tags_updated,
-        });
-        if let Some(error) = error {
-            value["error"] = Value::String(error);
-        }
+        };
         results.push(value);
     }
 
@@ -383,33 +463,12 @@ pub async fn update_instances(app: &AppState, ids: &[String], patch: &InstancePa
 }
 
 pub async fn delete_instances(state: &ServerState, ids: &[String], force: bool) -> Value {
-    let watch_hashes: HashMap<String, [u8; 20]> = if force {
-        let mut hashes = HashMap::new();
-        for id in ids {
-            if let Some((InstanceSource::WatchFolder, info_hash)) =
-                state.app.get_instance_info_for_delete(id).await
-            {
-                hashes.insert(id.clone(), info_hash);
-            }
-        }
-        hashes
-    } else {
-        HashMap::new()
-    };
-
-    let (succeeded, failed) = state.app.delete_instances(ids, force).await;
-    let deleted: Vec<String> = ids.iter().filter(|id| succeeded.contains(id)).cloned().collect();
-    let succeeded: HashSet<String> = succeeded.into_iter().collect();
-    let failed: HashMap<String, String> = failed.into_iter().collect();
-
-    if !watch_hashes.is_empty() {
-        let watch = state.watch.write().await;
-        for id in &deleted {
-            if let Some(info_hash) = watch_hashes.get(id) {
-                watch.remove_info_hash(info_hash).await;
-            }
-        }
-    }
+    let (deleted_meta, failed_pairs) = state.delete_instances(ids, force).await;
+    let succeeded_ids: Vec<String> = deleted_meta.into_iter().map(|item| item.id).collect();
+    let deleted: Vec<String> =
+        ids.iter().filter(|id| succeeded_ids.contains(id)).cloned().collect();
+    let succeeded: HashSet<String> = succeeded_ids.into_iter().collect();
+    let failed: HashMap<String, String> = failed_pairs.into_iter().collect();
 
     let results: Vec<Value> = ids
         .iter()
@@ -433,11 +492,14 @@ pub async fn delete_instances(state: &ServerState, ids: &[String], force: bool) 
     })
 }
 
-pub async fn add_torrent(app: &AppState, input: &AddTorrentInput) -> CallToolResult {
+pub async fn add_torrent(app: &AppState, input: &rustatio_mcp::AddTorrentInput) -> CallToolResult {
     tool_result(add_torrent_result(app, input).await)
 }
 
-async fn add_torrent_result(app: &AppState, input: &AddTorrentInput) -> Result<Value, String> {
+async fn add_torrent_result(
+    app: &AppState,
+    input: &rustatio_mcp::AddTorrentInput,
+) -> Result<Value, String> {
     if input.tags.is_some() && input.settings.as_ref().is_some_and(|patch| patch.tags.is_some()) {
         return Err("Use either tags or settings.tags, not both".to_string());
     }
@@ -446,9 +508,13 @@ async fn add_torrent_result(app: &AppState, input: &AddTorrentInput) -> Result<V
     let tags = input
         .tags
         .as_deref()
-        .map(normalize_tags)
+        .map(rustatio_mcp::normalize_tags)
         .or_else(|| {
-            input.settings.as_ref().and_then(|patch| patch.tags.as_deref()).map(normalize_tags)
+            input
+                .settings
+                .as_ref()
+                .and_then(|patch| patch.tags.as_deref())
+                .map(rustatio_mcp::normalize_tags)
         })
         .unwrap_or_default();
 
@@ -496,7 +562,7 @@ async fn add_torrent_result(app: &AppState, input: &AddTorrentInput) -> Result<V
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::{WatchConfig, WatchService};
+    use crate::services::{new_watch_service, WatchConfig};
     use base64::Engine as _;
     use serde_json::json;
     use std::error::Error;
@@ -513,8 +579,8 @@ mod tests {
         .into_bytes()
     }
 
-    fn torrent_input(name: &str, tags: &[&str]) -> AddTorrentInput {
-        AddTorrentInput {
+    fn torrent_input(name: &str, tags: &[&str]) -> rustatio_mcp::AddTorrentInput {
+        rustatio_mcp::AddTorrentInput {
             path: None,
             base64: Some(base64::engine::general_purpose::STANDARD.encode(torrent_bytes(name))),
             settings: None,
@@ -580,7 +646,8 @@ mod tests {
             .into_iter()
             .find(|info| info.id == id)
             .ok_or_else(|| io::Error::other("instance missing before update"))?;
-        let patch: InstancePatch = serde_json::from_value(json!({"upload_rate": 123.0}))?;
+        let patch: rustatio_mcp::InstancePatch =
+            serde_json::from_value(json!({"upload_rate": 123.0}))?;
 
         let value = update_instances(&app, std::slice::from_ref(&id), &patch).await;
         let result = &value["results"][0];
@@ -605,7 +672,8 @@ mod tests {
         let data_dir = temp.path().to_string_lossy().into_owned();
         let app = AppState::new(&data_dir);
         let id = add(&app, "tags.txt", &["old"]).await?;
-        let patch: InstancePatch = serde_json::from_value(json!({"tags": ["new", " new "] }))?;
+        let patch: rustatio_mcp::InstancePatch =
+            serde_json::from_value(json!({"tags": ["new", " new "] }))?;
 
         let value = update_instances(&app, std::slice::from_ref(&id), &patch).await;
         let result = &value["results"][0];
@@ -623,7 +691,7 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let data_dir = temp.path().to_string_lossy().into_owned();
         let app = AppState::new(&data_dir);
-        let watch = WatchService::new(
+        let watch = new_watch_service(
             WatchConfig {
                 watch_dir: temp.path().join("watch"),
                 auto_start: false,
@@ -635,11 +703,14 @@ mod tests {
         let state =
             ServerState { app: app.clone(), watch: Arc::new(RwLock::new(watch)), mcp: None };
 
-        update_watch_config(&state, &WatchConfigInput { max_depth: Some(4), auto_start: None })
-            .await?;
+        update_watch_config(
+            &state,
+            &rustatio_mcp::WatchConfigInput { max_depth: Some(4), auto_start: None },
+        )
+        .await?;
         let value = update_watch_config(
             &state,
-            &WatchConfigInput { max_depth: None, auto_start: Some(true) },
+            &rustatio_mcp::WatchConfigInput { max_depth: None, auto_start: Some(true) },
         )
         .await?;
 
@@ -664,7 +735,7 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let data_dir = temp.path().to_string_lossy().into_owned();
         let app = AppState::new(&data_dir);
-        let watch = WatchService::new(
+        let watch = new_watch_service(
             WatchConfig {
                 watch_dir: temp.path().join("watch"),
                 auto_start: false,
@@ -675,7 +746,7 @@ mod tests {
         );
         let state =
             ServerState { app: app.clone(), watch: Arc::new(RwLock::new(watch)), mcp: None };
-        let input = UpdateDefaultConfigInput {
+        let input = rustatio_mcp::UpdateDefaultConfigInput {
             settings: serde_json::from_value(json!({ "upload_rate": 321.0 }))?,
         };
 
@@ -693,7 +764,7 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let data_dir = temp.path().to_string_lossy().into_owned();
         let app = AppState::new(&data_dir);
-        let watch = WatchService::new(
+        let watch = new_watch_service(
             WatchConfig {
                 watch_dir: temp.path().join("watch"),
                 auto_start: false,
@@ -704,7 +775,7 @@ mod tests {
         );
         let state =
             ServerState { app: app.clone(), watch: Arc::new(RwLock::new(watch)), mcp: None };
-        let input = PresetInput {
+        let input = rustatio_mcp::PresetInput {
             id: None,
             name: "MCP safe preset".to_string(),
             description: Some("Test preset".to_string()),
@@ -722,12 +793,17 @@ mod tests {
             .to_string();
         assert_eq!(app.list_custom_presets().await.len(), 1);
 
-        let default = set_default_preset(&state, &SetDefaultPresetInput { id: id.clone() }).await?;
+        let default =
+            set_default_preset(&state, &rustatio_mcp::SetDefaultPresetInput { id: id.clone() })
+                .await?;
         assert_eq!(default["preset"]["id"].as_str(), Some(id.as_str()));
         assert!(app.get_default_preset().await.is_some());
 
-        let deleted =
-            delete_preset(&state, &DeletePresetInput { id: id.clone(), confirm: true }).await?;
+        let deleted = delete_preset(
+            &state,
+            &rustatio_mcp::DeletePresetInput { id: id.clone(), confirm: true },
+        )
+        .await?;
         assert_eq!(deleted["deleted"].as_str(), Some(id.as_str()));
         assert!(app.list_custom_presets().await.is_empty());
         assert!(app.get_default_preset().await.is_none());

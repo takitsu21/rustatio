@@ -91,182 +91,96 @@ impl ClientType {
 
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
-    pub client_type: ClientType,
     pub version: String,
     pub peer_id_prefix: String,
     pub user_agent: String,
-    pub http_version: HttpVersion,
-    pub num_want: u32,
-    pub supports_compact: bool,
     pub supports_crypto: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HttpVersion {
-    Http10,
-    Http11,
+#[derive(Clone, Copy)]
+enum VersionCode {
+    Dots,
+    Parts3(&'static str),
+    Transmission(&'static str),
+}
+
+#[derive(Clone, Copy)]
+struct ClientSpec {
+    prefix: &'static str,
+    name: &'static str,
+    version_code: VersionCode,
 }
 
 impl ClientConfig {
     /// Get configuration for a specific client
     pub fn get(client_type: ClientType, version: Option<String>) -> Self {
+        let spec = Self::spec(client_type);
+        let version = version.unwrap_or_else(|| client_type.info().default_version);
+        let code = Self::version_code(&version, spec.version_code);
+        let padded = code.pad_to_width_with_char(4, '0');
+
+        Self {
+            version: version.clone(),
+            peer_id_prefix: format!("-{}{padded}-", spec.prefix),
+            user_agent: format!("{}/{version}", spec.name),
+            supports_crypto: true,
+        }
+    }
+
+    const fn spec(client_type: ClientType) -> ClientSpec {
         match client_type {
-            ClientType::UTorrent => Self::utorrent(version),
-            ClientType::QBittorrent => Self::qbittorrent(version),
-            ClientType::Transmission => Self::transmission(version),
-            ClientType::Deluge => Self::deluge(version),
-            ClientType::BitTorrent => Self::bittorrent(version),
-            ClientType::RTorrent => Self::rtorrent(version),
+            ClientType::UTorrent => {
+                ClientSpec { prefix: "UT", name: "uTorrent", version_code: VersionCode::Dots }
+            }
+            ClientType::QBittorrent => ClientSpec {
+                prefix: "qB",
+                name: "qBittorrent",
+                version_code: VersionCode::Parts3("514"),
+            },
+            ClientType::Transmission => ClientSpec {
+                prefix: "TR",
+                name: "Transmission",
+                version_code: VersionCode::Transmission("400"),
+            },
+            ClientType::Deluge => ClientSpec {
+                prefix: "DE",
+                name: "Deluge",
+                version_code: VersionCode::Parts3("211"),
+            },
+            ClientType::BitTorrent => ClientSpec {
+                prefix: "BT",
+                name: "BitTorrent",
+                version_code: VersionCode::Parts3("7110"),
+            },
+            ClientType::RTorrent => ClientSpec {
+                prefix: "RT",
+                name: "rTorrent",
+                version_code: VersionCode::Parts3("0161"),
+            },
         }
     }
 
-    /// uTorrent client configuration
-    fn utorrent(version: Option<String>) -> Self {
-        let info = ClientType::UTorrent.info();
-        let version = version.unwrap_or(info.default_version);
-        let version_code = version.replace('.', "");
-
-        // Pad to exactly 4 characters
-        let padded_version = version_code.pad_to_width_with_char(4, '0');
-
-        Self {
-            client_type: ClientType::UTorrent,
-            version: version.clone(),
-            peer_id_prefix: format!("-UT{padded_version}-"),
-            user_agent: format!("uTorrent/{version}"),
-            http_version: HttpVersion::Http11,
-            num_want: 200,
-            supports_compact: true,
-            supports_crypto: true,
-        }
-    }
-
-    /// qBittorrent client configuration
-    fn qbittorrent(version: Option<String>) -> Self {
-        let info = ClientType::QBittorrent.info();
-        let version = version.unwrap_or(info.default_version);
-        let parts: Vec<&str> = version.split('.').collect();
-        let version_code = if parts.len() >= 3 {
-            format!("{}{}{}", parts[0], parts[1], parts[2])
-        } else {
-            "514".to_string()
-        };
-
-        // Pad to exactly 4 characters
-        let padded_version = version_code.pad_to_width_with_char(4, '0');
-
-        Self {
-            client_type: ClientType::QBittorrent,
-            version: version.clone(),
-            peer_id_prefix: format!("-qB{padded_version}-"),
-            user_agent: format!("qBittorrent/{version}"),
-            http_version: HttpVersion::Http11,
-            num_want: 200,
-            supports_compact: true,
-            supports_crypto: true,
-        }
-    }
-
-    /// Transmission client configuration
-    fn transmission(version: Option<String>) -> Self {
-        let info = ClientType::Transmission.info();
-        let version = version.unwrap_or(info.default_version);
-        let parts: Vec<&str> = version.split('.').collect();
-        let version_code = if parts.len() >= 2 {
-            format!("{}{}", parts[0], parts[1].pad_to_width_with_char(2, '0'))
-        } else {
-            "400".to_string()
-        };
-
-        // Pad to exactly 4 characters
-        let padded_version = version_code.pad_to_width_with_char(4, '0');
-
-        Self {
-            client_type: ClientType::Transmission,
-            version: version.clone(),
-            peer_id_prefix: format!("-TR{padded_version}-"),
-            user_agent: format!("Transmission/{version}"),
-            http_version: HttpVersion::Http11,
-            num_want: 80,
-            supports_compact: true,
-            supports_crypto: true,
-        }
-    }
-
-    /// Deluge client configuration
-    fn deluge(version: Option<String>) -> Self {
-        let info = ClientType::Deluge.info();
-        let version = version.unwrap_or(info.default_version);
-        let parts: Vec<&str> = version.split('.').collect();
-        let version_code = if parts.len() >= 3 {
-            format!("{}{}{}", parts[0], parts[1], parts[2])
-        } else {
-            "211".to_string()
-        };
-
-        // Pad to exactly 4 characters
-        let padded_version = version_code.pad_to_width_with_char(4, '0');
-
-        Self {
-            client_type: ClientType::Deluge,
-            version: version.clone(),
-            peer_id_prefix: format!("-DE{padded_version}-"),
-            user_agent: format!("Deluge/{version}"),
-            http_version: HttpVersion::Http11,
-            num_want: 200,
-            supports_compact: true,
-            supports_crypto: true,
-        }
-    }
-
-    /// `BitTorrent` client configuration
-    fn bittorrent(version: Option<String>) -> Self {
-        let info = ClientType::BitTorrent.info();
-        let version = version.unwrap_or(info.default_version);
-        let parts: Vec<&str> = version.split('.').collect();
-        let version_code = if parts.len() >= 3 {
-            format!("{}{}{}", parts[0], parts[1], parts[2])
-        } else {
-            "7110".to_string()
-        };
-
-        // Pad to exactly 4 characters
-        let padded_version = version_code.pad_to_width_with_char(4, '0');
-
-        Self {
-            client_type: ClientType::BitTorrent,
-            version: version.clone(),
-            peer_id_prefix: format!("-BT{padded_version}-"),
-            user_agent: format!("BitTorrent/{version}"),
-            http_version: HttpVersion::Http11,
-            num_want: 200,
-            supports_compact: true,
-            supports_crypto: true,
-        }
-    }
-
-    /// rTorrent client configuration
-    fn rtorrent(version: Option<String>) -> Self {
-        let info = ClientType::RTorrent.info();
-        let version = version.unwrap_or(info.default_version);
-        let parts: Vec<&str> = version.split('.').collect();
-        let version_code = if parts.len() >= 3 {
-            format!("{}{}{}", parts[0], parts[1], parts[2])
-        } else {
-            "0161".to_string()
-        };
-
-        let padded_version = version_code.pad_to_width_with_char(4, '0');
-
-        Self {
-            client_type: ClientType::RTorrent,
-            version: version.clone(),
-            peer_id_prefix: format!("-RT{padded_version}-"),
-            user_agent: format!("rTorrent/{version}"),
-            http_version: HttpVersion::Http11,
-            num_want: 50,
-            supports_compact: true,
-            supports_crypto: true,
+    fn version_code(version: &str, format: VersionCode) -> String {
+        match format {
+            VersionCode::Dots => version.replace('.', ""),
+            VersionCode::Parts3(fallback) => {
+                let mut parts = version.split('.');
+                match (parts.next(), parts.next(), parts.next()) {
+                    (Some(major), Some(minor), Some(patch)) => {
+                        format!("{major}{minor}{patch}")
+                    }
+                    _ => fallback.to_string(),
+                }
+            }
+            VersionCode::Transmission(fallback) => {
+                let mut parts = version.split('.');
+                match (parts.next(), parts.next()) {
+                    (Some(major), Some(minor)) => {
+                        format!("{major}{}", minor.pad_to_width_with_char(2, '0'))
+                    }
+                    _ => fallback.to_string(),
+                }
+            }
         }
     }
 
@@ -475,53 +389,62 @@ mod tests {
     #[test]
     fn test_client_config_qbittorrent() {
         let config = ClientConfig::get(ClientType::QBittorrent, None);
-        assert_eq!(config.client_type, ClientType::QBittorrent);
+        assert_eq!(config.peer_id_prefix, "-qB5310-");
         assert!(config.user_agent.contains("qBittorrent"));
-        assert_eq!(config.http_version, HttpVersion::Http11);
-        assert!(config.supports_compact);
         assert!(config.supports_crypto);
     }
 
     #[test]
     fn test_client_config_utorrent() {
         let config = ClientConfig::get(ClientType::UTorrent, None);
-        assert_eq!(config.client_type, ClientType::UTorrent);
+        assert_eq!(config.peer_id_prefix, "-UT3600-");
         assert!(config.user_agent.contains("uTorrent") || config.user_agent.contains("µTorrent"));
-        assert_eq!(config.http_version, HttpVersion::Http11);
     }
 
     #[test]
     fn test_client_config_transmission() {
         let config = ClientConfig::get(ClientType::Transmission, None);
-        assert_eq!(config.client_type, ClientType::Transmission);
+        assert_eq!(config.peer_id_prefix, "-TR4100-");
         assert!(config.user_agent.contains("Transmission"));
     }
 
     #[test]
     fn test_client_config_deluge() {
         let config = ClientConfig::get(ClientType::Deluge, None);
-        assert_eq!(config.client_type, ClientType::Deluge);
+        assert_eq!(config.peer_id_prefix, "-DE2200-");
         assert!(config.user_agent.contains("Deluge"));
     }
 
     #[test]
     fn test_client_config_bittorrent() {
         let config = ClientConfig::get(ClientType::BitTorrent, None);
-        assert_eq!(config.client_type, ClientType::BitTorrent);
+        assert_eq!(config.peer_id_prefix, "-BT7110-");
         assert!(config.user_agent.contains("BitTorrent"));
-        assert_eq!(config.http_version, HttpVersion::Http11);
-        assert!(config.supports_compact);
         assert!(config.supports_crypto);
     }
 
     #[test]
     fn test_client_config_rtorrent() {
         let config = ClientConfig::get(ClientType::RTorrent, None);
-        assert_eq!(config.client_type, ClientType::RTorrent);
+        assert_eq!(config.peer_id_prefix, "-RT0162-");
         assert!(config.user_agent.contains("rTorrent"));
-        assert_eq!(config.http_version, HttpVersion::Http11);
-        assert!(config.supports_compact);
         assert!(config.supports_crypto);
+    }
+
+    #[test]
+    fn version_codes_preserve_client_fallbacks() {
+        let qb = ClientConfig::get(ClientType::QBittorrent, Some("4.5".to_string()));
+        assert_eq!(qb.peer_id_prefix, "-qB5140-");
+        let deluge = ClientConfig::get(ClientType::Deluge, Some("2.1".to_string()));
+        assert_eq!(deluge.peer_id_prefix, "-DE2110-");
+        let bit = ClientConfig::get(ClientType::BitTorrent, Some("bad".to_string()));
+        assert_eq!(bit.peer_id_prefix, "-BT7110-");
+        let rt = ClientConfig::get(ClientType::RTorrent, Some("1".to_string()));
+        assert_eq!(rt.peer_id_prefix, "-RT0161-");
+        let tr = ClientConfig::get(ClientType::Transmission, Some("4".to_string()));
+        assert_eq!(tr.peer_id_prefix, "-TR4000-");
+        let tr_full = ClientConfig::get(ClientType::Transmission, Some("4.1.4".to_string()));
+        assert_eq!(tr_full.peer_id_prefix, "-TR4100-");
     }
 
     #[test]

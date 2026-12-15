@@ -1,22 +1,36 @@
 <script>
   import { onMount } from 'svelte';
   import { api, getRunMode } from '$lib/api.js';
-  import { copyText } from '$lib/clipboard.js';
-  import { formatLastSeen, isClientActive } from '$lib/mcp.js';
+  import { isClientActive } from '$lib/mcp.js';
+  import McpClientsList from './McpClientsList.svelte';
   import McpConfigBlock from './McpConfigBlock.svelte';
   import McpServerInfo from './McpServerInfo.svelte';
   import McpTokenRow from './McpTokenRow.svelte';
+  import {
+    claudeDesktopConfig as buildClaudeDesktopConfig,
+    copyMcpText,
+    openCodeConfig as buildOpenCodeConfig,
+    prettyJson,
+  } from './mcpConfigBuilders.js';
+  import {
+    getMcpNow,
+    getMcpState,
+    isMcpDesktop,
+    refreshMcpStatus,
+    setMcpState,
+    subscribeMcpPolling,
+  } from './mcpStatus.svelte.js';
 
-  const isDesktop = getRunMode() === 'desktop';
+  const isDesktop = isMcpDesktop();
   const isServer = getRunMode() === 'server';
 
-  let state = $state(null);
   let configs = $state(null);
   let loading = $state(true);
   let busy = $state(false);
   let error = $state('');
   let message = $state('');
-  let now = $state(Date.now());
+  const state = $derived(getMcpState());
+  const now = $derived(getMcpNow());
 
   const status = $derived(state?.status ?? null);
   const running = $derived(Boolean(status?.running));
@@ -29,24 +43,12 @@
     error = '';
 
     try {
-      state = await api.getMcpStatus();
-      configs =
-        state?.enabled && state?.status?.running ? await api.getMcpConnectionConfigs() : null;
+      const next = await refreshMcpStatus({ reportError: true });
+      configs = next?.enabled && next?.status?.running ? await api.getMcpConnectionConfigs() : null;
     } catch (e) {
       error = e?.message || String(e);
     } finally {
       loading = false;
-    }
-  }
-
-  async function refreshStatus() {
-    if (!isDesktop) return;
-    try {
-      state = await api.getMcpStatus();
-    } catch {
-      // Keep the last known status; the header indicator reports connection state.
-    } finally {
-      now = Date.now();
     }
   }
 
@@ -56,8 +58,9 @@
     message = '';
 
     try {
-      state = await api.setMcpEnabled(enabled);
-      configs = state?.status?.running ? await api.getMcpConnectionConfigs() : null;
+      const next = await api.setMcpEnabled(enabled);
+      setMcpState(next);
+      configs = next?.status?.running ? await api.getMcpConnectionConfigs() : null;
       message = enabled ? 'MCP server started' : 'MCP server stopped';
     } catch (e) {
       error = e?.message || String(e);
@@ -73,7 +76,8 @@
     message = '';
 
     try {
-      state = await api.setMcpReadOnly(readOnly);
+      const next = await api.setMcpReadOnly(readOnly);
+      setMcpState(next);
       message = readOnly ? 'Mutating tools disabled' : 'Mutating tools enabled';
     } catch (e) {
       error = e?.message || String(e);
@@ -99,67 +103,41 @@
   }
 
   function copy(text, label) {
-    copyText(text)
-      .then(() => {
-        message = `Copied ${label}`;
+    copyMcpText(text, label, {
+      onSuccess: value => {
+        message = value;
         error = '';
-      })
-      .catch(e => {
-        error = `Failed to copy: ${e?.message || String(e)}`;
-      });
-  }
-
-  function pretty(value) {
-    return JSON.stringify(value ?? null, null, 2);
+      },
+      onError: value => {
+        error = value;
+      },
+    });
   }
 
   function claudeDesktopConfig() {
     if (!configs) return '';
-    if (configs.claudeDesktop) return pretty(configs.claudeDesktop);
 
-    return pretty({
-      mcpServers: {
-        rustatio: {
-          command: 'npx',
-          args: [
-            '-y',
-            'mcp-remote',
-            configs.url,
-            '--header',
-            `Authorization: Bearer ${configs.token}`,
-          ],
-        },
-      },
+    return buildClaudeDesktopConfig({
+      url: configs.url,
+      authorization: `Bearer ${configs.token}`,
+      existing: configs.claudeDesktop,
     });
   }
 
   function openCodeConfig() {
     if (!configs) return '';
 
-    return pretty({
-      $schema: 'https://opencode.ai/config.json',
-      mcp: {
-        servers: {
-          'rustatio-desktop': {
-            type: 'remote',
-            url: configs.url,
-            oauth: false,
-            headers: {
-              Authorization: `Bearer ${configs.token}`,
-            },
-          },
-        },
-      },
+    return buildOpenCodeConfig({
+      name: 'rustatio-desktop',
+      url: configs.url,
+      authorization: `Bearer ${configs.token}`,
     });
   }
 
   onMount(() => {
     load();
-    const timer = setInterval(() => {
-      now = Date.now();
-      refreshStatus();
-    }, 5000);
-    return () => clearInterval(timer);
+    if (!isDesktop) return;
+    return subscribeMcpPolling();
   });
 </script>
 
@@ -273,7 +251,7 @@
 
             <McpConfigBlock
               title="Cursor"
-              value={pretty(configs.cursor)}
+              value={prettyJson(configs.cursor)}
               label="Copy config"
               {copy}
               secret={configs.token}
@@ -281,7 +259,7 @@
 
             <McpConfigBlock
               title="VS Code"
-              value={pretty(configs.vscode)}
+              value={prettyJson(configs.vscode)}
               label="Copy config"
               {copy}
               secret={configs.token}
@@ -328,37 +306,7 @@
               {activeClients.length} active · {clients.length} known
             </p>
           </div>
-          {#if clients.length}
-            <div class="mt-2 space-y-2">
-              {#each clients as client (client.key)}
-                {@const active = isClientActive(client.lastSeen, now)}
-                <div class="flex items-start gap-2 text-xs">
-                  <span
-                    class="mt-1 h-1.5 w-1.5 shrink-0 rounded-full {active
-                      ? 'bg-stat-upload'
-                      : 'bg-muted-foreground'}"
-                  ></span>
-                  <div>
-                    <p class="text-foreground">
-                      {client.name || client.userAgent || 'Unknown client'}
-                      {#if client.version}<span class="text-muted-foreground">
-                          v{client.version}
-                        </span>{/if}
-                    </p>
-                    <p class="text-[0.625rem] text-muted-foreground">
-                      {active
-                        ? 'Active now'
-                        : `Last active ${formatLastSeen(client.lastSeen, now)}`}
-                    </p>
-                  </div>
-                </div>
-              {/each}
-            </div>
-          {:else}
-            <p class="mt-2 text-[0.6875rem] text-muted-foreground">
-              No clients have connected yet.
-            </p>
-          {/if}
+          <McpClientsList {clients} {now} />
         </div>
       {/if}
     {/if}

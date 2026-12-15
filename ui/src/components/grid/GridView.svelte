@@ -10,6 +10,8 @@
   } from '$lib/grid/gridStore.js';
   import { instanceActions, instances } from '$lib/core/instanceStore.js';
   import { clearAllGridFilters } from '$lib/grid/gridFilters.js';
+  import { getForwardedPort, isNetworkConfigured } from '$lib/core/network.js';
+  import { getVpnPortSyncEnabled } from '../common/vpnPortSync.js';
   import GridFiltersPanel from './GridFiltersPanel.svelte';
   import GridToolbar from './GridToolbar.svelte';
   import GridTable from './GridTable.svelte';
@@ -53,14 +55,7 @@
   let selectedSummaries = $derived(
     $filteredGridInstances.filter(instance => $selectedIds.has(instance.id))
   );
-
-  function isNetworkConfigured(status) {
-    return status?.configured !== false;
-  }
-
-  function getVpnPortSyncEnabled(status) {
-    return isNetworkConfigured(status) && (status?.vpn_port_sync_enabled ?? true);
-  }
+  let forwardedPort = $derived(getForwardedPort(networkStatus));
 
   let activeFiltersCount = $derived(
     ($gridFilters.stateFilter !== 'all' ? 1 : 0) +
@@ -303,7 +298,7 @@
 <GridImportDialog
   bind:isOpen={importDialogOpen}
   vpnPortSyncVisible={true}
-  currentForwardedPort={networkStatus?.forwarded_port ?? networkStatus?.forwardedPort ?? null}
+  currentForwardedPort={forwardedPort}
   networkStatusConfigured={isNetworkConfigured(networkStatus)}
   vpnPortSyncEnabled={getVpnPortSyncEnabled(networkStatus)}
   {networkStatusError}
@@ -317,7 +312,7 @@
   fallbackInstances={$instances.filter(instance => $selectedIds.has(instance.id))}
   {clients}
   {clientVersions}
-  currentForwardedPort={networkStatus?.forwarded_port ?? networkStatus?.forwardedPort ?? null}
+  currentForwardedPort={forwardedPort}
   vpnPortSyncVisible={true}
   networkStatusConfigured={isNetworkConfigured(networkStatus)}
   vpnPortSyncEnabled={getVpnPortSyncEnabled(networkStatus)}

@@ -1,3 +1,4 @@
+#[cfg(test)]
 use serde::Serialize;
 use std::collections::HashMap;
 use thiserror::Error;
@@ -19,7 +20,8 @@ pub fn parse(data: &[u8]) -> Result<serde_bencode::value::Value> {
     serde_bencode::from_bytes(data).map_err(|e| BencodeError::ParseError(e.to_string()))
 }
 
-/// Encode data to bencode format
+/// Encode data to bencode format for tests and fixtures.
+#[cfg(test)]
 pub fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>> {
     serde_bencode::to_bytes(value).map_err(|e| BencodeError::ParseError(e.to_string()))
 }
@@ -44,20 +46,6 @@ pub fn get_int(dict: &HashMap<Vec<u8>, serde_bencode::value::Value>, key: &str) 
     dict.get(key.as_bytes())
         .and_then(|v| match v {
             serde_bencode::value::Value::Int(i) => Some(*i),
-            _ => None,
-        })
-        .ok_or_else(|| BencodeError::InvalidStructure(format!("Missing or invalid key: {key}")))
-}
-
-/// Extract bytes value from a bencode dictionary
-#[allow(clippy::implicit_hasher)]
-pub fn get_bytes(
-    dict: &HashMap<Vec<u8>, serde_bencode::value::Value>,
-    key: &str,
-) -> Result<Vec<u8>> {
-    dict.get(key.as_bytes())
-        .and_then(|v| match v {
-            serde_bencode::value::Value::Bytes(b) => Some(b.clone()),
             _ => None,
         })
         .ok_or_else(|| BencodeError::InvalidStructure(format!("Missing or invalid key: {key}")))
@@ -166,28 +154,6 @@ mod tests {
     fn test_get_int_wrong_type() {
         let dict = map(vec![(b"num".to_vec(), Value::Bytes(b"x".to_vec()))]);
         let result = get_int(&dict, "num");
-        assert!(matches!(result, Err(BencodeError::InvalidStructure(_))));
-    }
-
-    #[test]
-    fn test_get_bytes_ok() -> Result<()> {
-        let dict = map(vec![(b"data".to_vec(), Value::Bytes(b"abc".to_vec()))]);
-        let value = get_bytes(&dict, "data")?;
-        assert_eq!(value, b"abc".to_vec());
-        Ok(())
-    }
-
-    #[test]
-    fn test_get_bytes_missing() {
-        let dict = HashMap::new();
-        let result = get_bytes(&dict, "data");
-        assert!(matches!(result, Err(BencodeError::InvalidStructure(_))));
-    }
-
-    #[test]
-    fn test_get_bytes_wrong_type() {
-        let dict = map(vec![(b"data".to_vec(), Value::Int(1))]);
-        let result = get_bytes(&dict, "data");
         assert!(matches!(result, Err(BencodeError::InvalidStructure(_))));
     }
 

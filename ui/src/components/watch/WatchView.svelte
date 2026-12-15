@@ -226,6 +226,23 @@
     }
   }
 
+  async function refreshAfterMutation() {
+    await instanceActions.reconcileWithBackend();
+    await loadWatchData();
+  }
+
+  async function persistAutoStart(next, previous, event, restoreCheckbox) {
+    watchConfig.auto_start = next;
+    const saved = await saveWatchConfig({ auto_start: next });
+    if (!saved) {
+      watchConfig.auto_start = previous;
+      if (restoreCheckbox && event?.target) {
+        event.target.checked = previous;
+      }
+    }
+    return saved;
+  }
+
   async function saveWatchConfig(partial) {
     const merged = {
       max_depth: Number(partial?.max_depth ?? watchConfig.max_depth ?? 1),
@@ -307,16 +324,11 @@
 
         if (ask) {
           await api.gridStart(targets);
-          await instanceActions.reconcileWithBackend();
-          await loadWatchData();
+          await refreshAfterMutation();
         }
       }
 
-      watchConfig.auto_start = next;
-      const saved = await saveWatchConfig({ auto_start: next });
-      if (!saved) {
-        watchConfig.auto_start = previous;
-      }
+      await persistAutoStart(next, previous, event, false);
       return;
     }
 
@@ -328,14 +340,7 @@
       .filter(id => id.length > 0);
 
     if (runningTargets.length === 0) {
-      watchConfig.auto_start = next;
-      const saved = await saveWatchConfig({ auto_start: next });
-      if (!saved) {
-        watchConfig.auto_start = previous;
-        if (event?.target) {
-          event.target.checked = previous;
-        }
-      }
+      await persistAutoStart(next, previous, event, true);
       return;
     }
 
@@ -349,18 +354,10 @@
 
     if (askStop) {
       await api.gridStop(runningTargets);
-      await instanceActions.reconcileWithBackend();
-      await loadWatchData();
+      await refreshAfterMutation();
     }
 
-    watchConfig.auto_start = next;
-    const saved = await saveWatchConfig({ auto_start: next });
-    if (!saved) {
-      watchConfig.auto_start = previous;
-      if (event?.target) {
-        event.target.checked = previous;
-      }
-    }
+    await persistAutoStart(next, previous, event, true);
   }
 
   async function pickWatchDirectory() {
@@ -398,8 +395,7 @@
       if (lastSelectedPath === String(filename)) {
         lastSelectedPath = '';
       }
-      await instanceActions.reconcileWithBackend();
-      await loadWatchData();
+      await refreshAfterMutation();
     } catch (e) {
       console.error('Failed to delete file:', e);
       error = e.message;
@@ -422,8 +418,7 @@
       await Promise.all(jobs);
       selectedPaths = new Set();
       lastSelectedPath = '';
-      await instanceActions.reconcileWithBackend();
-      await loadWatchData();
+      await refreshAfterMutation();
     } catch (e) {
       console.error('Failed to delete selected files:', e);
       error = e.message || 'Failed to delete selected files';
@@ -454,8 +449,7 @@
         }
       }
 
-      await instanceActions.reconcileWithBackend();
-      await loadWatchData();
+      await refreshAfterMutation();
     } catch (e) {
       console.error('Failed to reload selected files:', e);
       error = e.message || 'Failed to reload selected files';
@@ -566,8 +560,7 @@
     try {
       const jobs = files.map(file => api.deleteWatchFile(file.filename));
       await Promise.all(jobs);
-      await instanceActions.reconcileWithBackend();
-      await loadWatchData();
+      await refreshAfterMutation();
     } catch (e) {
       console.error('Failed to delete folder files:', e);
       error = e.message || 'Failed to delete folder files';
@@ -580,8 +573,7 @@
     reloadingFile = filename;
     try {
       await api.reloadWatchFile(filename);
-      await instanceActions.reconcileWithBackend();
-      await loadWatchData();
+      await refreshAfterMutation();
     } catch (e) {
       console.error('Failed to reload file:', e);
       error = e.message;
@@ -595,8 +587,7 @@
     error = '';
     try {
       await api.reloadAllWatchFiles();
-      await instanceActions.reconcileWithBackend();
-      await loadWatchData();
+      await refreshAfterMutation();
     } catch (e) {
       console.error('Failed to reload all files:', e);
       error = e.message;
@@ -650,6 +641,16 @@
     displayRows.filter(row => row.type === 'file').map(row => String(row.path))
   );
   let selectedCount = $derived.by(() => selectedPaths.size);
+  let isBusy = $derived(
+    isLoading ||
+      isReloading ||
+      reloadingSelected ||
+      deletingSelected ||
+      Boolean(reloadingFile) ||
+      Boolean(deletingFile) ||
+      Boolean(deletingFolder) ||
+      saveConfigBusy
+  );
   let allVisibleSelected = $derived.by(
     () => visibleFilePaths.length > 0 && visibleFilePaths.every(path => selectedPaths.has(path))
   );
@@ -834,14 +835,7 @@
         </div>
         <Button
           onclick={loadWatchData}
-          disabled={isLoading ||
-            isReloading ||
-            reloadingSelected ||
-            deletingSelected ||
-            Boolean(reloadingFile) ||
-            Boolean(deletingFile) ||
-            Boolean(deletingFolder) ||
-            saveConfigBusy}
+          disabled={isBusy}
           size="sm"
           variant="outline"
           class="gap-1.5"
@@ -853,14 +847,7 @@
         </Button>
         <Button
           onclick={handleReloadAll}
-          disabled={isLoading ||
-            isReloading ||
-            reloadingSelected ||
-            deletingSelected ||
-            Boolean(reloadingFile) ||
-            Boolean(deletingFile) ||
-            Boolean(deletingFolder) ||
-            saveConfigBusy}
+          disabled={isBusy}
           size="sm"
           variant="outline"
           class="gap-1.5"
@@ -872,15 +859,7 @@
         </Button>
         <Button
           onclick={handleReloadSelected}
-          disabled={selectedCount === 0 ||
-            reloadingSelected ||
-            deletingSelected ||
-            isLoading ||
-            isReloading ||
-            Boolean(reloadingFile) ||
-            Boolean(deletingFile) ||
-            Boolean(deletingFolder) ||
-            saveConfigBusy}
+          disabled={selectedCount === 0 || isBusy}
           size="sm"
           variant="outline"
           class="gap-1.5"
@@ -898,15 +877,7 @@
         </Button>
         <Button
           onclick={handleDeleteSelected}
-          disabled={selectedCount === 0 ||
-            deletingSelected ||
-            reloadingSelected ||
-            isLoading ||
-            isReloading ||
-            Boolean(reloadingFile) ||
-            Boolean(deletingFile) ||
-            Boolean(deletingFolder) ||
-            saveConfigBusy}
+          disabled={selectedCount === 0 || isBusy}
           size="sm"
           variant="outline"
           class="gap-1.5 text-stat-leecher border-stat-leecher/40 hover:bg-stat-leecher/10"

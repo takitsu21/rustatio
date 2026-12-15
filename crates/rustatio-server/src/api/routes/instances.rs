@@ -7,16 +7,15 @@ use axum::{
     routing::{delete, get, patch},
     Json, Router,
 };
-use rustatio_core::{FakerConfig, TorrentSummary};
+use rustatio_core::FakerConfig;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
 use crate::api::{
-    common::{ApiError, ApiSuccess, EmptyData},
+    common::{read_torrent_upload, ApiError, ApiSuccess, EmptyData},
     routes::torrents::LoadTorrentResponse,
     ServerState,
 };
-use crate::services::persistence::InstanceSource;
 use crate::services::InstanceInfo;
 
 #[derive(serde::Serialize, ToSchema)]
@@ -86,19 +85,8 @@ pub async fn delete_instance(
     Path(id): Path<String>,
     Query(query): Query<DeleteInstanceQuery>,
 ) -> Response {
-    let instance_info = state.app.get_instance_info_for_delete(&id).await;
-
-    match state.app.delete_instance(&id, query.force).await {
-        Ok(()) => {
-            if query.force {
-                if let Some((source, info_hash)) = instance_info {
-                    if source == InstanceSource::WatchFolder {
-                        state.watch.write().await.remove_info_hash(&info_hash).await;
-                    }
-                }
-            }
-            ApiSuccess::response(EmptyData {})
-        }
+    match state.delete_instance(&id, query.force).await {
+        Ok(_) => ApiSuccess::response(EmptyData {}),
         Err(e) => ApiError::response(StatusCode::BAD_REQUEST, e),
     }
 }
@@ -126,65 +114,28 @@ pub async fn load_instance_torrent(
     Path(id): Path<String>,
     mut multipart: Multipart,
 ) -> Response {
-    loop {
-        match multipart.next_field().await {
-            Ok(Some(field)) => {
-                if field.name() == Some("file") {
-                    match field.bytes().await {
-                        Ok(bytes) => match TorrentSummary::from_bytes(&bytes) {
-                            Ok(summary) => {
-                                if let Some(existing_id) =
-                                    state.app.duplicate_instance_id(&id, &summary.info_hash).await
-                                {
-                                    return ApiError::response(
-                                        StatusCode::BAD_REQUEST,
-                                        format!(
-                                            "Duplicate torrent skipped: already imported as instance {existing_id}"
-                                        ),
-                                    );
-                                }
-                                let response_torrent = summary.clone();
-                                let compact_torrent = summary.to_info();
-                                if let Err(e) =
-                                    state.app.create_idle_instance(&id, compact_torrent).await
-                                {
-                                    return ApiError::response(
-                                        StatusCode::INTERNAL_SERVER_ERROR,
-                                        format!("Failed to create instance: {e}"),
-                                    );
-                                }
+    let summary = match read_torrent_upload(&mut multipart).await {
+        Ok(summary) => summary,
+        Err(e) => return ApiError::response(StatusCode::BAD_REQUEST, e),
+    };
 
-                                return ApiSuccess::response(LoadTorrentResponse {
-                                    torrent: response_torrent,
-                                });
-                            }
-                            Err(e) => {
-                                return ApiError::response(
-                                    StatusCode::BAD_REQUEST,
-                                    format!("Failed to parse torrent: {e}"),
-                                );
-                            }
-                        },
-                        Err(e) => {
-                            return ApiError::response(
-                                StatusCode::BAD_REQUEST,
-                                format!("Failed to read file: {e}"),
-                            );
-                        }
-                    }
-                }
-            }
-            Ok(None) => break,
-            Err(e) => {
-                return ApiError::response(
-                    StatusCode::BAD_REQUEST,
-                    format!("Failed to parse upload: {e}"),
-                );
-            }
-        }
+    if let Some(existing_id) = state.app.duplicate_instance_id(&id, &summary.info_hash).await {
+        return ApiError::response(
+            StatusCode::BAD_REQUEST,
+            format!("Duplicate torrent skipped: already imported as instance {existing_id}"),
+        );
     }
 
-    ApiError::response(StatusCode::BAD_REQUEST, "No torrent file provided")
+    let response_torrent = summary.clone();
+    let compact_torrent = summary.to_info();
+    if let Err(e) = state.app.create_idle_instance(&id, compact_torrent).await {
+        return ApiError::response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Failed to create instance: {e}"),
+        );
+    }
+
+    ApiSuccess::response(LoadTorrentResponse { torrent: response_torrent })
 }
 
 #[utoipa::path(

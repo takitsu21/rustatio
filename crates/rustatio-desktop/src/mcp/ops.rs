@@ -1,14 +1,6 @@
 use crate::persistence::{CustomPreset, DefaultPreset};
 use crate::state::{build_summary, AppState, FakerInstance};
 use rustatio_core::{validation, ClientType, InstanceSummary, TorrentInfo};
-use rustatio_mcp::{
-    browse_paths, build_preset, decode_torrent_base64, default_from_preset, guidelines_value,
-    list_value, log_value, normalize_tags, parse_ids, sanitize_stats, validate_preset,
-    AddTorrentInput, BatchAction, BatchInput, BrowsePathsInput, DefaultRecord,
-    DeleteInstancesInput, DeletePresetInput, DeleteWatchFileInput, GetInstanceInput, GetLogsInput,
-    ListInstancesInput, PresetInput, PresetRecord, SetDefaultPresetInput, UpdateDefaultConfigInput,
-    UpdateInstancesInput, WatchConfigInput, WatchFileInput, MAX_TORRENT_BYTES,
-};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tauri::{AppHandle, Manager, Wry};
@@ -24,7 +16,7 @@ async fn ensure_writable(state: &AppState) -> Result<(), String> {
 
 fn detail_value(id: u32, instance: &FakerInstance) -> Result<Value, String> {
     let stats = instance.faker.stats_snapshot();
-    let stats = sanitize_stats(&stats)?;
+    let stats = rustatio_mcp::sanitize_stats(&stats)?;
 
     Ok(json!({
         "id": id.to_string(),
@@ -32,23 +24,16 @@ fn detail_value(id: u32, instance: &FakerInstance) -> Result<Value, String> {
         "config": instance.config,
         "stats": stats,
         "created_at": instance.created_at,
-        "source": source_label(instance.source),
+        "source": crate::state::source_label(instance.source),
         "tags": instance.tags,
     }))
-}
-
-const fn source_label(source: rustatio_watch::InstanceSource) -> &'static str {
-    match source {
-        rustatio_watch::InstanceSource::Manual => "manual",
-        rustatio_watch::InstanceSource::WatchFolder => "watch_folder",
-    }
 }
 
 fn summary_for(id: u32, instance: &FakerInstance) -> InstanceSummary {
     instance.faker.with_stats(|stats| build_summary(id, instance, stats))
 }
 
-async fn read_torrent(input: &AddTorrentInput) -> Result<TorrentInfo, String> {
+async fn read_torrent(input: &rustatio_mcp::AddTorrentInput) -> Result<TorrentInfo, String> {
     match (input.path.as_deref(), input.base64.as_deref()) {
         (Some(_), Some(_)) | (None, None) => {
             Err("Provide exactly one of `path` or `base64`".to_string())
@@ -59,7 +44,7 @@ async fn read_torrent(input: &AddTorrentInput) -> Result<TorrentInfo, String> {
             let metadata = tokio::fs::metadata(&path)
                 .await
                 .map_err(|error| format!("Failed to read torrent file: {error}"))?;
-            if metadata.len() > MAX_TORRENT_BYTES {
+            if metadata.len() > rustatio_mcp::MAX_TORRENT_BYTES {
                 return Err("Torrent file exceeds the 10 MiB limit".to_string());
             }
 
@@ -69,13 +54,16 @@ async fn read_torrent(input: &AddTorrentInput) -> Result<TorrentInfo, String> {
             TorrentInfo::from_bytes(&bytes).map_err(|error| format!("Invalid torrent: {error}"))
         }
         (None, Some(encoded)) => {
-            let bytes = decode_torrent_base64(encoded)?;
+            let bytes = rustatio_mcp::decode_torrent_base64(encoded)?;
             TorrentInfo::from_bytes(&bytes).map_err(|error| format!("Invalid torrent: {error}"))
         }
     }
 }
 
-async fn add_torrent(app: &AppHandle<Wry>, input: AddTorrentInput) -> Result<Value, String> {
+async fn add_torrent(
+    app: &AppHandle<Wry>,
+    input: rustatio_mcp::AddTorrentInput,
+) -> Result<Value, String> {
     let state = app.state::<AppState>();
     ensure_writable(&state).await?;
 
@@ -103,7 +91,7 @@ async fn add_torrent(app: &AppHandle<Wry>, input: AddTorrentInput) -> Result<Val
         .tags
         .as_deref()
         .or_else(|| input.settings.as_ref().and_then(|item| item.tags.as_deref()))
-        .map_or_else(Vec::new, normalize_tags);
+        .map_or_else(Vec::new, rustatio_mcp::normalize_tags);
 
     let id = {
         let mut next_id = state.next_instance_id.write().await;
@@ -151,7 +139,7 @@ async fn add_torrent(app: &AppHandle<Wry>, input: AddTorrentInput) -> Result<Val
 async fn run_batch(
     app: &AppHandle<Wry>,
     ids: Vec<u32>,
-    action: BatchAction,
+    action: rustatio_mcp::BatchAction,
 ) -> Result<Value, String> {
     let state = app.state::<AppState>();
     ensure_writable(&state).await?;
@@ -171,7 +159,7 @@ async fn run_batch(
         };
 
         match action {
-            BatchAction::Start => match faker.start().await {
+            rustatio_mcp::BatchAction::Start => match faker.start().await {
                 Ok(()) => {
                     state_changed = true;
                     results.push(json!({"id": id.to_string(), "ok": true}));
@@ -179,7 +167,7 @@ async fn run_batch(
                 Err(error) => results
                     .push(json!({"id": id.to_string(), "ok": false, "error": error.to_string()})),
             },
-            BatchAction::Pause => match faker.pause().await {
+            rustatio_mcp::BatchAction::Pause => match faker.pause().await {
                 Ok(()) => {
                     state_changed = true;
                     results.push(json!({"id": id.to_string(), "ok": true}));
@@ -187,7 +175,7 @@ async fn run_batch(
                 Err(error) => results
                     .push(json!({"id": id.to_string(), "ok": false, "error": error.to_string()})),
             },
-            BatchAction::Resume => match faker.resume().await {
+            rustatio_mcp::BatchAction::Resume => match faker.resume().await {
                 Ok(()) => {
                     state_changed = true;
                     results.push(json!({"id": id.to_string(), "ok": true}));
@@ -195,16 +183,16 @@ async fn run_batch(
                 Err(error) => results
                     .push(json!({"id": id.to_string(), "ok": false, "error": error.to_string()})),
             },
-            BatchAction::Recover => match faker.recover_tracker().await {
+            rustatio_mcp::BatchAction::Recover => match faker.recover_tracker().await {
                 Ok(stats) => {
                     state_changed = true;
-                    let stats = sanitize_stats(&stats)?;
+                    let stats = rustatio_mcp::sanitize_stats(&stats)?;
                     results.push(json!({"id": id.to_string(), "ok": true, "stats": stats}));
                 }
                 Err(error) => results
                     .push(json!({"id": id.to_string(), "ok": false, "error": error.to_string()})),
             },
-            BatchAction::Stop => {
+            rustatio_mcp::BatchAction::Stop => {
                 let stats = faker.stats_snapshot();
                 match faker.stop().await {
                     Ok(()) => {
@@ -215,7 +203,7 @@ async fn run_batch(
                         }
                         cumulative_changed = true;
                         state_changed = true;
-                        let stats = sanitize_stats(&stats)?;
+                        let stats = rustatio_mcp::sanitize_stats(&stats)?;
                         results.push(json!({"id": id.to_string(), "ok": true, "stats": stats}));
                     }
                     Err(error) => results.push(
@@ -241,11 +229,11 @@ async fn run_batch(
 
 async fn update_instances(
     app: &AppHandle<Wry>,
-    input: UpdateInstancesInput,
+    input: rustatio_mcp::UpdateInstancesInput,
 ) -> Result<Value, String> {
     let state = app.state::<AppState>();
     ensure_writable(&state).await?;
-    let ids = parse_ids(&input.ids)?;
+    let ids = rustatio_mcp::parse_ids(&input.ids)?;
     let patch = input.settings;
     let tags = patch.normalized_tags();
     let mut results = Vec::with_capacity(ids.len());
@@ -311,7 +299,7 @@ async fn update_instances(
 
 async fn delete_instances(
     app: &AppHandle<Wry>,
-    input: DeleteInstancesInput,
+    input: rustatio_mcp::DeleteInstancesInput,
 ) -> Result<Value, String> {
     let state = app.state::<AppState>();
     ensure_writable(&state).await?;
@@ -319,7 +307,7 @@ async fn delete_instances(
         return Err("Deletion requires `confirm: true`".to_string());
     }
 
-    let ids = parse_ids(&input.ids)?;
+    let ids = rustatio_mcp::parse_ids(&input.ids)?;
     let force = input.force.unwrap_or(false);
     let mut deleted = Vec::new();
     let mut results = Vec::with_capacity(ids.len());
@@ -424,7 +412,7 @@ async fn get_watch_config(app: &AppHandle<Wry>) -> Result<Value, String> {
 
 async fn update_watch_config(
     app: &AppHandle<Wry>,
-    input: &WatchConfigInput,
+    input: &rustatio_mcp::WatchConfigInput,
 ) -> Result<Value, String> {
     let state = app.state::<AppState>();
     ensure_writable(&state).await?;
@@ -464,7 +452,10 @@ async fn list_watch_files(app: &AppHandle<Wry>) -> Result<Value, String> {
     Ok(json!({ "files": files }))
 }
 
-async fn reload_watch_file(app: &AppHandle<Wry>, input: &WatchFileInput) -> Result<Value, String> {
+async fn reload_watch_file(
+    app: &AppHandle<Wry>,
+    input: &rustatio_mcp::WatchFileInput,
+) -> Result<Value, String> {
     let state = app.state::<AppState>();
     ensure_writable(&state).await?;
     let watch = state.watch.read().await;
@@ -475,7 +466,7 @@ async fn reload_watch_file(app: &AppHandle<Wry>, input: &WatchFileInput) -> Resu
 
 async fn delete_watch_file(
     app: &AppHandle<Wry>,
-    input: &DeleteWatchFileInput,
+    input: &rustatio_mcp::DeleteWatchFileInput,
 ) -> Result<Value, String> {
     if !input.confirm {
         return Err("Deleting a watch file requires confirm=true".to_string());
@@ -496,7 +487,7 @@ async fn get_default_config(app: &AppHandle<Wry>) -> Result<Value, String> {
 
 async fn update_default_config(
     app: &AppHandle<Wry>,
-    input: &UpdateDefaultConfigInput,
+    input: &rustatio_mcp::UpdateDefaultConfigInput,
 ) -> Result<Value, String> {
     let state = app.state::<AppState>();
     ensure_writable(&state).await?;
@@ -517,8 +508,8 @@ async fn update_default_config(
     Ok(json!({ "config": config }))
 }
 
-fn browse_server_paths(input: &BrowsePathsInput) -> Result<Value, String> {
-    browse_paths(input.path.as_deref().unwrap_or("."))
+fn browse_server_paths(input: &rustatio_mcp::BrowsePathsInput) -> Result<Value, String> {
+    rustatio_mcp::browse_paths(input.path.as_deref().unwrap_or("."))
 }
 
 fn list_clients() -> Result<Value, String> {
@@ -540,8 +531,8 @@ async fn list_presets(app: &AppHandle<Wry>) -> Result<Value, String> {
     }))
 }
 
-fn preset_record(preset: &CustomPreset) -> PresetRecord {
-    PresetRecord {
+fn preset_record(preset: &CustomPreset) -> rustatio_mcp::PresetRecord {
+    rustatio_mcp::PresetRecord {
         id: preset.id.clone(),
         name: preset.name.clone(),
         description: preset.description.clone(),
@@ -552,7 +543,7 @@ fn preset_record(preset: &CustomPreset) -> PresetRecord {
     }
 }
 
-fn custom_preset(record: PresetRecord) -> CustomPreset {
+fn custom_preset(record: rustatio_mcp::PresetRecord) -> CustomPreset {
     CustomPreset {
         id: record.id,
         name: record.name,
@@ -564,96 +555,106 @@ fn custom_preset(record: PresetRecord) -> CustomPreset {
     }
 }
 
-fn default_preset(record: DefaultRecord) -> DefaultPreset {
+fn default_record(preset: &DefaultPreset) -> rustatio_mcp::DefaultRecord {
+    rustatio_mcp::DefaultRecord {
+        id: preset.id.clone(),
+        name: preset.name.clone(),
+        settings: preset.settings.clone(),
+    }
+}
+
+fn default_preset(record: rustatio_mcp::DefaultRecord) -> DefaultPreset {
     DefaultPreset { id: record.id, name: record.name, settings: record.settings }
 }
 
-async fn save_preset(app: &AppHandle<Wry>, input: &PresetInput) -> Result<Value, String> {
-    validate_preset(input)?;
-    let state = app.state::<AppState>();
-    ensure_writable(&state).await?;
-
-    let existing_id = input.id.as_deref().map(str::trim);
-    let existing = state
-        .list_custom_presets()
-        .await
-        .into_iter()
-        .find(|preset| existing_id.is_some_and(|id| preset.id == id))
-        .map(|preset| preset_record(&preset));
-    let preset = custom_preset(build_preset(input, existing.as_ref()));
-
-    state.upsert_custom_preset(preset.clone()).await?;
-    Ok(json!({ "preset": preset }))
+struct DesktopPresetStore {
+    state: AppState,
 }
 
-async fn delete_preset(app: &AppHandle<Wry>, input: &DeletePresetInput) -> Result<Value, String> {
-    if !input.confirm {
-        return Err("Deleting a preset requires confirm=true".to_string());
-    }
-    let state = app.state::<AppState>();
-    ensure_writable(&state).await?;
-    let id = input.id.trim();
-    if id.is_empty() {
-        return Err("Preset id must not be empty".to_string());
+#[async_trait::async_trait]
+impl rustatio_mcp::PresetStore for DesktopPresetStore {
+    async fn list(&self) -> Vec<rustatio_mcp::PresetRecord> {
+        self.state.list_custom_presets().await.iter().map(preset_record).collect()
     }
 
-    state.delete_custom_preset(id).await?;
-    if state.get_default_preset().await.is_some_and(|preset| preset.id == id) {
-        state.set_default_preset(None).await?;
+    async fn upsert(&self, preset: rustatio_mcp::PresetRecord) -> Result<(), String> {
+        self.state.upsert_custom_preset(custom_preset(preset)).await
     }
-    Ok(json!({ "deleted": id }))
+
+    async fn delete(&self, id: &str) -> Result<(), String> {
+        self.state.delete_custom_preset(id).await
+    }
+
+    async fn get_default(&self) -> Option<rustatio_mcp::DefaultRecord> {
+        self.state.get_default_preset().await.as_ref().map(default_record)
+    }
+
+    async fn set_default(&self, preset: Option<rustatio_mcp::DefaultRecord>) -> Result<(), String> {
+        self.state.set_default_preset(preset.map(default_preset)).await
+    }
+}
+
+fn preset_store(app: &AppHandle<Wry>) -> DesktopPresetStore {
+    DesktopPresetStore { state: app.state::<AppState>().inner().clone() }
+}
+
+async fn save_preset(
+    app: &AppHandle<Wry>,
+    input: &rustatio_mcp::PresetInput,
+) -> Result<Value, String> {
+    let state = app.state::<AppState>();
+    ensure_writable(&state).await?;
+    rustatio_mcp::save_preset(&preset_store(app), input).await
+}
+
+async fn delete_preset(
+    app: &AppHandle<Wry>,
+    input: &rustatio_mcp::DeletePresetInput,
+) -> Result<Value, String> {
+    let state = app.state::<AppState>();
+    ensure_writable(&state).await?;
+    rustatio_mcp::delete_preset(&preset_store(app), input).await
 }
 
 async fn get_default_preset(app: &AppHandle<Wry>) -> Result<Value, String> {
-    let state = app.state::<AppState>();
-    Ok(json!({ "preset": state.get_default_preset().await }))
+    Ok(rustatio_mcp::get_default_preset(&preset_store(app)).await)
 }
 
 async fn set_default_preset(
     app: &AppHandle<Wry>,
-    input: &SetDefaultPresetInput,
+    input: &rustatio_mcp::SetDefaultPresetInput,
 ) -> Result<Value, String> {
     let state = app.state::<AppState>();
     ensure_writable(&state).await?;
-    let id = input.id.trim();
-    let preset = state
-        .list_custom_presets()
-        .await
-        .into_iter()
-        .find(|preset| preset.id == id)
-        .ok_or_else(|| format!("Preset {id} not found"))?;
-    let default = default_preset(default_from_preset(&preset_record(&preset)));
-    state.set_default_preset(Some(default.clone())).await?;
-    Ok(json!({ "preset": default }))
+    rustatio_mcp::set_default_preset(&preset_store(app), input).await
 }
 
 async fn clear_default_preset(app: &AppHandle<Wry>) -> Result<Value, String> {
     let state = app.state::<AppState>();
     ensure_writable(&state).await?;
-    state.set_default_preset(None).await?;
-    Ok(json!({ "cleared": true }))
+    rustatio_mcp::clear_default_preset(&preset_store(app)).await
 }
 
 fn preset_guidelines() -> Value {
-    guidelines_value()
+    rustatio_mcp::guidelines_value()
 }
 
 pub async fn call(app: &AppHandle<Wry>, name: &str, input: Value) -> Result<Value, String> {
     match name {
         "list_instances" => {
-            let input: ListInstancesInput = serde_json::from_value(input)
+            let input: rustatio_mcp::ListInstancesInput = serde_json::from_value(input)
                 .map_err(|error| format!("Invalid arguments: {error}"))?;
             let state = app.state::<AppState>();
             let summaries = {
                 let fakers = state.fakers.read().await;
                 fakers.iter().map(|(id, instance)| summary_for(*id, instance)).collect()
             };
-            Ok(list_value(summaries, &input))
+            Ok(rustatio_mcp::list_value(summaries, &input))
         }
         "get_instance" => {
-            let input: GetInstanceInput = serde_json::from_value(input)
+            let input: rustatio_mcp::GetInstanceInput = serde_json::from_value(input)
                 .map_err(|error| format!("Invalid arguments: {error}"))?;
-            let id = parse_ids(&[input.id])?
+            let id = rustatio_mcp::parse_ids(&[input.id])?
                 .first()
                 .copied()
                 .ok_or_else(|| "`id` must not be empty".to_string())?;
@@ -663,96 +664,101 @@ pub async fn call(app: &AppHandle<Wry>, name: &str, input: Value) -> Result<Valu
             detail_value(id, instance)
         }
         "add_torrent" => {
-            let input: AddTorrentInput = serde_json::from_value(input)
+            let input: rustatio_mcp::AddTorrentInput = serde_json::from_value(input)
                 .map_err(|error| format!("Invalid arguments: {error}"))?;
             add_torrent(app, input).await
         }
         "start_instances" => {
-            let input: BatchInput = serde_json::from_value(input)
+            let input: rustatio_mcp::BatchInput = serde_json::from_value(input)
                 .map_err(|error| format!("Invalid arguments: {error}"))?;
-            run_batch(app, parse_ids(&input.ids)?, BatchAction::Start).await
+            run_batch(app, rustatio_mcp::parse_ids(&input.ids)?, rustatio_mcp::BatchAction::Start)
+                .await
         }
         "stop_instances" => {
-            let input: BatchInput = serde_json::from_value(input)
+            let input: rustatio_mcp::BatchInput = serde_json::from_value(input)
                 .map_err(|error| format!("Invalid arguments: {error}"))?;
-            run_batch(app, parse_ids(&input.ids)?, BatchAction::Stop).await
+            run_batch(app, rustatio_mcp::parse_ids(&input.ids)?, rustatio_mcp::BatchAction::Stop)
+                .await
         }
         "pause_instances" => {
-            let input: BatchInput = serde_json::from_value(input)
+            let input: rustatio_mcp::BatchInput = serde_json::from_value(input)
                 .map_err(|error| format!("Invalid arguments: {error}"))?;
-            run_batch(app, parse_ids(&input.ids)?, BatchAction::Pause).await
+            run_batch(app, rustatio_mcp::parse_ids(&input.ids)?, rustatio_mcp::BatchAction::Pause)
+                .await
         }
         "resume_instances" => {
-            let input: BatchInput = serde_json::from_value(input)
+            let input: rustatio_mcp::BatchInput = serde_json::from_value(input)
                 .map_err(|error| format!("Invalid arguments: {error}"))?;
-            run_batch(app, parse_ids(&input.ids)?, BatchAction::Resume).await
+            run_batch(app, rustatio_mcp::parse_ids(&input.ids)?, rustatio_mcp::BatchAction::Resume)
+                .await
         }
         "recover_tracker" => {
-            let input: BatchInput = serde_json::from_value(input)
+            let input: rustatio_mcp::BatchInput = serde_json::from_value(input)
                 .map_err(|error| format!("Invalid arguments: {error}"))?;
-            run_batch(app, parse_ids(&input.ids)?, BatchAction::Recover).await
+            run_batch(app, rustatio_mcp::parse_ids(&input.ids)?, rustatio_mcp::BatchAction::Recover)
+                .await
         }
         "update_instances" => {
-            let input: UpdateInstancesInput = serde_json::from_value(input)
+            let input: rustatio_mcp::UpdateInstancesInput = serde_json::from_value(input)
                 .map_err(|error| format!("Invalid arguments: {error}"))?;
             update_instances(app, input).await
         }
         "delete_instances" => {
-            let input: DeleteInstancesInput = serde_json::from_value(input)
+            let input: rustatio_mcp::DeleteInstancesInput = serde_json::from_value(input)
                 .map_err(|error| format!("Invalid arguments: {error}"))?;
             delete_instances(app, input).await
         }
         "get_server_status" => server_status(app).await,
         "get_logs" => {
-            let input: GetLogsInput = serde_json::from_value(input)
+            let input: rustatio_mcp::GetLogsInput = serde_json::from_value(input)
                 .map_err(|error| format!("Invalid arguments: {error}"))?;
-            Ok(log_value(&input))
+            Ok(rustatio_mcp::log_value(&input))
         }
         "get_watch_status" => watch_status(app).await,
         "get_watch_config" => get_watch_config(app).await,
         "update_watch_config" => {
-            let input: WatchConfigInput = serde_json::from_value(input)
+            let input: rustatio_mcp::WatchConfigInput = serde_json::from_value(input)
                 .map_err(|error| format!("Invalid arguments: {error}"))?;
             update_watch_config(app, &input).await
         }
         "list_watch_files" => list_watch_files(app).await,
         "reload_watch_file" => {
-            let input: WatchFileInput = serde_json::from_value(input)
+            let input: rustatio_mcp::WatchFileInput = serde_json::from_value(input)
                 .map_err(|error| format!("Invalid arguments: {error}"))?;
             reload_watch_file(app, &input).await
         }
         "delete_watch_file" => {
-            let input: DeleteWatchFileInput = serde_json::from_value(input)
+            let input: rustatio_mcp::DeleteWatchFileInput = serde_json::from_value(input)
                 .map_err(|error| format!("Invalid arguments: {error}"))?;
             delete_watch_file(app, &input).await
         }
         "reload_watch" => reload_watch(app).await,
         "get_default_config" => get_default_config(app).await,
         "update_default_config" => {
-            let input: UpdateDefaultConfigInput = serde_json::from_value(input)
+            let input: rustatio_mcp::UpdateDefaultConfigInput = serde_json::from_value(input)
                 .map_err(|error| format!("Invalid arguments: {error}"))?;
             update_default_config(app, &input).await
         }
         "browse_server_paths" => {
-            let input: BrowsePathsInput = serde_json::from_value(input)
+            let input: rustatio_mcp::BrowsePathsInput = serde_json::from_value(input)
                 .map_err(|error| format!("Invalid arguments: {error}"))?;
             browse_server_paths(&input)
         }
         "list_clients" => list_clients(),
         "list_presets" => list_presets(app).await,
         "save_preset" => {
-            let input: PresetInput = serde_json::from_value(input)
+            let input: rustatio_mcp::PresetInput = serde_json::from_value(input)
                 .map_err(|error| format!("Invalid arguments: {error}"))?;
             save_preset(app, &input).await
         }
         "delete_preset" => {
-            let input: DeletePresetInput = serde_json::from_value(input)
+            let input: rustatio_mcp::DeletePresetInput = serde_json::from_value(input)
                 .map_err(|error| format!("Invalid arguments: {error}"))?;
             delete_preset(app, &input).await
         }
         "get_default_preset" => get_default_preset(app).await,
         "set_default_preset" => {
-            let input: SetDefaultPresetInput = serde_json::from_value(input)
+            let input: rustatio_mcp::SetDefaultPresetInput = serde_json::from_value(input)
                 .map_err(|error| format!("Invalid arguments: {error}"))?;
             set_default_preset(app, &input).await
         }

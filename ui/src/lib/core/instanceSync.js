@@ -1,4 +1,9 @@
-import { getIdlingStatus, getStatusFromStats, getTrackerIssue } from './status.js';
+import {
+  getIdlingStatus,
+  getRuntimeStatus,
+  getStatusFromStats,
+  getTrackerIssue,
+} from './status.js';
 
 const STAT_KEYS = [
   'uploaded',
@@ -62,31 +67,21 @@ export function mergeSummary(instance, summary) {
 
   const trackerIssue = getTrackerIssue(summary);
   next.trackerMessage = trackerIssue?.statusMessage;
-  if (trackerIssue) {
-    next.statusMessage = trackerIssue.statusMessage;
-    next.statusType = trackerIssue.statusType;
-    next.statusIcon = trackerIssue.statusIcon;
-  } else if (isPaused) {
-    next.statusMessage = 'Paused';
-    next.statusType = 'paused';
-    next.statusIcon = 'pause';
-  } else if (state === 'idle') {
-    const status =
-      (summary.isIdling ?? instance.stats?.is_idling)
+  const idleStatus =
+    state === 'idle'
+      ? (summary.isIdling ?? instance.stats?.is_idling)
         ? getStatusFromStats(instance.stats)
-        : getIdlingStatus();
-    next.statusMessage = status.statusMessage;
-    next.statusType = status.statusType;
-    next.statusIcon = status.statusIcon;
-  } else if (isRunning) {
-    next.statusMessage = 'Actively faking ratio...';
-    next.statusType = 'running';
-    next.statusIcon = 'rocket';
-  } else {
-    next.statusMessage = 'Ready to start faking';
-    next.statusType = 'idle';
-    next.statusIcon = null;
-  }
+        : getIdlingStatus()
+      : null;
+  Object.assign(
+    next,
+    getRuntimeStatus({
+      trackerIssue,
+      isPaused,
+      idleStatus,
+      isRunning,
+    })
+  );
 
   if (summary.source === 'watch_folder' || summary.source === 'manual') {
     next.source = summary.source;

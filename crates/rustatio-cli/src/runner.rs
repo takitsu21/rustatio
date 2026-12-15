@@ -1,12 +1,8 @@
 use crate::cli::ClientArg;
-use crate::json::{
-    AnnounceEvent, AnnounceType, InputCommand, OutputEvent, ScrapeEvent, StartedEvent, StatsEvent,
-    StopReason, StoppedEvent,
-};
+use crate::json;
 use crate::session::{Session, SessionInit};
 use anyhow::{Context, Result};
 use chrono::Utc;
-use rustatio_core::{ClientConfig, ClientType, FakerConfig, FakerState, RatioFaker, TorrentInfo};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,7 +11,6 @@ use tokio::sync::mpsc;
 use tokio::time::{interval, Duration};
 
 /// Configuration for the runner
-#[allow(dead_code)]
 pub struct RunnerConfig {
     pub torrent_path: std::path::PathBuf,
     pub client: ClientArg,
@@ -41,12 +36,70 @@ pub struct RunnerConfig {
     pub target_upload: Option<f64>,
     pub target_download: Option<f64>,
     pub progressive_duration: f64,
-    pub json_mode: bool,
     pub stats_interval: u64,
     pub save_session: bool,
     pub info_hash: String,
     pub torrent_name: String,
     pub torrent_size: u64,
+}
+
+impl Default for RunnerConfig {
+    fn default() -> Self {
+        Self {
+            torrent_path: std::path::PathBuf::new(),
+            client: ClientArg::Qbittorrent,
+            client_version: None,
+            upload_rate: 50.0,
+            download_rate: 100.0,
+            port: 6881,
+            completion: 0.0,
+            initial_uploaded: 0,
+            initial_downloaded: 0,
+            stop_ratio: None,
+            stop_uploaded: None,
+            stop_downloaded: None,
+            stop_time: None,
+            idle_when_no_leechers: false,
+            idle_when_no_seeders: false,
+            post_stop_action: crate::cli::PostStopActionArg::Idle,
+            no_randomize: false,
+            random_range: 20.0,
+            randomize_ratio: false,
+            random_ratio_range: 10.0,
+            progressive: false,
+            target_upload: None,
+            target_download: None,
+            progressive_duration: 1.0,
+            stats_interval: 1,
+            save_session: true,
+            info_hash: String::new(),
+            torrent_name: String::new(),
+            torrent_size: 0,
+        }
+    }
+}
+
+impl RunnerConfig {
+    /// Persist the current run as a resumable session.
+    pub fn save_progress(&self, stats: &rustatio_core::FakerStats, completion: f64) -> Result<()> {
+        let client_type: rustatio_core::ClientType = self.client.into();
+        let mut session = Session::new(SessionInit {
+            info_hash: self.info_hash.clone(),
+            torrent_name: self.torrent_name.clone(),
+            torrent_path: self.torrent_path.to_string_lossy().into_owned(),
+            torrent_size: self.torrent_size,
+            client: format!("{client_type:?}"),
+            client_version: self.client_version.clone(),
+        });
+        session.upload_rate = self.upload_rate;
+        session.download_rate = self.download_rate;
+        session.port = self.port;
+        session.completion_percent = completion;
+        session.stop_at_ratio = self.stop_ratio;
+        session.stop_at_uploaded_gb = self.stop_uploaded;
+        session.update(stats.uploaded, stats.downloaded, stats.elapsed_time.as_secs());
+        session.save_session()
+    }
 }
 
 /// Internal command for controlling the runner
@@ -60,31 +113,38 @@ pub enum RunnerCommand {
     Shutdown,
 }
 
+/// Create a faker from config and a loaded torrent.
+pub fn create_faker(
+    torrent: Arc<rustatio_core::TorrentInfo>,
+    config: &RunnerConfig,
+) -> Result<rustatio_core::RatioFaker> {
+    rustatio_core::RatioFaker::new(torrent, create_faker_config(config), None)
+        .map_err(|e| anyhow::anyhow!("Failed to create faker: {e}"))
+}
+
 /// Run the faker in JSON mode
-pub async fn run_json_mode(config: RunnerConfig) -> Result<()> {
+pub async fn run_json_mode(
+    config: RunnerConfig,
+    torrent: rustatio_core::TorrentInfo,
+) -> Result<()> {
     // Emit init event
-    OutputEvent::init().emit();
+    json::OutputEvent::init().emit();
 
-    // Load torrent
-    let torrent = load_torrent(&config.torrent_path)?;
-    OutputEvent::TorrentLoaded((&torrent).into()).emit();
-
-    // Create faker config
-    let faker_config = create_faker_config(&config);
+    json::OutputEvent::TorrentLoaded((&torrent).into()).emit();
 
     // Get client info for started event
-    let client_type: ClientType = config.client.into();
-    let client_config = ClientConfig::get(client_type, config.client_version.clone());
+    let client_type: rustatio_core::ClientType = config.client.into();
+    let client_config =
+        rustatio_core::ClientConfig::get(client_type, config.client_version.clone());
 
     // Create faker
-    let mut faker = RatioFaker::new(Arc::new(torrent), faker_config, None)
-        .map_err(|e| anyhow::anyhow!("Failed to create faker: {e}"))?;
+    let mut faker = create_faker(Arc::new(torrent), &config)?;
 
     // Start faker
     faker.start().await.map_err(|e| anyhow::anyhow!("Failed to start faker: {e}"))?;
 
     // Emit started event
-    OutputEvent::Started(StartedEvent {
+    json::OutputEvent::Started(json::StartedEvent {
         peer_id: client_config.generate_peer_id(),
         client: format!("{client_type:?}"),
         client_version: client_config.version.clone(),
@@ -93,13 +153,14 @@ pub async fn run_json_mode(config: RunnerConfig) -> Result<()> {
     })
     .emit();
 
-    // Emit initial announce event
+    // Emit initial announce event. FakerStats does not expose the tracker
+    // response interval, so this reports the client default of 1800 seconds.
     let stats = faker.get_stats();
-    OutputEvent::Announce(AnnounceEvent {
-        announce_type: AnnounceType::Started,
+    json::OutputEvent::Announce(json::AnnounceEvent {
+        announce_type: json::AnnounceType::Started,
         seeders: stats.seeders,
         leechers: stats.leechers,
-        interval: 1800, // Default, will be updated
+        interval: 1800,
         timestamp: Utc::now(),
     })
     .emit();
@@ -127,13 +188,13 @@ pub async fn run_json_mode(config: RunnerConfig) -> Result<()> {
         let reader = BufReader::new(stdin.lock());
 
         for line in reader.lines().map_while(Result::ok) {
-            if let Ok(cmd) = InputCommand::parse(&line) {
+            if let Ok(cmd) = json::InputCommand::parse(&line) {
                 let runner_cmd = match cmd {
-                    InputCommand::Pause => RunnerCommand::Pause,
-                    InputCommand::Resume => RunnerCommand::Resume,
-                    InputCommand::Stop => RunnerCommand::Stop,
-                    InputCommand::Scrape => RunnerCommand::Scrape,
-                    InputCommand::Stats => RunnerCommand::Stats,
+                    json::InputCommand::Pause => RunnerCommand::Pause,
+                    json::InputCommand::Resume => RunnerCommand::Resume,
+                    json::InputCommand::Stop => RunnerCommand::Stop,
+                    json::InputCommand::Scrape => RunnerCommand::Scrape,
+                    json::InputCommand::Stats => RunnerCommand::Stats,
                 };
                 if cmd_tx_stdin.blocking_send(runner_cmd).is_err() {
                     break;
@@ -144,7 +205,7 @@ pub async fn run_json_mode(config: RunnerConfig) -> Result<()> {
 
     // Main loop
     let mut stats_ticker = interval(Duration::from_secs(config.stats_interval));
-    let mut stop_reason = StopReason::UserInterrupt;
+    let mut stop_reason = crate::json::StopReason::UserInterrupt;
 
     loop {
         tokio::select! {
@@ -155,45 +216,45 @@ pub async fn run_json_mode(config: RunnerConfig) -> Result<()> {
 
                 // Update stats
                 if let Err(e) = faker.update().await {
-                    OutputEvent::error(format!("Update error: {e}")).emit();
+                    json::OutputEvent::error(format!("Update error: {e}")).emit();
                 }
 
                 let stats = faker.get_stats();
 
                 // Check if stopped by stop condition
-                if matches!(stats.state, FakerState::Stopped) {
+                if matches!(stats.state, rustatio_core::FakerState::Stopped) {
                     stop_reason = determine_stop_reason(&config, &stats);
                     break;
                 }
 
                 // Emit stats event
-                OutputEvent::Stats(StatsEvent::from(&stats)).emit();
+                json::OutputEvent::Stats(json::StatsEvent::from(&stats)).emit();
             }
 
             Some(cmd) = cmd_rx.recv() => {
                 match cmd {
                     RunnerCommand::Pause => {
                         if let Err(e) = faker.pause() {
-                            OutputEvent::error(format!("Pause error: {e}")).emit();
+                            json::OutputEvent::error(format!("Pause error: {e}")).emit();
                         } else {
-                            OutputEvent::paused().emit();
+                            json::OutputEvent::paused().emit();
                         }
                     }
                     RunnerCommand::Resume => {
                         if let Err(e) = faker.resume() {
-                            OutputEvent::error(format!("Resume error: {e}")).emit();
+                            json::OutputEvent::error(format!("Resume error: {e}")).emit();
                         } else {
-                            OutputEvent::resumed().emit();
+                            json::OutputEvent::resumed().emit();
                         }
                     }
                     RunnerCommand::Stop => {
-                        stop_reason = StopReason::UserCommand;
+                        stop_reason = crate::json::StopReason::UserCommand;
                         break;
                     }
                     RunnerCommand::Scrape => {
                         match faker.scrape().await {
                             Ok(response) => {
-                                OutputEvent::Scrape(ScrapeEvent {
+                                json::OutputEvent::Scrape(json::ScrapeEvent {
                                     seeders: response.complete,
                                     leechers: response.incomplete,
                                     downloaded: response.downloaded,
@@ -201,16 +262,16 @@ pub async fn run_json_mode(config: RunnerConfig) -> Result<()> {
                                 }).emit();
                             }
                             Err(e) => {
-                                OutputEvent::error(format!("Scrape error: {e}")).emit();
+                                json::OutputEvent::error(format!("Scrape error: {e}")).emit();
                             }
                         }
                     }
                     RunnerCommand::Stats => {
                         let stats = faker.get_stats();
-                        OutputEvent::Stats(StatsEvent::from(&stats)).emit();
+                        json::OutputEvent::Stats(json::StatsEvent::from(&stats)).emit();
                     }
                     RunnerCommand::Shutdown => {
-                        stop_reason = StopReason::UserInterrupt;
+                        stop_reason = crate::json::StopReason::UserInterrupt;
                         break;
                     }
                 }
@@ -222,39 +283,18 @@ pub async fn run_json_mode(config: RunnerConfig) -> Result<()> {
     let final_stats = faker.get_stats();
 
     if let Err(e) = faker.stop().await {
-        OutputEvent::error(format!("Stop error: {e}")).emit();
+        json::OutputEvent::error(format!("Stop error: {e}")).emit();
     }
 
     // Save session if enabled
     if config.save_session {
-        let client_type: ClientType = config.client.into();
-        let mut session = Session::new(SessionInit {
-            info_hash: config.info_hash.clone(),
-            torrent_name: config.torrent_name.clone(),
-            torrent_path: config.torrent_path.to_string_lossy().into_owned(),
-            torrent_size: config.torrent_size,
-            client: format!("{client_type:?}"),
-            client_version: config.client_version.clone(),
-        });
-        session.upload_rate = config.upload_rate;
-        session.download_rate = config.download_rate;
-        session.port = config.port;
-        session.completion_percent = final_stats.torrent_completion;
-        session.stop_at_ratio = config.stop_ratio;
-        session.stop_at_uploaded_gb = config.stop_uploaded;
-        session.update(
-            final_stats.uploaded,
-            final_stats.downloaded,
-            final_stats.elapsed_time.as_secs(),
-        );
-
-        if let Err(e) = session.save_session() {
-            OutputEvent::error(format!("Failed to save session: {e}")).emit();
+        if let Err(e) = config.save_progress(&final_stats, final_stats.torrent_completion) {
+            json::OutputEvent::error(format!("Failed to save session: {e}")).emit();
         }
     }
 
     // Emit stopped event
-    OutputEvent::Stopped(StoppedEvent {
+    json::OutputEvent::Stopped(json::StoppedEvent {
         reason: stop_reason,
         final_uploaded: final_stats.uploaded,
         final_downloaded: final_stats.downloaded,
@@ -270,13 +310,21 @@ pub async fn run_json_mode(config: RunnerConfig) -> Result<()> {
 }
 
 /// Load torrent file from path
-pub fn load_torrent(path: &Path) -> Result<TorrentInfo> {
-    TorrentInfo::from_file_summary(path).context("Failed to parse torrent file")
+pub fn load_torrent(path: &Path) -> Result<rustatio_core::TorrentInfo> {
+    rustatio_core::TorrentInfo::from_file_summary(path).context("Failed to parse torrent file")
+}
+
+fn gigabytes_to_bytes(gigabytes: f64) -> u64 {
+    (gigabytes * 1024.0 * 1024.0 * 1024.0) as u64
+}
+
+fn hours_to_seconds(hours: f64) -> u64 {
+    (hours * 3600.0) as u64
 }
 
 /// Create `FakerConfig` from `RunnerConfig`
-pub fn create_faker_config(config: &RunnerConfig) -> FakerConfig {
-    FakerConfig {
+pub fn create_faker_config(config: &RunnerConfig) -> rustatio_core::FakerConfig {
+    rustatio_core::FakerConfig {
         upload_rate: config.upload_rate,
         download_rate: config.download_rate,
         port: config.port,
@@ -293,9 +341,9 @@ pub fn create_faker_config(config: &RunnerConfig) -> FakerConfig {
         random_ratio_range_percent: config.random_ratio_range,
         stop_at_ratio: config.stop_ratio,
         effective_stop_at_ratio: None,
-        stop_at_uploaded: config.stop_uploaded.map(|gb| (gb * 1024.0 * 1024.0 * 1024.0) as u64),
-        stop_at_downloaded: config.stop_downloaded.map(|gb| (gb * 1024.0 * 1024.0 * 1024.0) as u64),
-        stop_at_seed_time: config.stop_time.map(|hours| (hours * 3600.0) as u64),
+        stop_at_uploaded: config.stop_uploaded.map(gigabytes_to_bytes),
+        stop_at_downloaded: config.stop_downloaded.map(gigabytes_to_bytes),
+        stop_at_seed_time: config.stop_time.map(hours_to_seconds),
         idle_when_no_leechers: config.idle_when_no_leechers,
         idle_when_no_seeders: config.idle_when_no_seeders,
         scrape_interval: 60,
@@ -304,38 +352,153 @@ pub fn create_faker_config(config: &RunnerConfig) -> FakerConfig {
         progressive_rates: config.progressive,
         target_upload_rate: config.target_upload,
         target_download_rate: config.target_download,
-        progressive_duration: (config.progressive_duration * 3600.0) as u64,
+        progressive_duration: hours_to_seconds(config.progressive_duration),
     }
 }
 
-/// Determine why the faker stopped based on config and final stats
-fn determine_stop_reason(config: &RunnerConfig, stats: &rustatio_core::FakerStats) -> StopReason {
-    if let Some(target_ratio) = config.stop_ratio {
-        if stats.session_ratio >= target_ratio - 0.001 {
-            return StopReason::TargetRatio;
+/// Determine why the faker stopped based on config and final stats.
+fn determine_stop_reason(
+    config: &RunnerConfig,
+    stats: &rustatio_core::FakerStats,
+) -> crate::json::StopReason {
+    if let Some(target_ratio) = stats.effective_stop_at_ratio.or(config.stop_ratio) {
+        if stats.ratio >= target_ratio - 0.001 {
+            return crate::json::StopReason::TargetRatio;
         }
     }
 
     if let Some(target_gb) = config.stop_uploaded {
-        let target_bytes = (target_gb * 1024.0 * 1024.0 * 1024.0) as u64;
-        if stats.session_uploaded >= target_bytes {
-            return StopReason::TargetUploaded;
+        if stats.uploaded >= gigabytes_to_bytes(target_gb) {
+            return crate::json::StopReason::TargetUploaded;
         }
     }
 
     if let Some(target_gb) = config.stop_downloaded {
-        let target_bytes = (target_gb * 1024.0 * 1024.0 * 1024.0) as u64;
-        if stats.session_downloaded >= target_bytes {
-            return StopReason::TargetDownloaded;
+        if stats.downloaded >= gigabytes_to_bytes(target_gb) {
+            return crate::json::StopReason::TargetDownloaded;
         }
     }
 
     if let Some(target_hours) = config.stop_time {
-        let target_secs = (target_hours * 3600.0) as u64;
-        if stats.elapsed_time.as_secs() >= target_secs {
-            return StopReason::TargetSeedTime;
+        if stats.elapsed_time.as_secs() >= hours_to_seconds(target_hours) {
+            return crate::json::StopReason::TargetSeedTime;
         }
     }
 
-    StopReason::UserInterrupt
+    if stats.tracker_error.is_some() {
+        return crate::json::StopReason::Error;
+    }
+
+    crate::json::StopReason::UserInterrupt
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{determine_stop_reason, gigabytes_to_bytes, RunnerConfig};
+    use rustatio_core::{FakerConfig, FakerStats, RatioFaker};
+    use std::time::Duration;
+
+    fn stats() -> FakerStats {
+        RatioFaker::stats_from_config(&FakerConfig::default())
+    }
+
+    #[test]
+    fn default_config_matches_cli_defaults() {
+        let config = RunnerConfig::default();
+
+        assert!((config.upload_rate - 50.0).abs() < f64::EPSILON);
+        assert!((config.download_rate - 100.0).abs() < f64::EPSILON);
+        assert_eq!(config.port, 6881);
+        assert!((config.random_range - 20.0).abs() < f64::EPSILON);
+        assert!((config.random_ratio_range - 10.0).abs() < f64::EPSILON);
+        assert!((config.progressive_duration - 1.0).abs() < f64::EPSILON);
+        assert_eq!(config.stats_interval, 1);
+        assert!(config.save_session);
+    }
+
+    #[test]
+    fn ratio_target_uses_cumulative_stats() {
+        let config = RunnerConfig { stop_ratio: Some(2.0), ..RunnerConfig::default() };
+        let mut stats = stats();
+        stats.ratio = 1.0;
+        stats.session_ratio = 5.0;
+
+        assert!(matches!(
+            determine_stop_reason(&config, &stats),
+            crate::json::StopReason::UserInterrupt
+        ));
+
+        stats.ratio = 2.0;
+        assert!(matches!(
+            determine_stop_reason(&config, &stats),
+            crate::json::StopReason::TargetRatio
+        ));
+    }
+
+    #[test]
+    fn upload_target_uses_cumulative_bytes() {
+        let config = RunnerConfig { stop_uploaded: Some(2.0), ..RunnerConfig::default() };
+        let target = gigabytes_to_bytes(2.0);
+        let mut stats = stats();
+        stats.uploaded = target - 1;
+        stats.session_uploaded = target * 2;
+
+        assert!(matches!(
+            determine_stop_reason(&config, &stats),
+            crate::json::StopReason::UserInterrupt
+        ));
+
+        stats.uploaded = target;
+        assert!(matches!(
+            determine_stop_reason(&config, &stats),
+            crate::json::StopReason::TargetUploaded
+        ));
+    }
+
+    #[test]
+    fn download_target_uses_cumulative_bytes() {
+        let config = RunnerConfig { stop_downloaded: Some(1.0), ..RunnerConfig::default() };
+        let target = gigabytes_to_bytes(1.0);
+        let mut stats = stats();
+        stats.downloaded = target - 1;
+        stats.session_downloaded = target * 2;
+
+        assert!(matches!(
+            determine_stop_reason(&config, &stats),
+            crate::json::StopReason::UserInterrupt
+        ));
+
+        stats.downloaded = target;
+        assert!(matches!(
+            determine_stop_reason(&config, &stats),
+            crate::json::StopReason::TargetDownloaded
+        ));
+    }
+
+    #[test]
+    fn seed_time_target_uses_elapsed_time() {
+        let config = RunnerConfig { stop_time: Some(1.0), ..RunnerConfig::default() };
+        let mut stats = stats();
+        stats.elapsed_time = Duration::from_secs(3599);
+
+        assert!(matches!(
+            determine_stop_reason(&config, &stats),
+            crate::json::StopReason::UserInterrupt
+        ));
+
+        stats.elapsed_time = Duration::from_secs(3600);
+        assert!(matches!(
+            determine_stop_reason(&config, &stats),
+            crate::json::StopReason::TargetSeedTime
+        ));
+    }
+
+    #[test]
+    fn tracker_error_maps_to_error_reason() {
+        let config = RunnerConfig::default();
+        let mut stats = stats();
+        stats.tracker_error = Some("Tracker unavailable".to_string());
+
+        assert!(matches!(determine_stop_reason(&config, &stats), crate::json::StopReason::Error));
+    }
 }

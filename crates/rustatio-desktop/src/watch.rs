@@ -1,6 +1,6 @@
 use crate::persistence::WatchSettings;
-use crate::state::{now_secs, AppState, FakerInstance};
-use rustatio_core::{FakerConfig, FakerState, RatioFaker, RatioFakerHandle};
+use crate::state::{state_label, AppState, FakerInstance};
+use rustatio_core::FakerConfig;
 use rustatio_watch::{
     EngineConfig, InstanceSource, InstanceState, NewInstance, WatchEngine, WatchService,
 };
@@ -28,17 +28,7 @@ impl WatchEngine for DesktopWatchEngine {
         fakers
             .iter()
             .map(|(id, instance)| {
-                let stats = instance.faker.stats_snapshot();
-                let state = match stats.state {
-                    FakerState::Paused => "paused",
-                    _ if stats.is_idling => "idle",
-                    FakerState::Idle => "idle",
-                    FakerState::Starting => "starting",
-                    FakerState::Running => "running",
-                    FakerState::Stopping => "stopping",
-                    FakerState::Stopped => "stopped",
-                };
-
+                let state = instance.faker.with_stats(state_label);
                 InstanceState {
                     id: id.to_string(),
                     info_hash: instance.summary.info_hash,
@@ -51,31 +41,21 @@ impl WatchEngine for DesktopWatchEngine {
     }
 
     async fn create_instance(&self, instance: NewInstance) -> Result<(), String> {
-        let faker = RatioFaker::new(
-            Arc::new(instance.info.clone()),
-            instance.config.clone(),
-            Some(self.state.http_client().await),
-        )
-        .map_err(|e| format!("Failed to create faker: {e}"))?;
-
-        let now = now_secs();
-        let summary = Arc::new(instance.info.summary());
-        let torrent = Arc::new(instance.info);
-
         let id = instance.id.parse::<u32>().map_err(|_| "Invalid instance id")?;
+        let (torrent, summary, faker) =
+            self.state.build_instance_parts(instance.info, instance.config.clone()).await?;
 
-        let mut fakers = self.state.fakers.write().await;
-        fakers.insert(
+        self.state.fakers.write().await.insert(
             id,
             FakerInstance {
-                faker: Arc::new(RatioFakerHandle::new(faker)),
+                faker,
                 torrent,
                 summary,
                 config: instance.config,
                 cumulative_uploaded: 0,
                 cumulative_downloaded: 0,
                 tags: vec![],
-                created_at: now,
+                created_at: crate::state::now_secs(),
                 source: InstanceSource::WatchFolder,
             },
         );
@@ -115,14 +95,6 @@ impl WatchEngine for DesktopWatchEngine {
         }
 
         Ok(())
-    }
-
-    async fn find_instance_by_info_hash(&self, info_hash: &[u8; 20]) -> Option<String> {
-        let fakers = self.state.fakers.read().await;
-        fakers
-            .iter()
-            .find(|(_, instance)| instance.summary.info_hash == *info_hash)
-            .map(|(id, _)| id.to_string())
     }
 
     async fn update_instance_source_by_info_hash(

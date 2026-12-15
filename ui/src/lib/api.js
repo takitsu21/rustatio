@@ -1,4 +1,6 @@
 import { createEventStream } from './serverStream.js';
+import { formatBytes } from './core/format.js';
+import { readStorageJson, writeStorageJson, removeStorageItem } from './core/storage.js';
 
 // Check if running in Tauri
 const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -36,47 +38,36 @@ function getEventStream() {
 // =============================================================================
 
 const AUTH_TOKEN_KEY = 'rustatio-auth-token';
+// Kept for the current page session only when the user does not ask to remember the token.
+let memoryAuthToken = null;
 const DEFAULT_PRESET_KEY = 'rustatio-default-preset';
 const CUSTOM_PRESETS_KEY = 'rustatio-custom-presets';
 
-function readJsonStorage(key, fallback) {
-  try {
-    const stored = localStorage.getItem(key);
-    return stored ? JSON.parse(stored) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function writeJsonStorage(key, value) {
-  localStorage.setItem(key, JSON.stringify(value));
-}
-
 async function getLocalDefaultPreset() {
-  return readJsonStorage(DEFAULT_PRESET_KEY, null);
+  return readStorageJson(DEFAULT_PRESET_KEY, null);
 }
 
 async function setLocalDefaultPreset(preset) {
-  writeJsonStorage(DEFAULT_PRESET_KEY, preset);
+  writeStorageJson(DEFAULT_PRESET_KEY, preset);
 }
 
 async function clearLocalDefaultPreset() {
-  localStorage.removeItem(DEFAULT_PRESET_KEY);
+  removeStorageItem(DEFAULT_PRESET_KEY);
 }
 
 async function listLocalCustomPresets() {
-  return readJsonStorage(CUSTOM_PRESETS_KEY, []);
+  return readStorageJson(CUSTOM_PRESETS_KEY, []);
 }
 
 async function upsertLocalCustomPreset(preset) {
-  const presets = readJsonStorage(CUSTOM_PRESETS_KEY, []);
+  const presets = readStorageJson(CUSTOM_PRESETS_KEY, []);
   const next = [...presets.filter(item => item.id !== preset.id), preset];
-  writeJsonStorage(CUSTOM_PRESETS_KEY, next);
+  writeStorageJson(CUSTOM_PRESETS_KEY, next);
 }
 
 async function deleteLocalCustomPreset(id) {
-  const presets = readJsonStorage(CUSTOM_PRESETS_KEY, []);
-  writeJsonStorage(
+  const presets = readStorageJson(CUSTOM_PRESETS_KEY, []);
+  writeStorageJson(
     CUSTOM_PRESETS_KEY,
     presets.filter(item => item.id !== id)
   );
@@ -87,16 +78,20 @@ async function deleteLocalCustomPreset(id) {
  * @returns {string|null} The stored token or null if not set
  */
 export function getAuthToken() {
-  return localStorage.getItem(AUTH_TOKEN_KEY);
+  return memoryAuthToken ?? localStorage.getItem(AUTH_TOKEN_KEY);
 }
 
 /**
  * Set the authentication token
  * @param {string} token - The token to store
+ * @param {boolean} remember - Persist to localStorage when true; otherwise keep it in memory only
  */
-export function setAuthToken(token) {
-  if (token && token.trim()) {
-    localStorage.setItem(AUTH_TOKEN_KEY, token.trim());
+export function setAuthToken(token, remember = true) {
+  const value = token && token.trim() ? token.trim() : null;
+  memoryAuthToken = value;
+
+  if (value && remember) {
+    localStorage.setItem(AUTH_TOKEN_KEY, value);
   } else {
     localStorage.removeItem(AUTH_TOKEN_KEY);
   }
@@ -106,6 +101,7 @@ export function setAuthToken(token) {
  * Clear the stored authentication token
  */
 export function clearAuthToken() {
+  memoryAuthToken = null;
   localStorage.removeItem(AUTH_TOKEN_KEY);
 }
 
@@ -402,6 +398,56 @@ async function serverFetch(endpoint, options = {}, logMessage = null) {
   }
 }
 
+async function serverUpload(
+  endpoint,
+  formData,
+  { errorMessage = 'Failed to load torrent', errorLogPrefix = null, successMessage = null } = {}
+) {
+  const token = getAuthToken();
+  const headers = {};
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+
+  const response = await fetch(`${serverBaseUrl}/api${endpoint}`, {
+    method: 'POST',
+    body: formData,
+    headers,
+  });
+
+  const data = await response.json();
+
+  if (response.status === 401 || response.status === 403) {
+    const error = new Error(data.error || 'Authentication required');
+    error.authRequired = true;
+    error.statusCode = response.status;
+    throw error;
+  }
+
+  if (!data.success) {
+    if (errorLogPrefix) {
+      emitLog('error', `${errorLogPrefix}: ${data.error}`);
+    }
+    throw new Error(data.error || errorMessage);
+  }
+
+  if (successMessage) {
+    const message =
+      typeof successMessage === 'function' ? successMessage(data.data) : successMessage;
+    emitLog('info', message);
+  }
+
+  return data.data;
+}
+
+function getStoredConfig() {
+  return readStorageJson('rustatio-config', null);
+}
+
+function setStoredConfig(config) {
+  writeStorageJson('rustatio-config', config);
+}
+
 export function getServerUpdate() {
   return serverFetch('/updates', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
 }
@@ -439,39 +485,12 @@ const serverApi = {
     formData.append('file', file);
 
     emitLog('info', `Loading torrent: ${file.name}`);
-
-    const token = getAuthToken();
-    const headers = {};
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-
-    const response = await fetch(`${serverBaseUrl}/api/torrent/load`, {
-      method: 'POST',
-      body: formData,
-      headers,
+    const torrent = await serverUpload('/torrent/load', formData, {
+      errorLogPrefix: 'Failed to load torrent',
+      successMessage: data =>
+        `Torrent loaded: ${data.torrent.name} (${formatBytes(data.torrent.total_size)})`,
     });
-
-    const data = await response.json();
-
-    // Handle authentication errors
-    if (response.status === 401 || response.status === 403) {
-      const error = new Error(data.error || 'Authentication required');
-      error.authRequired = true;
-      error.statusCode = response.status;
-      throw error;
-    }
-
-    if (!data.success) {
-      emitLog('error', `Failed to load torrent: ${data.error}`);
-      throw new Error(data.error || 'Failed to load torrent');
-    }
-
-    emitLog(
-      'info',
-      `Torrent loaded: ${data.data.torrent.name} (${formatBytes(data.data.torrent.total_size)})`
-    );
-    return data.data.torrent;
+    return torrent.torrent;
   },
   // Load torrent for a specific instance (creates idle instance on server)
   // This allows the instance to persist across page refreshes
@@ -479,40 +498,14 @@ const serverApi = {
     const formData = new FormData();
     formData.append('file', file);
 
-    emitLog('info', `[Instance ${id}] Loading torrent: ${file.name}`);
-
-    const token = getAuthToken();
-    const headers = {};
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-
-    const response = await fetch(`${serverBaseUrl}/api/instances/${id}/torrent`, {
-      method: 'POST',
-      body: formData,
-      headers,
+    const prefix = `[Instance ${id}] `;
+    emitLog('info', `${prefix}Loading torrent: ${file.name}`);
+    const torrent = await serverUpload(`/instances/${id}/torrent`, formData, {
+      errorLogPrefix: `${prefix}Failed to load torrent`,
+      successMessage: data =>
+        `${prefix}Torrent loaded: ${data.torrent.name} (${formatBytes(data.torrent.total_size)})`,
     });
-
-    const data = await response.json();
-
-    // Handle authentication errors
-    if (response.status === 401 || response.status === 403) {
-      const error = new Error(data.error || 'Authentication required');
-      error.authRequired = true;
-      error.statusCode = response.status;
-      throw error;
-    }
-
-    if (!data.success) {
-      emitLog('error', `[Instance ${id}] Failed to load torrent: ${data.error}`);
-      throw new Error(data.error || 'Failed to load torrent');
-    }
-
-    emitLog(
-      'info',
-      `[Instance ${id}] Torrent loaded: ${data.data.torrent.name} (${formatBytes(data.data.torrent.total_size)})`
-    );
-    return data.data.torrent;
+    return torrent.torrent;
   },
   startFaker: async (id, torrent, config) => {
     emitLog('info', `[Instance ${id}] Starting faker for ${torrent.name}`);
@@ -589,13 +582,8 @@ const serverApi = {
       body: JSON.stringify(settings),
     });
   },
-  getConfig: () => {
-    const stored = localStorage.getItem('rustatio-config');
-    return stored ? JSON.parse(stored) : null;
-  },
-  updateConfig: config => {
-    localStorage.setItem('rustatio-config', JSON.stringify(config));
-  },
+  getConfig: getStoredConfig,
+  updateConfig: setStoredConfig,
   // Watch folder endpoints (server mode only)
   getWatchStatus: async () => {
     return serverFetch('/watch/status', { method: 'GET' });
@@ -679,23 +667,7 @@ const serverApi = {
     }
     formData.append('config', JSON.stringify(config));
 
-    const token = getAuthToken();
-    const headers = {};
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-
-    const response = await fetch(`${serverBaseUrl}/api/grid/import`, {
-      method: 'POST',
-      body: formData,
-      headers,
-    });
-
-    const data = await response.json();
-    if (!data.success) {
-      throw new Error(data.error || 'Grid import failed');
-    }
-    return data.data;
+    return serverUpload('/grid/import', formData, { errorMessage: 'Grid import failed' });
   },
   gridImportFolder: async (path, config = {}) => {
     return serverFetch('/grid/import-folder', {
@@ -776,15 +748,6 @@ const serverApi = {
   quitApp: async () => {},
   cancelClosePrompt: async () => {},
 };
-
-// Helper to format bytes for log messages
-function formatBytes(bytes) {
-  if (bytes === 0) return '0 B';
-  const k = 1024;
-  const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
-}
 
 // Known VPN provider patterns for detection
 const VPN_PROVIDERS = [
@@ -1290,13 +1253,8 @@ const wasmApi = {
   getProxySettings: async () => null,
   setProxySettings: async () => {},
   testProxy: async () => null,
-  getConfig: () => {
-    const stored = localStorage.getItem('rustatio-config');
-    return stored ? JSON.parse(stored) : null;
-  },
-  updateConfig: config => {
-    localStorage.setItem('rustatio-config', JSON.stringify(config));
-  },
+  getConfig: getStoredConfig,
+  updateConfig: setStoredConfig,
   // Watch folder not available in WASM
   getWatchStatus: async () => null,
   getWatchConfig: async () => null,
@@ -1307,14 +1265,8 @@ const wasmApi = {
   reloadAllWatchFiles: async () => ({ reloaded: 0 }),
   // Default config (use localStorage for WASM since there's no server)
   getDefaultConfig: async () => {
-    try {
-      const stored = localStorage.getItem('rustatio-default-preset');
-      if (!stored) return null;
-      const preset = JSON.parse(stored);
-      return preset?.settings || null;
-    } catch {
-      return null;
-    }
+    const preset = readStorageJson('rustatio-default-preset', null);
+    return preset?.settings || null;
   },
   setDefaultConfig: async () => {
     // No-op for WASM - localStorage is managed by defaultPreset.js

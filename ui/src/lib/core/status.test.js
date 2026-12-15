@@ -7,6 +7,7 @@ import {
   getIdlingReasonText,
   getIdlingStatus,
   getInstanceState,
+  getRuntimeStatus,
   getStatusFromStats,
   getTrackerIssue,
 } from './status.js';
@@ -121,6 +122,30 @@ test('grid live metrics exclude paused and stopped states', () => {
   assert.deepEqual(getGridLivePeers('paused', 10, 20), { seeders: null, leechers: null });
   assert.deepEqual(getGridLivePeers('stopped', 10, 20), { seeders: null, leechers: null });
   assert.deepEqual(getGridLivePeers('idle', 10, 20), { seeders: 10, leechers: 20 });
+});
+
+test('getRuntimeStatus follows tracker, paused, idle, running, ready priority', () => {
+  const tracker = getTrackerIssue({ tracker_error: 'Tracker unavailable' });
+  assert.deepEqual(getRuntimeStatus({ trackerIssue: tracker, isPaused: true, isRunning: true }), {
+    statusMessage: tracker.statusMessage,
+    statusType: tracker.statusType,
+    statusIcon: tracker.statusIcon,
+  });
+  assert.equal(getRuntimeStatus({ isPaused: true, isRunning: true }).statusMessage, 'Paused');
+  assert.equal(
+    getRuntimeStatus({ idleStatus: getIdlingStatus('no_leechers') }).statusMessage,
+    'Idling - No leechers available'
+  );
+  assert.equal(
+    getRuntimeStatus({ isRunning: true, runningMessage: 'Running now' }).statusMessage,
+    'Running now'
+  );
+  assert.equal(getRuntimeStatus({ includeReady: false }), null);
+  assert.deepEqual(getRuntimeStatus({ readyMessage: 'Ready' }), {
+    statusMessage: 'Ready',
+    statusType: 'idle',
+    statusIcon: null,
+  });
 });
 
 test('getInstanceState maps instance flags to canonical states', () => {

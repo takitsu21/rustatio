@@ -3,6 +3,7 @@
   import Input from '$lib/components/ui/input.svelte';
   import Label from '$lib/components/ui/label.svelte';
   import Select from '$lib/components/ui/select.svelte';
+  import StopConditionRow from './StopConditionRow.svelte';
   import {
     Percent,
     Upload,
@@ -48,42 +49,32 @@
 
 <div class="overflow-hidden border border-border bg-background">
   <!-- Ratio -->
-  <div
-    class="flex items-center gap-2 border-b border-border px-2 py-1.5 {stopAtRatioEnabled
-      ? 'bg-primary/10'
-      : ''}"
+  <StopConditionRow
+    id="stop-ratio"
+    checked={stopAtRatioEnabled}
+    {disabled}
+    label="Target ratio"
+    icon={Percent}
+    iconClass="text-primary"
+    onchange={checked => {
+      stopAtRatioEnabled = checked;
+      onchange?.({ stopAtRatioEnabled: checked });
+    }}
   >
-    <Checkbox
-      id="stop-ratio"
-      checked={stopAtRatioEnabled}
-      {disabled}
-      onchange={checked => {
-        stopAtRatioEnabled = checked;
-        onchange?.({ stopAtRatioEnabled: checked });
-      }}
-    />
-    <Percent size={13} class={stopAtRatioEnabled ? 'text-primary' : 'text-muted-foreground'} />
-    <Label for="stop-ratio" class="flex-1 cursor-pointer text-[0.6875rem] font-medium">
-      Target ratio
-    </Label>
-    {#if stopAtRatioEnabled}
-      <div class="flex items-center gap-1">
-        <Input
-          type="number"
-          bind:value={stopAtRatio}
-          {disabled}
-          min="0.1"
-          max="100"
-          step="0.1"
-          class="h-7 w-16 text-center tabular-nums"
-          placeholder="2.0"
-          oninput={() => onchange?.({ stopAtRatio })}
-        />
-      </div>
-    {:else}
-      <span class="text-[0.625rem] text-muted-foreground">disabled</span>
-    {/if}
-  </div>
+    <div class="flex items-center gap-1">
+      <Input
+        type="number"
+        bind:value={stopAtRatio}
+        {disabled}
+        min="0.1"
+        max="100"
+        step="0.1"
+        class="h-7 w-16 text-center tabular-nums"
+        placeholder="2.0"
+        oninput={() => onchange?.({ stopAtRatio })}
+      />
+    </div>
+  </StopConditionRow>
 
   <!-- Randomize Ratio -->
   {#if stopAtRatioEnabled}
@@ -152,178 +143,127 @@
   {/if}
 
   <!-- Uploaded -->
-  <div
-    class="flex items-center gap-2 border-b border-border px-2 py-1.5 {stopAtUploadedEnabled
-      ? 'bg-primary/10'
-      : ''}"
+  <StopConditionRow
+    id="stop-uploaded"
+    checked={stopAtUploadedEnabled}
+    {disabled}
+    label="Max Upload"
+    icon={Upload}
+    iconClass="text-stat-upload"
+    onchange={checked => {
+      stopAtUploadedEnabled = checked;
+      onchange?.({ stopAtUploadedEnabled: checked });
+    }}
   >
-    <Checkbox
-      id="stop-uploaded"
-      checked={stopAtUploadedEnabled}
-      {disabled}
-      onchange={checked => {
-        stopAtUploadedEnabled = checked;
-        onchange?.({ stopAtUploadedEnabled: checked });
-      }}
-    />
-    <Upload
-      size={13}
-      class={stopAtUploadedEnabled ? 'text-stat-upload' : 'text-muted-foreground'}
-    />
-    <Label for="stop-uploaded" class="flex-1 cursor-pointer text-[0.6875rem] font-medium">
-      Max Upload
-    </Label>
-    {#if stopAtUploadedEnabled}
-      <div class="flex items-center gap-1">
-        <Input
-          type="number"
-          bind:value={stopAtUploadedGB}
-          {disabled}
-          min="0.1"
-          step="0.1"
-          class="h-7 w-16 text-center tabular-nums"
-          placeholder="10"
-          oninput={() => onchange?.({ stopAtUploadedGB })}
-        />
-        <span class="w-6 text-[0.625rem] text-muted-foreground">GB</span>
-      </div>
-    {:else}
-      <span class="text-[0.625rem] text-muted-foreground">disabled</span>
-    {/if}
-  </div>
+    <div class="flex items-center gap-1">
+      <Input
+        type="number"
+        bind:value={stopAtUploadedGB}
+        {disabled}
+        min="0.1"
+        step="0.1"
+        class="h-7 w-16 text-center tabular-nums"
+        placeholder="10"
+        oninput={() => onchange?.({ stopAtUploadedGB })}
+      />
+      <span class="w-6 text-[0.625rem] text-muted-foreground">GB</span>
+    </div>
+  </StopConditionRow>
 
   <!-- Downloaded -->
-  <div
-    class="flex items-center gap-2 border-b border-border px-2 py-1.5 {stopAtDownloadedEnabled
-      ? 'bg-primary/10'
-      : ''}"
+  <StopConditionRow
+    id="stop-downloaded"
+    checked={stopAtDownloadedEnabled}
+    {disabled}
+    label="Max Download"
+    icon={Download}
+    iconClass="text-stat-download"
+    onchange={checked => {
+      stopAtDownloadedEnabled = checked;
+      onchange?.({ stopAtDownloadedEnabled: checked });
+    }}
   >
-    <Checkbox
-      id="stop-downloaded"
-      checked={stopAtDownloadedEnabled}
-      {disabled}
-      onchange={checked => {
-        stopAtDownloadedEnabled = checked;
-        onchange?.({ stopAtDownloadedEnabled: checked });
-      }}
-    />
-    <Download
-      size={13}
-      class={stopAtDownloadedEnabled ? 'text-stat-download' : 'text-muted-foreground'}
-    />
-    <Label for="stop-downloaded" class="flex-1 cursor-pointer text-[0.6875rem] font-medium">
-      Max Download
-    </Label>
-    {#if stopAtDownloadedEnabled}
-      <div class="flex items-center gap-1">
-        <Input
-          type="number"
-          bind:value={stopAtDownloadedGB}
-          {disabled}
-          min="0.1"
-          step="0.1"
-          class="h-7 w-16 text-center tabular-nums"
-          placeholder="10"
-          oninput={() => onchange?.({ stopAtDownloadedGB })}
-        />
-        <span class="w-6 text-[0.625rem] text-muted-foreground">GB</span>
-      </div>
-    {:else}
-      <span class="text-[0.625rem] text-muted-foreground">disabled</span>
-    {/if}
-  </div>
+    <div class="flex items-center gap-1">
+      <Input
+        type="number"
+        bind:value={stopAtDownloadedGB}
+        {disabled}
+        min="0.1"
+        step="0.1"
+        class="h-7 w-16 text-center tabular-nums"
+        placeholder="10"
+        oninput={() => onchange?.({ stopAtDownloadedGB })}
+      />
+      <span class="w-6 text-[0.625rem] text-muted-foreground">GB</span>
+    </div>
+  </StopConditionRow>
 
   <!-- Seed Time -->
-  <div
-    class="flex items-center gap-2 border-b border-border px-2 py-1.5 {stopAtSeedTimeEnabled
-      ? 'bg-primary/10'
-      : ''}"
+  <StopConditionRow
+    id="stop-seedtime"
+    checked={stopAtSeedTimeEnabled}
+    {disabled}
+    label="Seed Time"
+    icon={Clock}
+    iconClass="text-stat-ratio"
+    onchange={checked => {
+      stopAtSeedTimeEnabled = checked;
+      onchange?.({ stopAtSeedTimeEnabled: checked });
+    }}
   >
-    <Checkbox
-      id="stop-seedtime"
-      checked={stopAtSeedTimeEnabled}
-      {disabled}
-      onchange={checked => {
-        stopAtSeedTimeEnabled = checked;
-        onchange?.({ stopAtSeedTimeEnabled: checked });
-      }}
-    />
-    <Clock size={13} class={stopAtSeedTimeEnabled ? 'text-stat-ratio' : 'text-muted-foreground'} />
-    <Label for="stop-seedtime" class="flex-1 cursor-pointer text-[0.6875rem] font-medium">
-      Seed Time
-    </Label>
-    {#if stopAtSeedTimeEnabled}
-      <div class="flex items-center gap-1">
-        <Input
-          type="number"
-          bind:value={stopAtSeedTimeHours}
-          {disabled}
-          min="0.1"
-          step="0.1"
-          class="h-7 w-16 text-center tabular-nums"
-          placeholder="24"
-          oninput={() => onchange?.({ stopAtSeedTimeHours })}
-        />
-        <span class="w-6 text-[0.625rem] text-muted-foreground">hrs</span>
-      </div>
-    {:else}
-      <span class="text-[0.625rem] text-muted-foreground">disabled</span>
-    {/if}
-  </div>
+    <div class="flex items-center gap-1">
+      <Input
+        type="number"
+        bind:value={stopAtSeedTimeHours}
+        {disabled}
+        min="0.1"
+        step="0.1"
+        class="h-7 w-16 text-center tabular-nums"
+        placeholder="24"
+        oninput={() => onchange?.({ stopAtSeedTimeHours })}
+      />
+      <span class="w-6 text-[0.625rem] text-muted-foreground">hrs</span>
+    </div>
+  </StopConditionRow>
 
   <!-- Idle when No Leechers -->
-  <div
-    class="flex items-center gap-2 border-b border-border px-2 py-1.5 {idleWhenNoLeechers
-      ? 'bg-primary/10'
-      : ''}"
+  <StopConditionRow
+    id="idle-no-leechers"
+    checked={idleWhenNoLeechers}
+    {disabled}
+    label="Idle when no leechers"
+    icon={Pause}
+    iconClass="text-violet-400"
+    onchange={checked => {
+      idleWhenNoLeechers = checked;
+      onchange?.({ idleWhenNoLeechers: checked });
+    }}
   >
-    <Checkbox
-      id="idle-no-leechers"
-      checked={idleWhenNoLeechers}
-      {disabled}
-      onchange={checked => {
-        idleWhenNoLeechers = checked;
-        onchange?.({ idleWhenNoLeechers: checked });
-      }}
-    />
-    <Pause size={13} class={idleWhenNoLeechers ? 'text-violet-400' : 'text-muted-foreground'} />
-    <Label for="idle-no-leechers" class="flex-1 cursor-pointer text-[0.6875rem] font-medium">
-      Idle when no leechers
-    </Label>
-    {#if idleWhenNoLeechers}
-      <span class="text-xs text-violet-400 font-medium">0 KB/s</span>
-    {:else}
-      <span class="text-[0.625rem] text-muted-foreground">disabled</span>
-    {/if}
-  </div>
+    <span class="text-xs text-violet-400 font-medium">0 KB/s</span>
+  </StopConditionRow>
 
   <!-- Idle when No Seeders -->
-  <div class="flex items-center gap-2 px-2 py-1.5 {idleWhenNoSeeders ? 'bg-primary/10' : ''}">
-    <Checkbox
-      id="idle-no-seeders"
-      checked={idleWhenNoSeeders}
-      {disabled}
-      onchange={checked => {
-        idleWhenNoSeeders = checked;
-        onchange?.({ idleWhenNoSeeders: checked });
-      }}
-    />
-    <Users size={13} class={idleWhenNoSeeders ? 'text-stat-ratio' : 'text-muted-foreground'} />
-    <Label for="idle-no-seeders" class="flex-1 cursor-pointer text-[0.6875rem] font-medium">
-      Idle when no seeders
-    </Label>
-    {#if idleWhenNoSeeders}
-      {#if !isLeecherMode}
-        <span class="text-xs text-stat-ratio font-medium" title="Only works when completion < 100%">
-          0 KB/s
-        </span>
-      {:else}
-        <span class="text-xs text-stat-ratio font-medium">0 KB/s</span>
-      {/if}
+  <StopConditionRow
+    id="idle-no-seeders"
+    checked={idleWhenNoSeeders}
+    {disabled}
+    label="Idle when no seeders"
+    icon={Users}
+    iconClass="text-stat-ratio"
+    bordered={false}
+    onchange={checked => {
+      idleWhenNoSeeders = checked;
+      onchange?.({ idleWhenNoSeeders: checked });
+    }}
+  >
+    {#if !isLeecherMode}
+      <span class="text-xs text-stat-ratio font-medium" title="Only works when completion < 100%">
+        0 KB/s
+      </span>
     {:else}
-      <span class="text-[0.625rem] text-muted-foreground">disabled</span>
+      <span class="text-xs text-stat-ratio font-medium">0 KB/s</span>
     {/if}
-  </div>
+  </StopConditionRow>
 
   <!-- Post-Stop Action -->
   {#if hasThresholdCondition}

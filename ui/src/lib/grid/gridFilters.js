@@ -1,4 +1,5 @@
 import { buildTrackerFilterEntries, getPrimaryTrackerHost } from './trackerUtils.js';
+import { compareFilterEntries } from './filterEntries.js';
 
 export const UNTAGGED_FILTER_VALUE = '__untagged__';
 
@@ -101,12 +102,7 @@ export function buildTagFilterEntries(instances, filters = {}) {
 
   const entries = [...counts.entries()]
     .map(([value, count]) => ({ value, label: value, count }))
-    .sort((left, right) => {
-      if (right.count !== left.count) {
-        return right.count - left.count;
-      }
-      return left.label.localeCompare(right.label);
-    });
+    .sort(compareFilterEntries);
 
   if (untaggedCount > 0 && (!query || 'untagged'.includes(query))) {
     entries.unshift({

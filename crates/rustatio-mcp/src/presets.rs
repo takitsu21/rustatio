@@ -1,10 +1,12 @@
 //! Preset validation and safety guidance shared by MCP hosts.
 
-use crate::inputs::PresetInput;
+use crate::inputs::{DeletePresetInput, PresetInput, SetDefaultPresetInput};
+use async_trait::async_trait;
 use rustatio_core::validation::{
     validate_percentage, validate_port, validate_rate, validate_update_interval,
 };
 use rustatio_core::PresetSettings;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 /// Canonical safety guidance shown to agents and linked from the docs.
@@ -21,7 +23,7 @@ pub fn now_iso8601() -> String {
 }
 
 /// Host-independent preset data used to build persisted records.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PresetRecord {
     pub id: String,
     pub name: String,
@@ -33,11 +35,83 @@ pub struct PresetRecord {
 }
 
 /// Host-independent default-preset data.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DefaultRecord {
     pub id: String,
     pub name: String,
     pub settings: PresetSettings,
+}
+
+/// Storage operations needed by the shared preset CRUD helpers.
+#[async_trait]
+pub trait PresetStore: Send + Sync {
+    async fn list(&self) -> Vec<PresetRecord>;
+    async fn upsert(&self, preset: PresetRecord) -> Result<(), String>;
+    async fn delete(&self, id: &str) -> Result<(), String>;
+    async fn get_default(&self) -> Option<DefaultRecord>;
+    async fn set_default(&self, preset: Option<DefaultRecord>) -> Result<(), String>;
+}
+
+/// Validate and persist a custom preset, returning the host-compatible payload.
+pub async fn save_preset(store: &dyn PresetStore, input: &PresetInput) -> Result<Value, String> {
+    validate_preset(input)?;
+
+    let existing_id = input.id.as_deref().map(str::trim);
+    let existing =
+        store.list().await.into_iter().find(|preset| existing_id.is_some_and(|id| preset.id == id));
+    let preset = build_preset(input, existing.as_ref());
+
+    store.upsert(preset.clone()).await?;
+    Ok(json!({ "preset": preset }))
+}
+
+/// Delete a custom preset and clear the default when it referenced that preset.
+pub async fn delete_preset(
+    store: &dyn PresetStore,
+    input: &DeletePresetInput,
+) -> Result<Value, String> {
+    if !input.confirm {
+        return Err("Deleting a preset requires confirm=true".to_string());
+    }
+    let id = input.id.trim();
+    if id.is_empty() {
+        return Err("Preset id must not be empty".to_string());
+    }
+
+    store.delete(id).await?;
+    if store.get_default().await.is_some_and(|preset| preset.id == id) {
+        store.set_default(None).await?;
+    }
+
+    Ok(json!({ "deleted": id }))
+}
+
+/// Return the currently configured default preset payload.
+pub async fn get_default_preset(store: &dyn PresetStore) -> Value {
+    json!({ "preset": store.get_default().await })
+}
+
+/// Resolve a saved custom preset and make it the default.
+pub async fn set_default_preset(
+    store: &dyn PresetStore,
+    input: &SetDefaultPresetInput,
+) -> Result<Value, String> {
+    let id = input.id.trim();
+    let preset = store
+        .list()
+        .await
+        .into_iter()
+        .find(|preset| preset.id == id)
+        .ok_or_else(|| format!("Preset {id} not found"))?;
+    let default = default_from_preset(&preset);
+    store.set_default(Some(default.clone())).await?;
+    Ok(json!({ "preset": default }))
+}
+
+/// Clear the default preset.
+pub async fn clear_default_preset(store: &dyn PresetStore) -> Result<Value, String> {
+    store.set_default(None).await?;
+    Ok(json!({ "cleared": true }))
 }
 
 /// Build a complete preset, preserving fields omitted by an update.
@@ -210,9 +284,12 @@ pub fn guidelines_value() -> Value {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_preset, default_from_preset, guidelines_value, validate_preset, PresetRecord,
+        build_preset, clear_default_preset, default_from_preset, delete_preset, get_default_preset,
+        guidelines_value, save_preset, set_default_preset, validate_preset, DefaultRecord,
+        PresetRecord, PresetStore,
     };
-    use crate::inputs::PresetInput;
+    use crate::inputs::{DeletePresetInput, PresetInput, SetDefaultPresetInput};
+    use async_trait::async_trait;
     use rustatio_core::PresetSettings;
 
     fn preset(settings: PresetSettings) -> PresetInput {
@@ -346,5 +423,130 @@ mod tests {
         assert_eq!(default.id, "custom-1");
         assert_eq!(default.name, "Balanced");
         assert_eq!(default.settings.upload_rate, Some(10.0));
+    }
+
+    struct FakeStore {
+        presets: tokio::sync::Mutex<Vec<PresetRecord>>,
+        default: tokio::sync::Mutex<Option<DefaultRecord>>,
+    }
+
+    impl FakeStore {
+        fn new() -> Self {
+            Self {
+                presets: tokio::sync::Mutex::new(Vec::new()),
+                default: tokio::sync::Mutex::new(None),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl PresetStore for FakeStore {
+        async fn list(&self) -> Vec<PresetRecord> {
+            self.presets.lock().await.clone()
+        }
+
+        async fn upsert(&self, preset: PresetRecord) -> Result<(), String> {
+            let mut presets = self.presets.lock().await;
+            if let Some(existing) = presets.iter_mut().find(|item| item.id == preset.id) {
+                *existing = preset;
+            } else {
+                presets.push(preset);
+            }
+            Ok(())
+        }
+
+        async fn delete(&self, id: &str) -> Result<(), String> {
+            self.presets.lock().await.retain(|preset| preset.id != id);
+            Ok(())
+        }
+
+        async fn get_default(&self) -> Option<DefaultRecord> {
+            self.default.lock().await.clone()
+        }
+
+        async fn set_default(&self, preset: Option<DefaultRecord>) -> Result<(), String> {
+            *self.default.lock().await = preset;
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn shared_preset_crud_matches_host_contract() -> Result<(), String> {
+        let store = FakeStore::new();
+        let input = PresetInput {
+            id: None,
+            name: "  Balanced  ".to_string(),
+            description: None,
+            icon: None,
+            settings: PresetSettings { upload_rate: Some(42.0), ..PresetSettings::default() },
+        };
+
+        let saved = save_preset(&store, &input).await?;
+        let id = saved["preset"]["id"]
+            .as_str()
+            .ok_or_else(|| "preset id missing".to_string())?
+            .to_string();
+        assert_eq!(saved["preset"]["name"], "Balanced");
+        assert_eq!(saved["preset"]["description"], "Custom preset created through MCP.");
+        assert_eq!(saved["preset"]["custom"], true);
+        assert_eq!(store.list().await.len(), 1);
+
+        let update = PresetInput {
+            id: Some(id.clone()),
+            name: "Updated".to_string(),
+            description: Some("Kept".to_string()),
+            icon: None,
+            settings: PresetSettings { upload_rate: Some(55.0), ..PresetSettings::default() },
+        };
+        let updated = save_preset(&store, &update).await?;
+        assert_eq!(updated["preset"]["id"].as_str(), Some(id.as_str()));
+        assert_eq!(updated["preset"]["name"], "Updated");
+        assert_eq!(updated["preset"]["description"], "Kept");
+        assert_eq!(store.list().await.len(), 1);
+
+        let missing =
+            set_default_preset(&store, &SetDefaultPresetInput { id: "missing".to_string() }).await;
+        assert!(matches!(missing, Err(error) if error == "Preset missing not found"));
+
+        let default = set_default_preset(&store, &SetDefaultPresetInput { id: id.clone() }).await?;
+        assert_eq!(default["preset"]["id"].as_str(), Some(id.as_str()));
+        assert_eq!(get_default_preset(&store).await["preset"]["id"].as_str(), Some(id.as_str()));
+
+        let unconfirmed =
+            delete_preset(&store, &DeletePresetInput { id: id.clone(), confirm: false }).await;
+        assert!(
+            matches!(unconfirmed, Err(error) if error == "Deleting a preset requires confirm=true")
+        );
+        let empty =
+            delete_preset(&store, &DeletePresetInput { id: " ".to_string(), confirm: true }).await;
+        assert!(matches!(empty, Err(error) if error == "Preset id must not be empty"));
+
+        let deleted =
+            delete_preset(&store, &DeletePresetInput { id: id.clone(), confirm: true }).await?;
+        assert_eq!(deleted["deleted"].as_str(), Some(id.as_str()));
+        assert!(store.list().await.is_empty());
+        assert!(store.get_default().await.is_none());
+        assert_eq!(get_default_preset(&store).await["preset"], serde_json::Value::Null);
+
+        let cleared = clear_default_preset(&store).await?;
+        assert_eq!(cleared["cleared"], true);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn shared_save_preset_validates_before_storing() {
+        let store = FakeStore::new();
+        let invalid = PresetInput {
+            id: None,
+            name: " ".to_string(),
+            description: None,
+            icon: None,
+            settings: PresetSettings::default(),
+        };
+
+        let result = save_preset(&store, &invalid).await;
+
+        assert!(result.is_err());
+        assert!(store.list().await.is_empty());
     }
 }

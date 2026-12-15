@@ -11,10 +11,7 @@ use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
 use crate::api::{ApiDoc, ServerState};
-use crate::services::{
-    AppState, Scheduler, ServerPeerLookup, VpnPortSync, VpnPortSyncConfig, WatchConfig,
-    WatchDisabledReason, WatchService,
-};
+use crate::services;
 use crate::util::BroadcastLayer;
 use crate::{api, mcp, util};
 use rustatio_core::PeerListenerService;
@@ -39,7 +36,7 @@ pub async fn run() {
     tracing_log::LogTracer::init().expect("Failed to set logger");
 
     let data_dir = std::env::var("DATA_DIR").unwrap_or_else(|_| "/data".to_string());
-    let state = AppState::new(&data_dir);
+    let state = services::AppState::new(&data_dir);
 
     let default_filter = "rustatio_server=info,rustatio_core=trace,log=trace,tower_http=info,hyper=info,reqwest=info";
     let subscriber = tracing_subscriber::registry()
@@ -59,10 +56,11 @@ pub async fn run() {
         catalog.refresh(false).await;
     });
 
-    let mut scheduler = Scheduler::new();
+    let mut scheduler = services::Scheduler::new();
 
     let mut peer_listener = PeerListenerService::new();
-    peer_listener.start(Arc::new(ServerPeerLookup { instances: Arc::clone(&state.instances) }));
+    peer_listener
+        .start(Arc::new(services::ServerPeerLookup { instances: Arc::clone(&state.instances) }));
     let peer_listener = Arc::new(tokio::sync::Mutex::new(peer_listener));
     let peer_listener_status = {
         let guard = peer_listener.lock().await;
@@ -81,10 +79,10 @@ pub async fn run() {
     });
     state.attach_peer_listener(Arc::clone(&peer_listener)).await;
 
-    let mut vpn_port_sync = VpnPortSync::new();
-    let vpn_port_sync_config = VpnPortSyncConfig::from_env();
+    let mut vpn_port_sync = services::VpnPortSync::new();
+    let vpn_port_sync_config = services::VpnPortSyncConfig::from_env();
 
-    let (mut watch_config, disabled_reason) = WatchConfig::from_env();
+    let (mut watch_config, disabled_reason) = services::WatchConfig::from_env();
 
     if let Some(settings) = state.get_watch_settings_optional().await {
         watch_config.max_depth = settings.max_depth;
@@ -93,10 +91,10 @@ pub async fn run() {
 
     if let Some(reason) = &disabled_reason {
         match reason {
-            WatchDisabledReason::ExplicitlyDisabled => {
+            services::WatchDisabledReason::ExplicitlyDisabled => {
                 tracing::info!("Watch folder service disabled via WATCH_ENABLED=false");
             }
-            WatchDisabledReason::DirectoryNotFound => {
+            services::WatchDisabledReason::DirectoryNotFound => {
                 tracing::info!(
                     "Watch folder service disabled: directory '{}' not found. \
                     To enable, mount a volume to {} or set WATCH_ENABLED=true to auto-create it.",
@@ -107,7 +105,7 @@ pub async fn run() {
         }
     }
 
-    let watch_service = WatchService::new(watch_config, state.clone());
+    let watch_service = services::new_watch_service(watch_config, state.clone());
     let watch_service = Arc::new(RwLock::new(watch_service));
 
     let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);

@@ -8,7 +8,6 @@ pub enum ValidationError {
     InvalidFileExtension(String),
     InvalidRange { field: String, min: f64, max: f64, value: f64 },
     InvalidPort(u16),
-    MissingField(String),
 }
 
 impl Display for ValidationError {
@@ -24,7 +23,6 @@ impl Display for ValidationError {
             Self::InvalidPort(port) => {
                 write!(f, "Invalid port number: {port}. Must be between 1024 and 65535")
             }
-            Self::MissingField(field) => write!(f, "Missing required field: {field}"),
         }
     }
 }
@@ -279,8 +277,5 @@ mod tests {
 
         let err = ValidationError::InvalidPort(80);
         assert_eq!(format!("{err}"), "Invalid port number: 80. Must be between 1024 and 65535");
-
-        let err = ValidationError::MissingField("torrent".to_string());
-        assert_eq!(format!("{err}"), "Missing required field: torrent");
     }
 }

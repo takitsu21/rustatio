@@ -11,19 +11,17 @@
   let newTag = $state('');
   let popoverEl = $state(null);
 
-  // Collect all tags present on the selected instances
+  // Collect all unique tags present on the selected instances
   let selectedTags = $derived.by(() => {
     const ids = $selectedIds;
-    const tagCounts = new Map();
+    const tags = new Set();
     for (const inst of $gridInstances) {
       if (!ids.has(inst.id)) continue;
       for (const tag of inst.tags || []) {
-        tagCounts.set(tag, (tagCounts.get(tag) || 0) + 1);
+        tags.add(tag);
       }
     }
-    return [...tagCounts.entries()]
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([tag, count]) => ({ tag, count }));
+    return [...tags].sort((a, b) => a.localeCompare(b));
   });
 
   function toggle() {
@@ -92,7 +90,7 @@
             Current tags
           </div>
           <div class="flex flex-wrap gap-1">
-            {#each selectedTags as { tag, count: _count } (tag)}
+            {#each selectedTags as tag (tag)}
               <TagBadge {tag} removable onRemove={removeTag} />
             {/each}
           </div>

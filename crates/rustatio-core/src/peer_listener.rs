@@ -43,10 +43,6 @@ impl PeerListenerService {
         Self { desired_port_tx, status_tx, shutdown_tx: None, task_handle: None }
     }
 
-    pub fn status(&self) -> PeerListenerStatus {
-        self.status_tx.borrow().clone()
-    }
-
     pub fn subscribe(&self) -> watch::Receiver<PeerListenerStatus> {
         self.status_tx.subscribe()
     }
@@ -87,6 +83,25 @@ impl Default for PeerListenerService {
     }
 }
 
+const fn listener_status(
+    desired: Option<u16>,
+    bound: Option<u16>,
+    active: usize,
+    error: Option<String>,
+) -> PeerListenerStatus {
+    PeerListenerStatus {
+        enabled: desired.is_some(),
+        desired_port: desired,
+        bound_port: bound,
+        active_torrents: active,
+        last_error: error,
+    }
+}
+
+fn publish_status(tx: &watch::Sender<PeerListenerStatus>, status: PeerListenerStatus) {
+    let _ = tx.send(status);
+}
+
 async fn run_listener_loop(
     mut desired_port_rx: watch::Receiver<Option<u16>>,
     status_tx: watch::Sender<PeerListenerStatus>,
@@ -104,13 +119,10 @@ async fn run_listener_loop(
         if desired == bound_port {
             let current = status_tx.borrow().clone();
             if current.active_torrents != active_torrents || current.desired_port != desired {
-                let _ = status_tx.send(PeerListenerStatus {
-                    enabled: desired.is_some(),
-                    desired_port: desired,
-                    bound_port,
-                    active_torrents,
-                    last_error: current.last_error,
-                });
+                publish_status(
+                    &status_tx,
+                    listener_status(desired, bound_port, active_torrents, current.last_error),
+                );
             }
         } else {
             listener = None;
@@ -122,33 +134,21 @@ async fn run_listener_loop(
                         bound_port = Some(port);
                         listener = Some(sock);
                         log_info!("Peer listener bound on port {}", port);
-                        let _ = status_tx.send(PeerListenerStatus {
-                            enabled: true,
-                            desired_port: desired,
-                            bound_port,
-                            active_torrents,
-                            last_error: None,
-                        });
+                        publish_status(
+                            &status_tx,
+                            listener_status(desired, bound_port, active_torrents, None),
+                        );
                     }
                     Err(err) => {
                         log_warn!("Failed to bind peer listener on port {}: {}", port, err);
-                        let _ = status_tx.send(PeerListenerStatus {
-                            enabled: true,
-                            desired_port: desired,
-                            bound_port: None,
-                            active_torrents,
-                            last_error: Some(err.to_string()),
-                        });
+                        publish_status(
+                            &status_tx,
+                            listener_status(desired, None, active_torrents, Some(err.to_string())),
+                        );
                     }
                 }
             } else {
-                let _ = status_tx.send(PeerListenerStatus {
-                    enabled: false,
-                    desired_port: None,
-                    bound_port: None,
-                    active_torrents,
-                    last_error: None,
-                });
+                publish_status(&status_tx, listener_status(None, None, active_torrents, None));
             }
         }
 
@@ -173,11 +173,9 @@ async fn run_listener_loop(
                             }
                             Err(err) => {
                                 log_warn!("Peer listener accept failed: {}", err);
-                                let current = status_tx.borrow().clone();
-                                let _ = status_tx.send(PeerListenerStatus {
-                                    last_error: Some(err.to_string()),
-                                    ..current
-                                });
+                                let mut current = status_tx.borrow().clone();
+                                current.last_error = Some(err.to_string());
+                                publish_status(&status_tx, current);
                                 tokio::time::sleep(Duration::from_millis(250)).await;
                             }
                         }
@@ -280,11 +278,43 @@ mod tests {
         addr.unwrap_or_else(|_| unreachable!()).port()
     }
 
+    async fn wait_for_status(
+        rx: &mut watch::Receiver<PeerListenerStatus>,
+        predicate: impl Fn(&PeerListenerStatus) -> bool,
+    ) -> PeerListenerStatus {
+        let wait = async {
+            loop {
+                if rx.changed().await.is_err() {
+                    return rx.borrow().clone();
+                }
+                let status = rx.borrow().clone();
+                if predicate(&status) {
+                    return status;
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(3), wait)
+            .await
+            .unwrap_or_else(|_| rx.borrow().clone())
+    }
+
     #[tokio::test]
     async fn connectable_state_allows_running_and_paused() {
         assert!(handle_is_connectable(FakerState::Running));
         assert!(handle_is_connectable(FakerState::Paused));
         assert!(!handle_is_connectable(FakerState::Stopped));
+    }
+
+    #[test]
+    fn listener_status_derives_enabled_from_desired_port() {
+        let enabled = listener_status(Some(6881), Some(6881), 2, None);
+        assert!(enabled.enabled);
+        assert_eq!(enabled.desired_port, Some(6881));
+        assert_eq!(enabled.bound_port, Some(6881));
+        assert_eq!(enabled.active_torrents, 2);
+
+        let disabled = listener_status(None, None, 0, None);
+        assert!(!disabled.enabled);
     }
 
     #[tokio::test]
@@ -295,19 +325,8 @@ mod tests {
         let mut status_rx = svc.subscribe();
         let port = free_port();
         svc.set_desired_port(Some(port));
-        let status = tokio::time::timeout(Duration::from_secs(2), async {
-            loop {
-                if status_rx.changed().await.is_err() {
-                    break svc.status();
-                }
-                let status = status_rx.borrow().clone();
-                if status.bound_port == Some(port) {
-                    break status;
-                }
-            }
-        })
-        .await
-        .unwrap_or_else(|_| unreachable!());
+        let status =
+            wait_for_status(&mut status_rx, |status| status.bound_port == Some(port)).await;
         assert!(status.enabled);
         assert_eq!(status.desired_port, Some(port));
         assert_eq!(status.bound_port, Some(port));
@@ -350,35 +369,13 @@ mod tests {
         let port_b = free_port();
 
         svc.set_desired_port(Some(port_a));
-        let first = tokio::time::timeout(Duration::from_secs(2), async {
-            loop {
-                if status_rx.changed().await.is_err() {
-                    break svc.status();
-                }
-                let status = status_rx.borrow().clone();
-                if status.bound_port == Some(port_a) {
-                    break status;
-                }
-            }
-        })
-        .await
-        .unwrap_or_else(|_| unreachable!());
+        let first =
+            wait_for_status(&mut status_rx, |status| status.bound_port == Some(port_a)).await;
         assert_eq!(first.bound_port, Some(port_a));
 
         svc.set_desired_port(Some(port_b));
-        let second = tokio::time::timeout(Duration::from_secs(2), async {
-            loop {
-                if status_rx.changed().await.is_err() {
-                    break svc.status();
-                }
-                let status = status_rx.borrow().clone();
-                if status.bound_port == Some(port_b) {
-                    break status;
-                }
-            }
-        })
-        .await
-        .unwrap_or_else(|_| unreachable!());
+        let second =
+            wait_for_status(&mut status_rx, |status| status.bound_port == Some(port_b)).await;
         assert_eq!(second.bound_port, Some(port_b));
 
         svc.shutdown().await;
@@ -404,38 +401,18 @@ mod tests {
         let mut status_rx = svc.subscribe();
 
         svc.set_desired_port(Some(port));
-        let failed = tokio::time::timeout(Duration::from_secs(2), async {
-            loop {
-                if status_rx.changed().await.is_err() {
-                    break svc.status();
-                }
-                let status = status_rx.borrow().clone();
-                if status.bound_port.is_none() && status.last_error.is_some() {
-                    break status;
-                }
-            }
+        let failed = wait_for_status(&mut status_rx, |status| {
+            status.bound_port.is_none() && status.last_error.is_some()
         })
-        .await
-        .unwrap_or_else(|_| unreachable!());
+        .await;
         assert_eq!(failed.desired_port, Some(port));
         assert_eq!(failed.bound_port, None);
         assert!(failed.last_error.is_some());
 
         drop(hold);
 
-        let recovered = tokio::time::timeout(Duration::from_secs(3), async {
-            loop {
-                if status_rx.changed().await.is_err() {
-                    break svc.status();
-                }
-                let status = status_rx.borrow().clone();
-                if status.bound_port == Some(port) {
-                    break status;
-                }
-            }
-        })
-        .await
-        .unwrap_or_else(|_| unreachable!());
+        let recovered =
+            wait_for_status(&mut status_rx, |status| status.bound_port == Some(port)).await;
         assert_eq!(recovered.bound_port, Some(port));
         assert_eq!(recovered.last_error, None);
 

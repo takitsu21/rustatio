@@ -7,15 +7,16 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use utoipa::ToSchema;
 
 use crate::api::{
     common::{ApiError, ApiSuccess, EmptyData},
     ServerState,
 };
-use crate::services::GluetunAuth;
+use crate::services::gluetun::GluetunClient;
 use rustatio_core::ProxySettings;
+use std::time::Duration;
 
 #[derive(Serialize, ToSchema)]
 pub struct NetworkStatus {
@@ -31,23 +32,6 @@ pub struct NetworkStatus {
     pub vpn_port_sync_enabled: bool,
     pub proxy_enabled: bool,
     pub proxy_url: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct GluetunVpnStatus {
-    status: String,
-}
-
-#[derive(Deserialize)]
-struct GluetunPublicIp {
-    public_ip: String,
-    country: Option<String>,
-    organization: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct GluetunForwardedPort {
-    port: u16,
 }
 
 #[utoipa::path(
@@ -66,7 +50,6 @@ pub async fn get_network_status(State(state): State<ServerState>) -> Response {
     let listener_status = state.app.peer_listener_status().await;
     let proxy = state.app.proxy_settings().await;
     try_gluetun_detection(
-        &GluetunAuth::from_env(),
         state.app.current_forwarded_port(),
         state.app.vpn_port_sync_enabled(),
         listener_status.clone(),
@@ -85,11 +68,12 @@ pub async fn get_network_status(State(state): State<ServerState>) -> Response {
     )
 }
 
-fn no_vpn_status(
+fn connection_status(
     vpn_port_sync_enabled: bool,
     listener_status: rustatio_core::PeerListenerStatus,
     proxy: &ProxySettings,
 ) -> NetworkStatus {
+    let proxy_enabled = proxy.is_configured();
     NetworkStatus {
         configured: false,
         ip: String::new(),
@@ -101,51 +85,31 @@ fn no_vpn_status(
         peer_listener_active: listener_status.bound_port.is_some(),
         peer_listener_error: listener_status.last_error,
         vpn_port_sync_enabled,
-        proxy_enabled: proxy.is_configured(),
-        proxy_url: proxy.is_configured().then(|| proxy.url.clone()),
+        proxy_enabled,
+        proxy_url: proxy_enabled.then(|| proxy.url.clone()),
     }
 }
 
+fn no_vpn_status(
+    vpn_port_sync_enabled: bool,
+    listener_status: rustatio_core::PeerListenerStatus,
+    proxy: &ProxySettings,
+) -> NetworkStatus {
+    connection_status(vpn_port_sync_enabled, listener_status, proxy)
+}
+
 async fn try_gluetun_detection(
-    auth: &GluetunAuth,
     current_forwarded_port: Option<u16>,
     vpn_port_sync_enabled: bool,
     listener_status: rustatio_core::PeerListenerStatus,
     proxy: &ProxySettings,
 ) -> Option<NetworkStatus> {
-    let client =
-        reqwest::Client::builder().timeout(std::time::Duration::from_secs(1)).build().ok()?;
-
-    // Get VPN status
-    let vpn_status = auth
-        .get(&client, "/v1/vpn/status")
-        .send()
-        .await
-        .ok()?
-        .json::<GluetunVpnStatus>()
-        .await
-        .ok()?;
-
-    let is_vpn = vpn_status.status == "running";
-
-    let public_ip = auth
-        .get(&client, "/v1/publicip/ip")
-        .send()
-        .await
-        .ok()?
-        .json::<GluetunPublicIp>()
-        .await
-        .ok()?;
-
-    let forwarded_port = match auth.get(&client, "/v1/portforward").send().await {
-        Ok(response) => match response.error_for_status() {
-            Ok(response) => match response.json::<GluetunForwardedPort>().await {
-                Ok(data) if data.port > 0 => Some(data.port),
-                _ => current_forwarded_port,
-            },
-            Err(_) => current_forwarded_port,
-        },
-        Err(_) => current_forwarded_port,
+    let client = GluetunClient::from_env(Duration::from_secs(1)).ok()?;
+    let vpn_status = client.vpn_status().await.ok()?;
+    let public_ip = client.public_ip().await.ok()?;
+    let forwarded_port = match client.fetch_forwarded_port().await {
+        Ok(Some(port)) => Some(port),
+        Ok(None) | Err(_) => current_forwarded_port,
     };
 
     Some(NetworkStatus {
@@ -153,14 +117,9 @@ async fn try_gluetun_detection(
         ip: public_ip.public_ip,
         country: public_ip.country,
         organization: public_ip.organization,
-        is_vpn,
+        is_vpn: vpn_status.is_running(),
         forwarded_port,
-        peer_listener_port: listener_status.bound_port,
-        peer_listener_active: listener_status.bound_port.is_some(),
-        peer_listener_error: listener_status.last_error,
-        vpn_port_sync_enabled,
-        proxy_enabled: proxy.is_configured(),
-        proxy_url: proxy.is_configured().then(|| proxy.url.clone()),
+        ..connection_status(vpn_port_sync_enabled, listener_status, proxy)
     })
 }
 

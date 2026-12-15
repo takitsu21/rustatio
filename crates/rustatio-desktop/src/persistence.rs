@@ -1,8 +1,9 @@
 use rustatio_core::{FakerConfig, FakerState, PresetSettings, ProxySettings, TorrentSummary};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+#[cfg(test)]
+use std::path::Path;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(test)]
 use std::sync::{Mutex, OnceLock};
 
@@ -153,73 +154,157 @@ pub fn set_test_state_file_path(path: Option<PathBuf>) {
     }
 }
 
+#[cfg(test)]
+pub fn test_state_path_lock() -> &'static tokio::sync::Mutex<()> {
+    static LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
 pub fn load_state() -> PersistedState {
     let path = state_file_path();
 
-    if !path.exists() {
-        log::info!("No saved state found at {}, starting fresh", path.display());
-        return PersistedState::new();
-    }
+    let bytes = match rustatio_core::persistence::read_optional(&path) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => {
+            log::info!("No saved state found at {}, starting fresh", path.display());
+            return PersistedState::new();
+        }
+        Err(error) => {
+            log::error!("Failed to read state file: {error}");
+            return PersistedState::new();
+        }
+    };
 
-    match std::fs::read_to_string(&path) {
-        Ok(contents) => match serde_json::from_str(&contents) {
-            Ok(state) => {
-                let state: PersistedState = state;
-                log::info!(
-                    "Loaded saved state from {} ({} instances)",
-                    path.display(),
-                    state.instances.len()
-                );
-                state
-            }
-            Err(e) => {
-                log::error!("Failed to parse state file: {e}");
-                let backup = path.with_extension("json.corrupted");
-                let _ = std::fs::rename(&path, &backup);
-                log::warn!("Backed up corrupted state to {}", backup.display());
-                PersistedState::new()
-            }
-        },
-        Err(e) => {
-            log::error!("Failed to read state file: {e}");
+    let contents = match String::from_utf8(bytes) {
+        Ok(contents) => contents,
+        Err(error) => {
+            log::error!("Failed to read state file: {error}");
+            return PersistedState::new();
+        }
+    };
+
+    match serde_json::from_str::<PersistedState>(&contents) {
+        Ok(state) => {
+            log::info!(
+                "Loaded saved state from {} ({} instances)",
+                path.display(),
+                state.instances.len()
+            );
+            state
+        }
+        Err(error) => {
+            log::error!("Failed to parse state file: {error}");
+            let backup = path.with_extension("json.corrupted");
+            let _ = std::fs::rename(&path, &backup);
+            log::warn!("Backed up corrupted state to {}", backup.display());
             PersistedState::new()
         }
     }
 }
 
 pub fn save_state(state: &PersistedState) -> Result<(), String> {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-
     let path = state_file_path();
-
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create data directory: {e}"))?;
-    }
-
-    let unique_id = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let temp_name = format!("desktop-state.json.{}.{}.tmp", std::process::id(), unique_id);
-    let temp_path = path.with_file_name(temp_name);
-
     let json = serde_json::to_vec(state).map_err(|e| format!("Failed to serialize state: {e}"))?;
-
-    std::fs::write(&temp_path, &json).map_err(|e| format!("Failed to write temp file: {e}"))?;
-
-    // sync via opening the file and syncing
-    if let Ok(file) = std::fs::File::open(&temp_path) {
-        let _ = file.sync_all();
-    }
-
-    std::fs::rename(&temp_path, &path).map_err(|e| {
-        // Clean up temp file on rename failure
-        let _ = std::fs::remove_file(&temp_path);
-        format!("Failed to rename state file: {e}")
-    })?;
-
+    rustatio_core::persistence::write_atomic(&path, &json)
+        .map_err(|error| format!("Failed to save state file: {error}"))?;
     log::debug!("State saved to {}", path.display());
     Ok(())
 }
 
-pub fn now_timestamp() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()
+pub use rustatio_core::persistence::now_timestamp;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    struct PathGuard;
+
+    impl PathGuard {
+        fn set(path: PathBuf) -> Self {
+            set_test_state_file_path(Some(path));
+            Self
+        }
+    }
+
+    impl Drop for PathGuard {
+        fn drop(&mut self) {
+            set_test_state_file_path(None);
+        }
+    }
+
+    fn leftover_temps(state_path: &Path) -> Result<Vec<PathBuf>, std::io::Error> {
+        let mut temps = Vec::new();
+        let Some(dir) = state_path.parent() else {
+            return Ok(temps);
+        };
+        for entry in std::fs::read_dir(dir)? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|ext| ext == "tmp") {
+                temps.push(path);
+            }
+        }
+        Ok(temps)
+    }
+
+    #[tokio::test]
+    async fn save_and_load_round_trip_uses_override_path() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let _lock = test_state_path_lock().lock().await;
+        let temp = TempDir::new()?;
+        let path = temp.path().join("nested").join("desktop-state.json");
+        let _guard = PathGuard::set(path.clone());
+
+        let mut state = PersistedState::new();
+        state.next_instance_id = 9;
+        state.mcp = McpSettings { enabled: true, read_only: true };
+
+        save_state(&state)?;
+
+        let written = std::fs::read(&path)?;
+        assert_eq!(written, serde_json::to_vec(&state)?);
+        assert_eq!(leftover_temps(&path)?, Vec::<PathBuf>::new());
+
+        let loaded = load_state();
+        assert_eq!(loaded.next_instance_id, 9);
+        assert_eq!(loaded.mcp, state.mcp);
+        assert_eq!(loaded.version, 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn save_state_cleans_temp_file_when_rename_fails(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let _lock = test_state_path_lock().lock().await;
+        let temp = TempDir::new()?;
+        let path = temp.path().join("desktop-state.json");
+        std::fs::create_dir(&path)?;
+        let _guard = PathGuard::set(path.clone());
+
+        let result = save_state(&PersistedState::new());
+        assert!(
+            matches!(result, Err(ref message) if message.contains("Failed to save state file")),
+            "expected rename failure, got {result:?}"
+        );
+        assert_eq!(leftover_temps(&path)?, Vec::<PathBuf>::new());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn save_state_reports_directory_creation_errors() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let _lock = test_state_path_lock().lock().await;
+        let temp = TempDir::new()?;
+        let blocker = temp.path().join("blocked-parent");
+        std::fs::write(&blocker, b"not a directory")?;
+        let _guard = PathGuard::set(blocker.join("desktop-state.json"));
+
+        let result = save_state(&PersistedState::new());
+        assert!(
+            matches!(result, Err(ref message) if message.contains("Failed to save state file")),
+            "expected directory creation failure, got {result:?}"
+        );
+        assert!(!blocker.join("desktop-state.json").exists());
+        Ok(())
+    }
 }

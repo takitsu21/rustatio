@@ -2,19 +2,9 @@
   import { onMount } from 'svelte';
   import { getAuthToken, setAuthToken, verifyAuthToken, clearAuthToken } from '$lib/api.js';
   import Button from '$lib/components/ui/button.svelte';
-  import ThemeIcon from './ThemeIcon.svelte';
-  import {
-    THEMES,
-    THEME_CATEGORIES,
-    getTheme,
-    getShowThemeDropdown,
-    toggleThemeDropdown,
-    selectTheme,
-    initializeTheme,
-    handleClickOutside,
-    getThemeName,
-  } from '$lib/themes/themeStore.svelte.js';
-  import { ChevronDown, Check, Lock, KeyRound, AlertCircle, Loader2, LogIn } from '@lucide/svelte';
+  import ThemeDropdown from './ThemeDropdown.svelte';
+  import { initializeTheme, handleClickOutside } from '$lib/themes/themeStore.svelte.js';
+  import { Lock, KeyRound, AlertCircle, Loader2, LogIn } from '@lucide/svelte';
 
   let { onAuthenticated = () => {} } = $props();
 
@@ -54,17 +44,12 @@
     error = '';
 
     try {
-      // Temporarily set the token for verification
-      setAuthToken(token.trim());
+      // Temporarily set the token for verification; unchecking remember keeps it memory-only
+      setAuthToken(token.trim(), rememberToken);
 
       const result = await verifyAuthToken();
 
       if (result.valid) {
-        // Token is valid
-        if (!rememberToken) {
-          // If not remembering, we'll keep it in memory only
-          // For now, localStorage is always used for simplicity
-        }
         onAuthenticated();
       } else {
         // Token is invalid - clear it
@@ -83,54 +68,9 @@
 <div class="flex min-h-screen flex-col items-center justify-center bg-background p-4">
   <!-- Theme Toggle (Fixed Top-Right) -->
   <div class="fixed right-3 top-3 z-30">
-    <div class="relative theme-selector">
-      <button
-        onclick={toggleThemeDropdown}
-        class="flex h-6 items-center gap-1 px-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer"
-        title="Theme: {getThemeName(getTheme())}"
-        aria-label="Toggle theme menu"
-      >
-        <ThemeIcon theme={getTheme()} />
-        <ChevronDown
-          size={11}
-          class="transition-transform {getShowThemeDropdown() ? 'rotate-180' : ''}"
-        />
-      </button>
-      {#if getShowThemeDropdown()}
-        <div
-          class="absolute right-0 top-[calc(100%+0.25rem)] z-50 max-h-[26.25rem] min-w-[13.125rem] overflow-y-auto border border-border bg-popover p-1 text-popover-foreground"
-        >
-          {#each Object.entries(THEME_CATEGORIES) as [categoryId, category] (categoryId)}
-            <!-- Category Header -->
-            <div
-              class="px-2 py-1 text-[0.625rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground {categoryId !==
-              'default'
-                ? 'mt-1 border-t border-border pt-1.5'
-                : ''}"
-            >
-              {category.name}
-            </div>
-
-            {#each category.themes as themeId (themeId)}
-              {@const themeOption = THEMES[themeId]}
-              <button
-                class="flex w-full items-center gap-2 px-2 py-1.5 text-left transition-colors cursor-pointer {getTheme() ===
-                themeOption.id
-                  ? 'bg-primary/15 text-foreground'
-                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'}"
-                onclick={() => selectTheme(themeOption.id)}
-              >
-                <ThemeIcon theme={themeOption.id} />
-                <span class="flex-1 text-xs">{themeOption.name}</span>
-                {#if getTheme() === themeOption.id}
-                  <Check size={12} strokeWidth={2.5} />
-                {/if}
-              </button>
-            {/each}
-          {/each}
-        </div>
-      {/if}
-    </div>
+    <ThemeDropdown
+      buttonClass="flex h-6 items-center gap-1 px-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer"
+    />
   </div>
 
   <div class="relative w-full max-w-md">
