@@ -2,7 +2,8 @@
   import { onMount } from 'svelte';
   import Button from '$lib/components/ui/button.svelte';
   import { detectOS, getDownloadType } from '$lib/core/utils.js';
-  import { Download, ChevronDown, ExternalLink, Github } from '@lucide/svelte';
+  import { Download, ChevronDown, ExternalLink } from '@lucide/svelte';
+  import Github from './Github.svelte';
   import OSIcon from './OSIcon.svelte';
 
   const GITHUB_REPO = 'https://github.com/takitsu21/rustatio';

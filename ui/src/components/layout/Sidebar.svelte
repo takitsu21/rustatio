@@ -10,6 +10,7 @@
   import { cn, sameId } from '$lib/core/utils.js';
   import Button from '$lib/components/ui/button.svelte';
   import ConfirmDialog from '../common/ConfirmDialog.svelte';
+  import Github from '../common/Github.svelte';
   import ResizeHandle from '../common/ResizeHandle.svelte';
   import { loadWidth } from '$lib/core/width.js';
   import {
@@ -23,7 +24,6 @@
     FolderOpen,
     FolderSearch,
     Settings,
-    Github,
     LayoutGrid,
     AlertTriangle,
   } from '@lucide/svelte';
