@@ -122,9 +122,10 @@ async fn import_grid_torrents(
     duplicates: &mut Vec<String>,
     errors: &mut Vec<String>,
 ) -> Vec<GridImportedInstance> {
-    let faker_config: FakerConfig = config.resolve_for_instance().into();
     let mut imported = Vec::new();
     for (id, summary) in torrents {
+        let faker_config =
+            state.app.workflows.read().await.apply(config.resolve_for_instance().into());
         let context = InstanceBuildContext::new(
             id,
             summary.to_info(),
@@ -369,7 +370,20 @@ pub async fn grid_update_config(
     Json(request): Json<GridUpdateConfigRequest>,
 ) -> Response {
     let faker_config: FakerConfig = request.config.into();
-    let entries = request.ids.into_iter().map(|id| (id, faker_config.clone())).collect();
+    let entries: Vec<_> = {
+        let instances = state.app.instances.read().await;
+        request
+            .ids
+            .into_iter()
+            .map(|id| {
+                let mut config = faker_config.clone();
+                if let Some(instance) = instances.get(&id) {
+                    config.workflow.clone_from(&instance.config.workflow);
+                }
+                (id, config)
+            })
+            .collect()
+    };
     let (succeeded, failed_pairs) = state.app.bulk_update_configs(entries).await;
     let failed = failed_pairs
         .into_iter()

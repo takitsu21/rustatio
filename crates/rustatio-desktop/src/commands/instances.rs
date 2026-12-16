@@ -149,9 +149,9 @@ pub async fn load_instance_torrent(
         instance.faker = faker;
         instance.source = InstanceSource::Manual;
     } else {
-        state
-            .create_torrent_instance(instance_id, torrent, FakerConfig::default(), Vec::new())
-            .await?;
+        let defaults = state.default_config.read().await.clone().unwrap_or_default();
+        let config = state.workflows.read().await.apply(defaults);
+        state.create_torrent_instance(instance_id, torrent, config, Vec::new()).await?;
     }
 
     Ok(response_torrent)

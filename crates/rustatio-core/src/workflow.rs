@@ -1,0 +1,640 @@
+use crate::faker::{FakerConfig, FakerStats, PostStopAction};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Graph")]
+#[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
+pub struct Workflow(Graph);
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Library {
+    pub items: Vec<Workflow>,
+    pub default: Option<Workflow>,
+    pub disabled: bool,
+    pub revision: u64,
+}
+
+impl Library {
+    pub fn defaults(&self, config: Option<FakerConfig>) -> Option<FakerConfig> {
+        if self.default.is_some() || self.disabled {
+            Some(self.apply(config.unwrap_or_default()))
+        } else {
+            config
+        }
+    }
+
+    pub fn apply(&self, mut config: FakerConfig) -> FakerConfig {
+        if self.disabled {
+            config.workflow = None;
+            config.stop_at_ratio = None;
+            config.effective_stop_at_ratio = None;
+            config.stop_at_uploaded = None;
+            config.stop_at_downloaded = None;
+            config.stop_at_seed_time = None;
+        } else if let Some(flow) = &self.default {
+            config.workflow = Some(std::sync::Arc::new(flow.clone()));
+        }
+        config
+    }
+
+    pub fn replace(&mut self, mut next: Self) -> Result<Self, String> {
+        if next.disabled && next.default.is_some() {
+            return Err("Choose a workflow or disable automation, not both.".into());
+        }
+        if next.revision != self.revision {
+            return Err("Workflows changed elsewhere. Reload before saving.".into());
+        }
+        let mut names = std::collections::HashSet::new();
+        if next.items.iter().any(|flow| !names.insert(flow.0.name.trim().to_lowercase())) {
+            return Err("Choose a unique workflow name.".into());
+        }
+        next.revision = self.revision.wrapping_add(1);
+        Ok(std::mem::replace(self, next))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
+struct Graph {
+    name: String,
+    /// Start with update at index 0. Connect all blocks in a tree using zero-based next (yes) and otherwise (no) indices. Rates are KiB/s, amounts GiB. Supply distinct x,y canvas positions.
+    blocks: Vec<Block>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
+struct Block {
+    #[serde(default)]
+    x: f64,
+    #[serde(default)]
+    y: f64,
+    next: Option<usize>,
+    otherwise: Option<usize>,
+    #[serde(flatten)]
+    kind: Kind,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
+enum Kind {
+    Update,
+    Condition(Rule),
+    And { conditions: Vec<Rule> },
+    Or { conditions: Vec<Rule> },
+    Upload { value: f64 },
+    Download { value: f64 },
+    Stop,
+    Delete,
+    DeleteFile,
+    Idle,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
+struct Rule {
+    metric: Metric,
+    op: Operator,
+    value: f64,
+}
+
+impl Rule {
+    fn matches(self, stats: &FakerStats, config: &FakerConfig) -> bool {
+        let current = self.metric.read(stats);
+        let target = self.metric == Metric::Target;
+        let value = if target { config.stop_at_ratio.unwrap_or(self.value) } else { self.value };
+        match self.op {
+            Operator::AtLeast => current >= if target { value - 0.001 } else { value },
+            Operator::AtMost => current <= value,
+            Operator::Below => current < value,
+            Operator::Above => current > value,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
+enum Metric {
+    Ratio,
+    Uploaded,
+    Downloaded,
+    Hours,
+    Seeders,
+    Leechers,
+    Completion,
+    Target,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
+enum Operator {
+    #[serde(rename = ">=")]
+    AtLeast,
+    #[serde(rename = "<=")]
+    AtMost,
+    #[serde(rename = "<")]
+    Below,
+    #[serde(rename = ">")]
+    Above,
+}
+
+impl TryFrom<Graph> for Workflow {
+    type Error = &'static str;
+
+    fn try_from(graph: Graph) -> Result<Self, Self::Error> {
+        if graph.name.trim().is_empty() || !(2..=256).contains(&graph.blocks.len()) {
+            return Err("Workflows need a name and 2–256 blocks");
+        }
+        let mut visited = vec![false; graph.blocks.len()];
+        let mut pending = vec![0];
+        for (index, block) in graph.blocks.iter().enumerate() {
+            if matches!(block.kind, Kind::Update) != (index == 0) {
+                return Err("Only the first block may be the update trigger");
+            }
+            block.validate()?;
+        }
+        while let Some(index) = pending.pop() {
+            let block = graph.blocks.get(index).ok_or("Missing workflow destination")?;
+            if visited[index] {
+                return Err("A block cannot have multiple inputs or loop back");
+            }
+            visited[index] = true;
+            pending.extend(block.next);
+            pending.extend(block.otherwise);
+        }
+        if visited.contains(&false) {
+            return Err("Disconnected workflow block");
+        }
+        Ok(Self(graph))
+    }
+}
+
+impl Block {
+    fn validate(&self) -> Result<(), &'static str> {
+        let condition =
+            matches!(self.kind, Kind::Condition(_) | Kind::And { .. } | Kind::Or { .. });
+        if !condition && self.otherwise.is_some() {
+            return Err("Only conditions have a No output");
+        }
+        if (condition || matches!(self.kind, Kind::Update))
+            && self.next.is_none()
+            && self.otherwise.is_none()
+        {
+            return Err("Connect a destination");
+        }
+        match self.kind {
+            Kind::And { ref conditions } | Kind::Or { ref conditions }
+                if !(2..=32).contains(&conditions.len())
+                    || conditions
+                        .iter()
+                        .any(|rule| !rule.value.is_finite() || rule.value < 0.0) =>
+            {
+                Err("Groups require 2–32 valid conditions")
+            }
+            Kind::Stop | Kind::Idle | Kind::Delete | Kind::DeleteFile if self.next.is_some() => {
+                Err("Terminal actions have no output")
+            }
+            Kind::Condition(Rule { value, .. })
+            | Kind::Upload { value }
+            | Kind::Download { value }
+                if !value.is_finite() || value < 0.0 =>
+            {
+                Err("Invalid workflow value")
+            }
+            Kind::Upload { value } | Kind::Download { value } if value > 1_000_000.0 => {
+                Err("Rate exceeds 1000000 KiB/s")
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Decision {
+    pub action: Option<PostStopAction>,
+    pub upload: Option<f64>,
+    pub download: Option<f64>,
+    pub delete_file: bool,
+}
+
+impl Metric {
+    fn read(self, stats: &FakerStats) -> f64 {
+        match self {
+            Self::Ratio | Self::Target => stats.ratio,
+            Self::Uploaded => stats.uploaded as f64 / 1_073_741_824.0,
+            Self::Downloaded => stats.downloaded as f64 / 1_073_741_824.0,
+            Self::Hours => stats.elapsed_time.as_secs_f64() / 3600.0,
+            Self::Seeders => stats.seeders as f64,
+            Self::Leechers => stats.leechers as f64,
+            Self::Completion => stats.torrent_completion,
+        }
+    }
+}
+
+impl Workflow {
+    pub(crate) fn evaluate(&self, stats: &FakerStats, config: &FakerConfig) -> Decision {
+        let mut result = Decision::default();
+        let mut cursor = Some(0);
+        while let Some(block) = cursor.and_then(|i| self.0.blocks.get(i)) {
+            cursor = block.next;
+            match block.kind {
+                Kind::Update => {}
+                Kind::Condition(rule) => {
+                    if !rule.matches(stats, config) {
+                        cursor = block.otherwise;
+                    }
+                }
+                Kind::And { ref conditions } => {
+                    if !conditions.iter().all(|rule| rule.matches(stats, config)) {
+                        cursor = block.otherwise;
+                    }
+                }
+                Kind::Or { ref conditions } => {
+                    if !conditions.iter().any(|rule| rule.matches(stats, config)) {
+                        cursor = block.otherwise;
+                    }
+                }
+                Kind::Stop => result.action = Some(PostStopAction::StopSeeding),
+                Kind::Delete => result.action = Some(PostStopAction::DeleteInstance),
+                Kind::DeleteFile => {
+                    result.delete_file = true;
+                    result.action = Some(PostStopAction::DeleteInstance);
+                }
+                Kind::Idle => result.action = Some(PostStopAction::Idle),
+                Kind::Upload { value } => result.upload = Some(value),
+                Kind::Download { value } => result.download = Some(value),
+            }
+        }
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::RatioFaker;
+    use serde_json::json;
+    use std::time::Duration;
+
+    const GIB: u64 = 1_073_741_824;
+
+    #[test]
+    fn grouped_conditions_route_both_outputs() -> Result<(), serde_json::Error> {
+        let config = FakerConfig::default();
+        let mut stats = RatioFaker::stats_from_config(&config);
+        for kind in ["and", "or"] {
+            let graph = json!({"name":"Group","blocks":[
+                {"kind":"update","next":1},
+                {"kind":kind,"conditions":[{"metric":"ratio","op":">=","value":2},
+                    {"metric":"seeders","op":">","value":10}],"next":2,"otherwise":3},
+                {"kind":"stop"},{"kind":"idle"}
+            ]});
+            let group: Workflow = serde_json::from_value(graph)?;
+            for (ratio, seeders, all, any) in [
+                (1., 10, false, false),
+                (2., 10, false, true),
+                (1., 11, false, true),
+                (2., 11, true, true),
+            ] {
+                stats.ratio = ratio;
+                stats.seeders = seeders;
+                let matched = if kind == "and" { all } else { any };
+                let expected =
+                    if matched { PostStopAction::StopSeeding } else { PostStopAction::Idle };
+                assert_eq!(group.evaluate(&stats, &config).action, Some(expected));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn preset_snapshot_and_disabled_override() -> Result<(), serde_json::Error> {
+        let preset: crate::PresetSettings = serde_json::from_value(json!({
+            "workflow":flow("ratio",">=",2.)?, "stopAtRatioEnabled":true, "stopAtRatio":3.
+        }))?;
+        let config: FakerConfig = preset.into();
+        assert!(config.workflow.is_some());
+        let library: Library = serde_json::from_value(json!({"disabled":true}))?;
+        let disabled = library.defaults(Some(config));
+        assert!(disabled.is_some_and(|c| c.workflow.is_none() && c.stop_at_ratio.is_none()));
+        Ok(())
+    }
+
+    fn flow(metric: &str, op: &str, value: f64) -> Result<Workflow, serde_json::Error> {
+        serde_json::from_value(json!({
+            "name": "Boundary",
+            "blocks": [
+                {"kind": "update", "next": 1},
+                {"kind": "condition", "metric": metric, "op": op, "value": value, "next": 2, "otherwise": 3},
+                {"kind": "stop"},
+                {"kind": "idle"}
+            ]
+        }))
+    }
+
+    fn point(
+        metric: &str,
+        offset: i8,
+    ) -> Result<(FakerConfig, FakerStats), Box<dyn std::error::Error>> {
+        let mut config = FakerConfig::default();
+        let mut stats = RatioFaker::stats_from_config(&config);
+        let step = f64::from(offset);
+        match metric {
+            "ratio" => stats.ratio = step.mul_add(0.01, 2.0),
+            "uploaded" => stats.uploaded = (2 * GIB).wrapping_add_signed(i64::from(offset) * 1024),
+            "downloaded" => {
+                stats.downloaded = (2 * GIB).wrapping_add_signed(i64::from(offset) * 1024);
+            }
+            "hours" => stats.elapsed_time = Duration::from_secs_f64(7200.0 + step),
+            "seeders" => stats.seeders = 10 + i64::from(offset),
+            "leechers" => stats.leechers = 10 + i64::from(offset),
+            "completion" => stats.torrent_completion = 50.0 + step,
+            "target" => {
+                config.stop_at_ratio = Some(2.0);
+                stats.ratio = step.mul_add(0.01, 2.0 - 0.001);
+            }
+            other => return Err(format!("unknown metric: {other}").into()),
+        }
+        Ok((config, stats))
+    }
+
+    #[test]
+    fn library_defaults_are_snapshots() -> Result<(), Box<dyn std::error::Error>> {
+        let mut library = super::Library::default();
+        let next = serde_json::from_str(
+            r#"{"default":{"name":"Stop","blocks":[{"kind":"update","next":1},{"kind":"stop"}]}}"#,
+        )?;
+        let old = library.replace(next)?;
+        let config = library.apply(FakerConfig::default());
+        assert!(library.replace(old).is_err());
+        library.replace(super::Library { revision: 1, ..super::Library::default() })?;
+        assert!(config.workflow.is_some());
+        assert!(library.apply(FakerConfig::default()).workflow.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn branches_at_exact_threshold() -> Result<(), serde_json::Error> {
+        let flow: Workflow = serde_json::from_value(json!({
+            "name":"Ratio",
+            "blocks":[
+                {"kind":"update","next":1},
+                {"kind":"condition","metric":"ratio","op":">=","value":1.15,"next":2,"otherwise":3},
+                {"kind":"stop"},
+                {"kind":"upload","value":500}
+            ]
+        }))?;
+        let config = FakerConfig::default();
+        let mut stats = crate::RatioFaker::stats_from_config(&config);
+        stats.ratio = 1.149;
+        assert_eq!(flow.evaluate(&stats, &config).upload, Some(500.0));
+        stats.ratio = 1.15;
+        assert_eq!(flow.evaluate(&stats, &config).action, Some(PostStopAction::StopSeeding));
+        Ok(())
+    }
+
+    #[test]
+    fn all_conditions_and_operators_obey_boundaries() -> Result<(), Box<dyn std::error::Error>> {
+        let cases = [
+            ("ratio", 2.0),
+            ("uploaded", 2.0),
+            ("downloaded", 2.0),
+            ("hours", 2.0),
+            ("seeders", 10.0),
+            ("leechers", 10.0),
+            ("completion", 50.0),
+        ];
+        let operators = [
+            (">=", [false, true, true]),
+            ("<=", [true, true, false]),
+            (">", [false, false, true]),
+            ("<", [true, false, false]),
+        ];
+        for (metric, value) in cases {
+            for (op, expected) in operators {
+                let flow = flow(metric, op, value)?;
+                for (offset, want) in [-1, 0, 1].into_iter().zip(expected) {
+                    let (config, stats) = point(metric, offset)?;
+                    let action = flow.evaluate(&stats, &config).action;
+                    let want =
+                        if want { PostStopAction::StopSeeding } else { PostStopAction::Idle };
+                    assert_eq!(action, Some(want), "{metric} {op} at offset {offset}");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn target_operators_only_tolerate_at_least_boundary() -> Result<(), serde_json::Error> {
+        let config = FakerConfig { stop_at_ratio: Some(2.0), ..FakerConfig::default() };
+        for (op, ratio, stops) in [
+            (">=", 1.9985, false),
+            (">=", 1.999, true),
+            ("<=", 2.0, true),
+            ("<=", 2.001, false),
+            ("<", 1.999, true),
+            ("<", 2.0, false),
+            (">", 1.999, false),
+            (">", 2.001, true),
+        ] {
+            let flow = flow("target", op, 99.0)?;
+            let mut stats = RatioFaker::stats_from_config(&config);
+            stats.ratio = ratio;
+            let want = if stops { PostStopAction::StopSeeding } else { PostStopAction::Idle };
+            assert_eq!(flow.evaluate(&stats, &config).action, Some(want), "target {op} {ratio}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn target_without_instance_goal_uses_condition_value() -> Result<(), serde_json::Error> {
+        let flow = flow("target", ">=", 2.0)?;
+        let config = FakerConfig::default();
+        let mut stats = RatioFaker::stats_from_config(&config);
+        for (ratio, want) in [
+            (1.997, Some(PostStopAction::Idle)),
+            (1.999, Some(PostStopAction::StopSeeding)),
+            (2.1, Some(PostStopAction::StopSeeding)),
+        ] {
+            stats.ratio = ratio;
+            assert_eq!(flow.evaluate(&stats, &config).action, want, "ratio {ratio}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn chains_rates_conditions_and_all_actions() -> Result<(), serde_json::Error> {
+        let flow: Workflow = serde_json::from_value(json!({
+            "name": "Chain",
+            "blocks": [
+                {"kind": "update", "next": 1},
+                {"kind": "upload", "value": 250, "next": 2},
+                {"kind": "download", "value": 125, "next": 3},
+                {"kind": "condition", "metric": "ratio", "op": ">=", "value": 2, "next": 4, "otherwise": 5},
+                {"kind": "stop"},
+                {"kind": "condition", "metric": "hours", "op": ">=", "value": 1, "next": 6, "otherwise": 7},
+                {"kind": "delete"},
+                {"kind": "idle"}
+            ]
+        }))?;
+        let config = FakerConfig::default();
+        let mut stats = RatioFaker::stats_from_config(&config);
+        for (ratio, secs, want) in [
+            (2.0, 60, PostStopAction::StopSeeding),
+            (1.0, 7200, PostStopAction::DeleteInstance),
+            (1.0, 1800, PostStopAction::Idle),
+        ] {
+            stats.ratio = ratio;
+            stats.elapsed_time = Duration::from_secs(secs);
+            let decision = flow.evaluate(&stats, &config);
+            assert_eq!(decision.upload, Some(250.0));
+            assert_eq!(decision.download, Some(125.0));
+            assert_eq!(decision.action, Some(want));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn condition_branches_can_end_without_an_action() -> Result<(), serde_json::Error> {
+        let only_yes: Workflow = serde_json::from_value(json!({
+            "name": "Only yes",
+            "blocks": [
+                {"kind": "update", "next": 1},
+                {"kind": "condition", "metric": "ratio", "op": ">=", "value": 5, "next": 2},
+                {"kind": "stop"}
+            ]
+        }))?;
+        let only_no: Workflow = serde_json::from_value(json!({
+            "name": "Only no",
+            "blocks": [
+                {"kind": "update", "next": 1},
+                {"kind": "condition", "metric": "ratio", "op": ">=", "value": 5, "otherwise": 2},
+                {"kind": "delete"}
+            ]
+        }))?;
+        let config = FakerConfig::default();
+        let mut stats = RatioFaker::stats_from_config(&config);
+        stats.ratio = 1.0;
+        assert_eq!(only_yes.evaluate(&stats, &config).action, None);
+        assert_eq!(only_no.evaluate(&stats, &config).action, Some(PostStopAction::DeleteInstance));
+        stats.ratio = 5.0;
+        assert_eq!(only_yes.evaluate(&stats, &config).action, Some(PostStopAction::StopSeeding));
+        assert_eq!(only_no.evaluate(&stats, &config).action, None);
+        Ok(())
+    }
+
+    #[test]
+    fn persisted_workflow_uses_the_instance_target() -> Result<(), serde_json::Error> {
+        let mut config = FakerConfig { stop_at_ratio: Some(1.7), ..FakerConfig::default() };
+        config.workflow = serde_json::from_value(json!({
+            "name":"My stop rules", "blocks":[
+                {"kind":"update","next":1},
+                {"kind":"condition","metric":"target","op":">=","value":2,"next":2},
+                {"kind":"idle"}
+            ]
+        }))?;
+        let restored: FakerConfig = serde_json::from_str(&serde_json::to_string(&config)?)?;
+        assert_eq!(restored.workflow, config.workflow);
+        let mut stats = crate::RatioFaker::stats_from_config(&restored);
+        stats.ratio = 1.6995;
+        let action =
+            restored.workflow.as_ref().and_then(|flow| flow.evaluate(&stats, &restored).action);
+        assert_eq!(action, Some(PostStopAction::Idle));
+        Ok(())
+    }
+
+    #[test]
+    fn delete_file_always_removes_the_instance() -> Result<(), serde_json::Error> {
+        let config = FakerConfig::default();
+        let stats = RatioFaker::stats_from_config(&config);
+        let flow: Workflow = serde_json::from_value(json!({
+            "name": "Remove file",
+            "blocks": [{"kind": "update", "next": 1}, {"kind": "delete_file"}]
+        }))?;
+        let decision = flow.evaluate(&stats, &config);
+        assert!(decision.delete_file);
+        assert_eq!(decision.action, Some(PostStopAction::DeleteInstance));
+        Ok(())
+    }
+
+    #[test]
+    fn accepts_256_blocks_and_rejects_more() {
+        let mut blocks = vec![json!({"kind": "update", "next": 1})];
+        for index in 1..255 {
+            blocks.push(json!({"kind": "upload", "value": 1, "next": index + 1}));
+        }
+        blocks.push(json!({"kind": "stop"}));
+        let parsed =
+            serde_json::from_value::<Workflow>(json!({"name": "Max", "blocks": blocks.clone()}));
+        assert!(parsed.is_ok());
+        blocks.push(json!({"kind": "stop"}));
+        let extra =
+            serde_json::from_value::<Workflow>(json!({"name": "Too many", "blocks": blocks}));
+        assert!(matches!(extra, Err(error) if error.is_data()));
+    }
+
+    #[test]
+    fn rejects_invalid_workflows() {
+        let cases = [
+            ("cycle", json!([{"kind":"update","next":1},{"kind":"upload","value":1,"next":1}])),
+            ("missing destination", json!([{"kind":"update","next":2},{"kind":"stop"}])),
+            (
+                "disconnected block",
+                json!([{"kind":"update","next":1},{"kind":"idle"},{"kind":"stop"}]),
+            ),
+            ("negative rate", json!([{"kind":"update","next":1},{"kind":"upload","value":-1}])),
+            ("missing output", json!([{"kind":"update","next":1}])),
+            ("update not first", json!([{"kind":"stop"},{"kind":"update","next":1}])),
+            (
+                "empty group",
+                json!([{"kind":"update","next":1},{"kind":"or","conditions":[],"next":2},{"kind":"stop"}]),
+            ),
+            (
+                "condition without output",
+                json!([{"kind":"update","next":1},{"kind":"condition","metric":"ratio","op":">=","value":1}]),
+            ),
+            (
+                "duplicate input",
+                json!([{"kind":"update","next":1},{"kind":"condition","metric":"ratio","op":">=","value":1,"next":2,"otherwise":2},{"kind":"stop"}]),
+            ),
+            (
+                "terminal output",
+                json!([{"kind":"update","next":1},{"kind":"condition","metric":"ratio","op":">=","value":1,"next":2},{"kind":"stop","next":3},{"kind":"idle"}]),
+            ),
+            (
+                "non-condition otherwise",
+                json!([{"kind":"update","next":1},{"kind":"condition","metric":"ratio","op":">=","value":1,"next":2},{"kind":"upload","value":1,"otherwise":1}]),
+            ),
+            (
+                "delete_file output",
+                json!([{"kind":"update","next":1},{"kind":"delete_file","next":2},{"kind":"stop"}]),
+            ),
+            (
+                "rate too high",
+                json!([{"kind":"update","next":1},{"kind":"upload","value":1_000_000.1}]),
+            ),
+            (
+                "unknown metric",
+                json!([{"kind":"update","next":1},{"kind":"condition","metric":"unknown","op":">=","value":1,"next":2},{"kind":"stop"}]),
+            ),
+        ];
+        for (name, blocks) in cases {
+            let result =
+                serde_json::from_value::<Workflow>(json!({"name":"Invalid","blocks":blocks}));
+            assert!(
+                matches!(result, Err(error) if error.is_data()),
+                "expected invalid workflow: {name}"
+            );
+        }
+        for name in ["", "   "] {
+            let result = serde_json::from_value::<Workflow>(json!({
+                "name": name,
+                "blocks": [{"kind":"update","next":1},{"kind":"stop"}]
+            }));
+            assert!(matches!(result, Err(error) if error.is_data()), "blank name");
+        }
+    }
+}

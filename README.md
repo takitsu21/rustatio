@@ -54,6 +54,16 @@ Rustatio can monitor a directory and automatically load new `.torrent` files as 
   <em>Watch Folder - Automatic Torrent Imports</em>
 </p>
 
+### 🔀 Workflows
+
+Build custom automation visually with branching conditions, AND/OR logic groups, rate controls, and actions. Built-in workflows show basic rules alongside a nested **Ratio safety net** example that combines ratio, uploaded amount, and seed-time conditions.
+
+<p align="center">
+  <img src="screenshots/workflow-safety-net.png" alt="Rustatio visual workflow editor showing the Ratio safety net workflow">
+  <br>
+  <em>Visual Workflow Editor - Ratio Safety Net</em>
+</p>
+
 ### 🎨 Themes
 
 Rustatio includes 15 built-in themes across five families. Choose one from **Settings → Theme**.
@@ -73,6 +83,7 @@ Rustatio includes 15 built-in themes across five families. Choose one from **Set
 - **Multi-instance support**: Run and manage multiple torrents at the same time
 - **Realistic statistics**: Randomize rates and ratio, or ramp them up progressively
 - **Stop conditions**: Stop automatically at a target ratio, upload/download amount, or seed time
+- **Visual workflows**: Build branching automation with AND/OR condition groups and actions
 - **Idle handling**: Pause announces when there are no leechers or seeders
 - **Performance analytics**: Live upload/download stats and interactive charts
 - **Watch folder**: Automatically load new `.torrent` files from a directory

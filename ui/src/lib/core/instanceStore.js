@@ -1,6 +1,9 @@
 import { writable, get } from 'svelte/store';
 import { api } from '$lib/api';
 import { getDefaultPreset } from '$lib/presets/defaultPreset.js';
+import { automation } from '$lib/presets/customPreset.js';
+import { library, loadLibrary } from './library.js';
+import { registerTorrent } from './fakerConfig.js';
 import { normalizePreset } from '$lib/presets/customPreset.js';
 import { getRunMode } from '$lib/api.js';
 import {
@@ -72,6 +75,7 @@ function createDefaultInstance(id, defaults = {}) {
     uploadRate: pick('uploadRate', 50),
     downloadRate: pick('downloadRate', 100),
     port: pick('port', 6881),
+    numWant: pick('numWant', 50),
     vpnPortSync: pick('vpnPortSync', false),
     completionPercent: pick('completionPercent', 0),
     initialUploaded: pick('initialUploaded', 0),
@@ -106,6 +110,7 @@ function createDefaultInstance(id, defaults = {}) {
 
     // Post stop action
     postStopAction: pick('postStopAction', 'idle'),
+    workflow: defaults.workflow ?? null,
 
     // Scrape interval
     scrapeInterval: pick('scrapeInterval', 60),
@@ -122,19 +127,13 @@ function createDefaultInstance(id, defaults = {}) {
   };
 }
 
-async function getServerEffectiveDefaults() {
-  try {
-    return (await api.getDefaultConfig()) || {};
-  } catch {
-    return {};
-  }
-}
-
 async function buildNewInstanceDefaults(defaults = {}) {
   const presetDefaults =
     normalizePreset(await api.getDefaultPreset())?.settings || getDefaultPreset()?.settings || {};
   const serverMode = isServerMode();
-  const serverDefaults = serverMode ? await getServerEffectiveDefaults() : {};
+  const serverDefaults = serverMode
+    ? buildInstanceConfigDefaultsFromServer(await api.getDefaultConfig())
+    : {};
   const vpnPortSync = serverMode
     ? (defaults.vpnPortSync ?? presetDefaults.vpnPortSync ?? serverDefaults.vpnPortSync ?? false)
     : false;
@@ -142,6 +141,7 @@ async function buildNewInstanceDefaults(defaults = {}) {
   return {
     ...serverDefaults,
     ...presetDefaults,
+    ...automation({ ...serverDefaults, ...presetDefaults }, get(library)),
     ...defaults,
     vpnPortSync,
   };
@@ -243,6 +243,7 @@ function loadSessionFromStorage(config = null) {
         idleWhenNoLeechers: inst.idle_when_no_leechers || false,
         idleWhenNoSeeders: inst.idle_when_no_seeders || false,
         postStopAction: inst.post_stop_action || 'idle',
+        workflow: inst.workflow,
         progressiveRatesEnabled: inst.progressive_rates_enabled,
         targetUploadRate: inst.target_upload_rate,
         targetDownloadRate: inst.target_download_rate,
@@ -297,31 +298,34 @@ function buildInstanceConfigDefaultsFromServer(serverInst) {
     uploadRate: config.upload_rate,
     downloadRate: config.download_rate,
     port: config.port,
+    numWant: config.num_want,
+    updateIntervalSeconds: config.update_interval_seconds,
     vpnPortSync: config.vpn_port_sync || false,
     completionPercent: config.completion_percent,
     initialUploaded: bytesToMB(config.initial_uploaded),
     initialDownloaded: bytesToMB(config.initial_downloaded),
     randomizeRates: config.randomize_rates,
     randomRangePercent: config.random_range_percent,
-    stopAtRatioEnabled: config.stop_at_ratio !== null,
-    stopAtRatio: config.stop_at_ratio || 2.0,
+    stopAtRatioEnabled: config.stop_at_ratio != null,
+    stopAtRatio: config.stop_at_ratio ?? 2.0,
     randomizeRatio: config.randomize_ratio || false,
     randomRatioRangePercent: config.random_ratio_range_percent ?? 10,
     effectiveStopAtRatio: null,
-    stopAtUploadedEnabled: config.stop_at_uploaded !== null,
+    stopAtUploadedEnabled: config.stop_at_uploaded != null,
     stopAtUploadedGB: (config.stop_at_uploaded || 0) / (1024 * 1024 * 1024),
-    stopAtDownloadedEnabled: config.stop_at_downloaded !== null,
+    stopAtDownloadedEnabled: config.stop_at_downloaded != null,
     stopAtDownloadedGB: (config.stop_at_downloaded || 0) / (1024 * 1024 * 1024),
-    stopAtSeedTimeEnabled: config.stop_at_seed_time !== null,
+    stopAtSeedTimeEnabled: config.stop_at_seed_time != null,
     stopAtSeedTimeHours: (config.stop_at_seed_time || 0) / 3600,
     idleWhenNoLeechers: config.idle_when_no_leechers || false,
     idleWhenNoSeeders: config.idle_when_no_seeders || false,
     postStopAction: config.post_stop_action || 'idle',
+    workflow: config.workflow ?? null,
     progressiveRatesEnabled: config.progressive_rates || false,
-    targetUploadRate: config.target_upload_rate || 100,
-    targetDownloadRate: config.target_download_rate || 200,
-    progressiveDurationHours: (config.progressive_duration || 3600) / 3600,
-    scrapeInterval: config.scrape_interval || 60,
+    targetUploadRate: config.target_upload_rate ?? 100,
+    targetDownloadRate: config.target_download_rate ?? 200,
+    progressiveDurationHours: (config.progressive_duration ?? 3600) / 3600,
+    scrapeInterval: config.scrape_interval ?? 60,
   };
 }
 
@@ -451,6 +455,7 @@ async function loadDesktopRestoredInstances(config) {
 export const instanceActions = {
   // Initialize - create first instance or restore from storage/server
   initialize: async () => {
+    await loadLibrary();
     try {
       // Load config if in Tauri mode
       let config = null;
@@ -511,29 +516,24 @@ export const instanceActions = {
 
           // Try to restore torrent file
           if (savedInst.torrentPath) {
-            if (isTauri) {
-              // Desktop: Try to reload from path and register with backend
-              try {
-                const torrent = await api.loadInstanceTorrent(instanceId, savedInst.torrentPath);
-                instance.torrent = torrent;
+            if (isTauri || (getRunMode() === 'wasm' && savedInst.torrent)) {
+              instance.torrent = await registerTorrent(
+                api,
+                { ...instance, torrent: savedInst.torrent },
+                isTauri ? savedInst.torrentPath : null
+              ).catch(error => {
+                instance.statusMessage = `Failed to restore torrent: ${error}`;
+                instance.statusType = 'warning';
+                return null;
+              });
+              if (instance.torrent) {
                 instance.torrentPath = savedInst.torrentPath;
                 instance.statusMessage = 'Ready to start faking';
                 instance.statusType = 'idle';
-              } catch {
-                instance.statusMessage = 'Torrent file not found - please select again';
-                instance.statusType = 'warning';
               }
             } else {
-              // Web: Restore from saved torrent data
-              if (savedInst.torrent) {
-                instance.torrent = savedInst.torrent;
-                instance.torrentPath = savedInst.torrentPath;
-                instance.statusMessage = 'Ready to start faking';
-                instance.statusType = 'idle';
-              } else {
-                instance.statusMessage = 'Please re-upload your torrent file';
-                instance.statusType = 'warning';
-              }
+              instance.statusMessage = 'Please re-upload your torrent file';
+              instance.statusType = 'warning';
             }
           }
 

@@ -1,3 +1,16 @@
+export async function registerTorrent(api, instance, file, clientVersions, isServerMode = false) {
+  const { id } = instance;
+  const torrent = file ? await api.loadInstanceTorrent(id, file) : instance.torrent;
+  const config = buildFakerConfig({ ...instance, torrent }, clientVersions, {
+    isServerMode,
+    useCalculatedInitialDownloaded: true,
+  });
+  config.workflow = instance.workflow ?? null;
+  if (!file) return api.restoreInstance(id, torrent, config);
+  await api.updateInstanceConfig(id, config);
+  return torrent;
+}
+
 export function getCalculatedInitialDownloaded(instance) {
   const torrentSize = instance?.torrent?.total_size || 0;
   const completionPercent = parseFloat(instance?.completionPercent ?? 0);
@@ -23,7 +36,7 @@ export function buildFakerConfig(instance, clientVersions = {}, opts = {}) {
     initial_uploaded: parseInt(instance.initialUploaded ?? 0) * 1024 * 1024,
     initial_downloaded: initialDownloaded,
     completion_percent: completionPercent,
-    num_want: 50,
+    num_want: instance.numWant ?? 50,
     randomize_rates: instance.randomizeRates ?? true,
     random_range_percent: parseFloat(instance.randomRangePercent ?? 20),
     randomize_ratio: instance.randomizeRatio ?? false,
@@ -33,17 +46,18 @@ export function buildFakerConfig(instance, clientVersions = {}, opts = {}) {
       ? (instance.effectiveStopAtRatio ?? null)
       : null,
     stop_at_uploaded: instance.stopAtUploadedEnabled
-      ? parseFloat(instance.stopAtUploadedGB ?? 10) * 1024 * 1024 * 1024
+      ? Math.round(parseFloat(instance.stopAtUploadedGB ?? 10) * 1024 ** 3)
       : null,
     stop_at_downloaded: instance.stopAtDownloadedEnabled
-      ? parseFloat(instance.stopAtDownloadedGB ?? 10) * 1024 * 1024 * 1024
+      ? Math.round(parseFloat(instance.stopAtDownloadedGB ?? 10) * 1024 ** 3)
       : null,
     stop_at_seed_time: instance.stopAtSeedTimeEnabled
-      ? parseFloat(instance.stopAtSeedTimeHours ?? 24) * 3600
+      ? Math.round(parseFloat(instance.stopAtSeedTimeHours ?? 24) * 3600)
       : null,
     idle_when_no_leechers: instance.idleWhenNoLeechers ?? false,
     idle_when_no_seeders: instance.idleWhenNoSeeders ?? false,
     post_stop_action: instance.postStopAction || 'idle',
+    ...(instance.workflow && { workflow: instance.workflow }),
     progressive_rates: instance.progressiveRatesEnabled ?? false,
     target_upload_rate: instance.progressiveRatesEnabled
       ? parseFloat(instance.targetUploadRate ?? 100)
@@ -51,7 +65,7 @@ export function buildFakerConfig(instance, clientVersions = {}, opts = {}) {
     target_download_rate: instance.progressiveRatesEnabled
       ? parseFloat(instance.targetDownloadRate ?? 200)
       : null,
-    progressive_duration: parseFloat(instance.progressiveDurationHours ?? 1) * 3600,
+    progressive_duration: Math.round(parseFloat(instance.progressiveDurationHours ?? 1) * 3600),
     scrape_interval: parseInt(instance.scrapeInterval ?? 60),
     update_interval_seconds: parseInt(instance.updateIntervalSeconds ?? 5),
   };

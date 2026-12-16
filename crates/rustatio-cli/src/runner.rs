@@ -340,6 +340,7 @@ pub fn create_faker_config(config: &RunnerConfig) -> rustatio_core::FakerConfig 
         randomize_ratio: config.randomize_ratio,
         random_ratio_range_percent: config.random_ratio_range,
         stop_at_ratio: config.stop_ratio,
+        workflow: None,
         effective_stop_at_ratio: None,
         stop_at_uploaded: config.stop_uploaded.map(gigabytes_to_bytes),
         stop_at_downloaded: config.stop_downloaded.map(gigabytes_to_bytes),

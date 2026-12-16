@@ -162,7 +162,11 @@ pub async fn run() {
     let mut recovering = false;
     let (update, _exclusive) = loop {
         if stopped {
-            scheduler.start(state.clone(), std::mem::take(&mut pending));
+            scheduler.start(
+                state.clone(),
+                std::mem::take(&mut pending),
+                Arc::clone(&watch_service),
+            );
             vpn_port_sync.start(state.clone(), vpn_port_sync_config);
             let started = if recovering {
                 watch_service.write().await.resume()

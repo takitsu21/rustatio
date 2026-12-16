@@ -64,6 +64,8 @@ pub struct PersistedState {
     #[serde(default)]
     pub custom_presets: Vec<CustomPreset>,
     #[serde(default)]
+    pub workflows: rustatio_core::workflow::Library,
+    #[serde(default)]
     pub watch_settings: Option<WatchSettings>,
     #[serde(default)]
     pub proxy_settings: Option<ProxySettings>,
@@ -80,6 +82,7 @@ impl PersistedState {
             default_config: None,
             default_preset: None,
             custom_presets: Vec::new(),
+            workflows: rustatio_core::workflow::Library::default(),
             watch_settings: None,
             proxy_settings: None,
             mcp: McpSettings::default(),

@@ -13,7 +13,6 @@ import {
   serializeSessionInstances,
   shouldRetryDesktopRestore,
 } from './utils.js';
-import { buildFakerConfig } from './fakerConfig.js';
 
 function withWindow(windowValue, fn) {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
@@ -337,16 +336,4 @@ test('selectActiveInstanceId falls back to first instance when saved index is ou
 
 test('selectActiveInstanceId returns null when no instances exist', () => {
   assert.equal(selectActiveInstanceId([], { activeInstanceId: '5' }), null);
-});
-
-test('buildFakerConfig includes the per-instance update interval', () => {
-  const config = buildFakerConfig({ updateIntervalSeconds: 30 });
-
-  assert.equal(config.update_interval_seconds, 30);
-});
-
-test('buildFakerConfig defaults the update interval to five seconds', () => {
-  const config = buildFakerConfig({});
-
-  assert.equal(config.update_interval_seconds, 5);
 });

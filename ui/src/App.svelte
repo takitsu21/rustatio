@@ -2,6 +2,7 @@
   import { onMount, onDestroy } from 'svelte';
   import { get } from 'svelte/store';
   import { FolderOpen } from '@lucide/svelte';
+  import Automation from './components/workflow/Automation.svelte';
   import {
     initWasm,
     api,
@@ -20,7 +21,6 @@
     activeInstanceId,
     instanceActions,
     saveSession,
-    computeEffectiveRatio,
   } from './lib/core/instanceStore.js';
   import { getPausedStatus, getRunningStatus, getStatusFromStats } from './lib/core/status.js';
   import { sameId } from './lib/core/utils.js';
@@ -39,7 +39,6 @@
   import McpApproval from './components/common/McpApproval.svelte';
   import TorrentSelector from './components/common/TorrentSelector.svelte';
   import ConfigurationForm from './components/config/ConfigurationForm.svelte';
-  import StopConditions from './components/config/StopConditions.svelte';
   import ProgressBars from './components/stats/ProgressBars.svelte';
   import SessionStats from './components/stats/SessionStats.svelte';
   import TotalStats from './components/stats/TotalStats.svelte';
@@ -52,7 +51,11 @@
   import ConfirmDialog from './components/common/ConfirmDialog.svelte';
   import GridView from './components/grid/GridView.svelte';
   import WatchView from './components/watch/WatchView.svelte';
-  import { buildFakerConfig, getCalculatedInitialDownloaded } from './lib/core/fakerConfig.js';
+  import {
+    buildFakerConfig,
+    getCalculatedInitialDownloaded,
+    registerTorrent,
+  } from './lib/core/fakerConfig.js';
 
   // Import grid store
   import { viewMode, gridInstances } from './lib/grid/gridStore.js';
@@ -111,6 +114,7 @@
 
   // Settings dialog
   let showSettings = $state(false);
+  let settingsTab = $state('general');
 
   // Store cleanup functions
   let unsubActiveInstance = null;
@@ -130,6 +134,67 @@
   let networkStatusError = $state(null);
   // Debounce timer for syncing config to server
   let configSyncTimeout = null;
+  let editingWorkflow = $state(null);
+  let syncingId = null;
+
+  async function saveWorkflow(id, workflow, all = false, settings = null) {
+    const targets = $instances.filter(instance => all || sameId(instance.id, id));
+    if (!targets.length) throw new Error('Instance no longer exists.');
+    const loaded = targets.filter(instance => instance.torrent);
+    const saved = loaded.length && !settings ? await api.listInstances() : [];
+    const configs = new Map(saved.map(item => [String(item.id), item.config]));
+    const entries = loaded.map(instance => {
+      // Keep backend-only settings intact unless the form has a pending edit.
+      const pending = configSyncTimeout && sameId(instance.id, syncingId);
+      const config =
+        (!pending && configs.get(String(instance.id))) ||
+        buildFakerConfig({ ...instance, ...settings }, clientVersions, {
+          isServerMode,
+          useCalculatedInitialDownloaded: true,
+        });
+      if (!workflow) {
+        return {
+          id: instance.id,
+          config: {
+            ...config,
+            workflow: null,
+            stop_at_ratio: null,
+            effective_stop_at_ratio: null,
+            stop_at_uploaded: null,
+            stop_at_downloaded: null,
+            stop_at_seed_time: null,
+          },
+        };
+      }
+      return { id: instance.id, config: { ...config, workflow } };
+    });
+    if (configSyncTimeout && targets.some(instance => sameId(instance.id, syncingId))) {
+      clearTimeout(configSyncTimeout);
+      configSyncTimeout = null;
+    }
+    const { failed } = entries.length ? await api.bulkUpdateConfigs(entries) : { failed: [] };
+    for (const target of targets) {
+      if (!failed.some(item => sameId(item.id, target.id))) {
+        instanceActions.updateInstance(
+          target.id,
+          settings ??
+            (workflow
+              ? { workflow }
+              : {
+                  workflow: null,
+                  stopAtRatioEnabled: false,
+                  effectiveStopAtRatio: null,
+                  stopAtUploadedEnabled: false,
+                  stopAtDownloadedEnabled: false,
+                  stopAtSeedTimeEnabled: false,
+                })
+        );
+      }
+    }
+    if (!isTauri && !isServerMode) await saveSession($instances, $activeInstanceId);
+    if (failed.length)
+      throw new Error(`Could not update ${failed.length} instance(s): ${failed[0].error}`);
+  }
 
   // Beforeunload handler reference for cleanup
   let beforeUnloadHandler = null;
@@ -228,6 +293,8 @@
     if (!(event.ctrlKey || event.metaKey)) return;
 
     event.preventDefault();
+    // Let Svelte Flow zoom around the pointer, even at the app's zoom limits.
+    if (event.target instanceof Element && event.target.closest('.svelte-flow')) return;
 
     const now = Date.now();
     if (now < zoomWheelLockedUntil) return;
@@ -753,15 +820,22 @@
       return;
     }
 
+    const instanceId = $activeInstance.id;
     try {
-      instanceActions.updateInstance($activeInstance.id, {
+      instanceActions.updateInstance(instanceId, {
         statusMessage: 'Loading torrent...',
         statusType: 'running',
       });
 
       // Register the torrent with the backend instance
       // This ensures the instance appears in grid view's listSummaries
-      const torrent = await api.loadInstanceTorrent($activeInstance.id, file);
+      const torrent = await registerTorrent(
+        api,
+        $activeInstance,
+        file,
+        clientVersions,
+        isServerMode
+      );
       devLog('log', 'Loaded torrent:', torrent);
 
       // For desktop (Tauri): save the full file path
@@ -769,16 +843,15 @@
       const torrentPath = isTauri ? file : file.name;
 
       // Update instance with torrent info
-      const summary = await api.getInstanceSummary($activeInstance.id).catch(() => null);
+      const summary = await api.getInstanceSummary(instanceId).catch(() => null);
 
-      instanceActions.updateInstance($activeInstance.id, {
+      instanceActions.updateInstance(instanceId, {
         torrent: summary || torrent,
         torrentPath,
         statusMessage: 'Torrent loaded successfully',
         statusType: 'success',
       });
 
-      const instanceId = $activeInstance.id;
       setTimeout(() => {
         // Only update status if the instance is not running
         const instance = $instances.find(i => sameId(i.id, instanceId));
@@ -792,7 +865,7 @@
       }, 2000);
     } catch (error) {
       const message = 'Failed to load torrent: ' + error;
-      instanceActions.updateInstance($activeInstance.id, {
+      instanceActions.updateInstance(instanceId, {
         statusMessage: message,
         statusType: 'error',
       });
@@ -873,9 +946,8 @@
 
     clearInstanceIntervals(instanceId);
 
-    // The desktop scheduler owns deletion and emits instance-deleted; removing
-    // here would race with that event and issue a redundant backend delete.
-    if (getRunMode() === 'desktop') {
+    // Desktop and server workflows own deletion and emit a removal event.
+    if (getRunMode() === 'desktop' || (isServerMode && getInstance(instanceId)?.workflow)) {
       return true;
     }
 
@@ -1604,7 +1676,9 @@
     }
 
     // Debounce: wait 500ms after last change before syncing
+    syncingId = instanceId;
     configSyncTimeout = setTimeout(async () => {
+      configSyncTimeout = null;
       try {
         // Build FakerConfig from instance state
         const config = buildFakerConfig(instance, clientVersions, {
@@ -1651,6 +1725,22 @@
     }
   }
 </script>
+
+{#if editingWorkflow}
+  {#await import('./components/workflow/Workflow.svelte') then module}
+    <module.default
+      instance={editingWorkflow}
+      count={$instances.length}
+      save={(flow, all) => saveWorkflow(editingWorkflow.id, flow, all)}
+      close={() => (editingWorkflow = null)}
+    />
+  {:catch error}
+    <p role="alert">
+      Could not load workflow editor: {String(error)}
+      <button onclick={() => (editingWorkflow = null)}>Dismiss</button>
+    </p>
+  {/await}
+{/if}
 
 {#if !isInitialized}
   <div class="flex flex-col items-center justify-center min-h-screen gap-6 bg-background">
@@ -1730,7 +1820,22 @@
             {/if}
             <!-- Torrent Selection & Configuration -->
             <div class="mb-2 grid grid-cols-1 gap-2 md:grid-cols-2">
-              <TorrentSelector torrent={$activeInstance?.torrent} {selectTorrent} {formatBytes} />
+              <div class="flex min-w-0 flex-col gap-2 self-start">
+                <TorrentSelector torrent={$activeInstance?.torrent} {selectTorrent} {formatBytes} />
+                {#if $activeInstance}
+                  {#key $activeInstance.id}
+                    <Automation
+                      instance={$activeInstance}
+                      save={saveWorkflow}
+                      edit={instance => (editingWorkflow = instance)}
+                      manage={() => {
+                        settingsTab = 'workflows';
+                        showSettings = true;
+                      }}
+                    />
+                  {/key}
+                {/if}
+              </div>
 
               {#if $activeInstance}
                 <ConfigurationForm
@@ -1753,6 +1858,8 @@
                   scrapeInterval={$activeInstance.scrapeInterval}
                   randomizeRates={$activeInstance.randomizeRates}
                   randomRangePercent={$activeInstance.randomRangePercent}
+                  idleWhenNoLeechers={$activeInstance.idleWhenNoLeechers}
+                  idleWhenNoSeeders={$activeInstance.idleWhenNoSeeders}
                   progressiveRatesEnabled={$activeInstance.progressiveRatesEnabled}
                   targetUploadRate={$activeInstance.targetUploadRate}
                   targetDownloadRate={$activeInstance.targetDownloadRate}
@@ -1777,7 +1884,7 @@
               {/if}
             </div>
 
-            <!-- Stop Conditions & Progress Bars -->
+            <!-- Legacy threshold and torrent progress -->
             {#if $activeInstance}
               {@const hasActiveStopCondition =
                 $activeInstance.stopAtRatioEnabled ||
@@ -1786,53 +1893,11 @@
                 $activeInstance.stopAtSeedTimeEnabled}
               {@const isLeeching = ($activeInstance.completionPercent ?? 100) < 100}
               {@const showProgressBars =
-                (hasActiveStopCondition || isLeeching) && $activeInstance?.stats}
+                !$activeInstance.workflow &&
+                (hasActiveStopCondition || isLeeching) &&
+                $activeInstance?.stats}
 
-              <div class="grid grid-cols-1 {showProgressBars ? 'md:grid-cols-2' : ''} gap-2 mb-2">
-                <StopConditions
-                  stopAtRatioEnabled={$activeInstance.stopAtRatioEnabled}
-                  stopAtRatio={$activeInstance.stopAtRatio}
-                  randomizeRatio={$activeInstance.randomizeRatio}
-                  randomRatioRangePercent={$activeInstance.randomRatioRangePercent}
-                  effectiveStopAtRatio={$activeInstance.effectiveStopAtRatio}
-                  stopAtUploadedEnabled={$activeInstance.stopAtUploadedEnabled}
-                  stopAtUploadedGB={$activeInstance.stopAtUploadedGB}
-                  stopAtDownloadedEnabled={$activeInstance.stopAtDownloadedEnabled}
-                  stopAtDownloadedGB={$activeInstance.stopAtDownloadedGB}
-                  stopAtSeedTimeEnabled={$activeInstance.stopAtSeedTimeEnabled}
-                  stopAtSeedTimeHours={$activeInstance.stopAtSeedTimeHours}
-                  idleWhenNoLeechers={$activeInstance.idleWhenNoLeechers}
-                  idleWhenNoSeeders={$activeInstance.idleWhenNoSeeders}
-                  postStopAction={$activeInstance.postStopAction}
-                  completionPercent={$activeInstance.completionPercent}
-                  isRunning={$activeInstance.isRunning || false}
-                  onUpdate={updates => {
-                    // Recompute effective ratio preview when ratio-related settings change
-                    // Only recompute on frontend if the instance is NOT running
-                    // (when running, the backend's effective ratio is authoritative)
-                    if (
-                      !($activeInstance.isRunning || false) &&
-                      ('stopAtRatio' in updates ||
-                        'randomizeRatio' in updates ||
-                        'randomRatioRangePercent' in updates ||
-                        'stopAtRatioEnabled' in updates)
-                    ) {
-                      const inst = $activeInstance;
-                      const merged = { ...inst, ...updates };
-                      updates.effectiveStopAtRatio = merged.stopAtRatioEnabled
-                        ? computeEffectiveRatio(
-                            merged.stopAtRatio,
-                            merged.randomizeRatio,
-                            merged.randomRatioRangePercent
-                          )
-                        : null;
-                    }
-                    instanceActions.updateInstance($activeInstance.id, updates);
-                    // Sync config to server (debounced) so it persists across page refreshes
-                    syncConfigToServer($activeInstance.id);
-                  }}
-                />
-
+              <div class="mb-2">
                 {#if showProgressBars}
                   <ProgressBars
                     stats={$activeInstance.stats}
@@ -1898,7 +1963,13 @@
   </div>
 {/if}
 
-<SettingsDialog bind:isOpen={showSettings} />
+<SettingsDialog
+  bind:isOpen={showSettings}
+  bind:activeTab={settingsTab}
+  instance={$activeInstance}
+  count={$instances.length}
+  applyWorkflow={saveWorkflow}
+/>
 
 <McpApproval />
 

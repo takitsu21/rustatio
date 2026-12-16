@@ -99,6 +99,8 @@ impl Modify for SecurityAddon {
         routes::config::set_default_preset,
         routes::config::clear_default_preset,
         routes::presets::list_custom_presets,
+        routes::presets::get_workflows,
+        routes::presets::save_workflows,
         routes::presets::upsert_custom_preset,
         routes::presets::delete_custom_preset,
         // MCP

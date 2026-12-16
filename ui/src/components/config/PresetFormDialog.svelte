@@ -1,5 +1,9 @@
 <script>
   import BaseModal from '../common/BaseModal.svelte';
+  import Dropdown from '../common/Dropdown.svelte';
+  import { library } from '$lib/core/library.js';
+  import { workflowChoices } from '$lib/core/workflow.js';
+  import PresetSettingsPreview from './PresetSettingsPreview.svelte';
   import { X } from '@lucide/svelte';
 
   let {
@@ -7,6 +11,8 @@
     mode = 'save',
     name = $bindable(''),
     description = $bindable(''),
+    instance,
+    selection = $bindable('current'),
     error = '',
     onClose = () => {},
     onSave = () => {},
@@ -18,6 +24,7 @@
   const titleId = $derived(isSave ? 'save-dialog-title' : 'export-dialog-title');
   const nameId = $derived(isSave ? 'save-preset-name' : 'preset-name');
   const descriptionId = $derived(isSave ? 'save-preset-description' : 'preset-description');
+  let choices = $derived(workflowChoices($library.items));
 </script>
 
 <BaseModal
@@ -40,7 +47,7 @@
     </button>
   </div>
 
-  <div class="p-4 space-y-4">
+  <div class="p-4 space-y-4 overflow-auto">
     <div>
       <label
         for={nameId}
@@ -73,6 +80,23 @@
       ></textarea>
     </div>
 
+    <PresetSettingsPreview settings={instance} />
+    <div class="space-y-1 text-xs">
+      Automation
+      <Dropdown
+        label="Preset automation"
+        value={selection}
+        options={[
+          { value: 'current', label: 'Current workflow' },
+          { value: 'none', label: 'No automation' },
+          ...choices.map(flow => ({
+            value: `flow:${flow.name}`,
+            label: flow.name,
+          })),
+        ]}
+        onchange={value => (selection = value)}
+      />
+    </div>
     {#if error}
       <p class="text-sm text-stat-leecher">{error}</p>
     {/if}

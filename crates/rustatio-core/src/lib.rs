@@ -9,10 +9,13 @@ pub mod peer_listener;
 pub mod persistence;
 pub mod protocol;
 pub mod proxy;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod retry;
 pub mod torrent;
 pub mod validation;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod worker;
+pub mod workflow;
 
 // Re-export main types explicitly to avoid ambiguous Result types
 pub use config::{AppConfig, ClientSettings, ConfigError, FakerSettings, UiSettings};

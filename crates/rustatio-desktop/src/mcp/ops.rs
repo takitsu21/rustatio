@@ -82,7 +82,8 @@ async fn add_torrent(
         return Err("A torrent with the same info hash already exists".to_string());
     }
 
-    let mut config = state.default_config.read().await.clone().unwrap_or_default();
+    let defaults = state.default_config.read().await.clone().unwrap_or_default();
+    let mut config = state.workflows.read().await.apply(defaults);
     if let Some(settings) = input.settings.as_ref() {
         settings.apply(&mut config).map_err(|error| error.to_string())?;
     }
@@ -481,7 +482,8 @@ async fn delete_watch_file(
 
 async fn get_default_config(app: &AppHandle<Wry>) -> Result<Value, String> {
     let state = app.state::<AppState>();
-    let config = state.default_config.read().await.clone().unwrap_or_default();
+    let defaults = state.default_config.read().await.clone().unwrap_or_default();
+    let config = state.workflows.read().await.apply(defaults);
     Ok(json!({ "config": config }))
 }
 
@@ -745,6 +747,19 @@ pub async fn call(app: &AppHandle<Wry>, name: &str, input: Value) -> Result<Valu
             browse_server_paths(&input)
         }
         "list_clients" => list_clients(),
+        "list_workflows" => {
+            let state = app.state::<AppState>();
+            let library = state.workflows.read().await;
+            Ok(json!(&*library))
+        }
+        "save_workflows" => {
+            let state = app.state::<AppState>();
+            ensure_writable(&state).await?;
+            let library: rustatio_mcp::WorkflowsInput =
+                serde_json::from_value(input).map_err(|error| error.to_string())?;
+            state.save_workflows(library.into()).await?;
+            Ok(json!({"saved": true}))
+        }
         "list_presets" => list_presets(app).await,
         "save_preset" => {
             let input: rustatio_mcp::PresetInput = serde_json::from_value(input)

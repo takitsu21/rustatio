@@ -78,6 +78,7 @@ export function createBulkEditState(instances = []) {
     idleWhenNoSeeders: inst.idleWhenNoSeeders,
     postStopAction: inst.postStopAction,
   }));
+  const automation = getCommonSection(instances, inst => inst.workflow ?? null);
 
   const sections = {
     client: { apply: false, ...client },
@@ -87,6 +88,7 @@ export function createBulkEditState(instances = []) {
     randomization: { apply: false, ...randomization },
     progressive: { apply: false, ...progressive },
     stopConditions: { apply: false, ...stopConditions },
+    automation: { apply: false, ...automation },
   };
 
   return {
@@ -168,11 +170,29 @@ export function applyPresetToBulkState(state, preset) {
     };
   }
 
+  next.sections.automation = {
+    apply: true,
+    mixed: false,
+    value: { workflow: settings.workflow ?? null },
+  };
+
   return next;
 }
 
 export function mergeBulkSectionsIntoInstance(instance, sections) {
   const merged = { ...instance };
+
+  if (sections.automation?.apply) {
+    const workflow = sections.automation.value?.workflow ?? null;
+    merged.workflow = workflow;
+    if (!workflow) {
+      merged.stopAtRatioEnabled = false;
+      merged.effectiveStopAtRatio = null;
+      merged.stopAtUploadedEnabled = false;
+      merged.stopAtDownloadedEnabled = false;
+      merged.stopAtSeedTimeEnabled = false;
+    }
+  }
 
   for (const sectionName of [
     'client',
@@ -186,7 +206,16 @@ export function mergeBulkSectionsIntoInstance(instance, sections) {
       Object.assign(merged, sections[sectionName].value);
     }
   }
-  if (sections.stopConditions.apply) {
+  if (sections.stopConditions?.apply) {
+    const clearing = sections.automation?.apply && !merged.workflow;
+    const preserving = !sections.automation?.apply && merged.workflow;
+    if (clearing || preserving) {
+      Object.assign(
+        merged,
+        pickDefined(sections.stopConditions.value, ['idleWhenNoLeechers', 'idleWhenNoSeeders'])
+      );
+      return merged;
+    }
     const { effectiveStopAtRatio, ...stopConditionValues } = sections.stopConditions.value;
     const ratioChanged =
       instance.stopAtRatioEnabled !== stopConditionValues.stopAtRatioEnabled ||
@@ -212,4 +241,44 @@ export function buildBulkUpdateEntries(instances, sections, buildConfig) {
       config: buildConfig(merged),
     };
   });
+}
+
+export function mapServerInstance(serverInst) {
+  const config = serverInst.config || serverInst;
+  return {
+    id: String(serverInst.id),
+    torrent: serverInst.torrent || null,
+    selectedClient: config.client_type,
+    selectedClientVersion: config.client_version,
+    uploadRate: config.upload_rate,
+    downloadRate: config.download_rate,
+    port: config.port,
+    vpnPortSync: config.vpn_port_sync || false,
+    completionPercent: config.completion_percent,
+    initialUploaded: Math.round((config.initial_uploaded || 0) / (1024 * 1024)),
+    initialDownloaded: Math.round((config.initial_downloaded || 0) / (1024 * 1024)),
+    effectiveStopAtRatio: config.effective_stop_at_ratio ?? null,
+    randomizeRates: config.randomize_rates,
+    randomRangePercent: config.random_range_percent,
+    updateIntervalSeconds: config.update_interval_seconds ?? 5,
+    scrapeInterval: config.scrape_interval ?? 60,
+    stopAtRatioEnabled: config.stop_at_ratio !== null,
+    stopAtRatio: config.stop_at_ratio || 2.0,
+    randomizeRatio: config.randomize_ratio || false,
+    randomRatioRangePercent: config.random_ratio_range_percent ?? 10,
+    stopAtUploadedEnabled: config.stop_at_uploaded !== null,
+    stopAtUploadedGB: (config.stop_at_uploaded || 0) / (1024 * 1024 * 1024),
+    stopAtDownloadedEnabled: config.stop_at_downloaded !== null,
+    stopAtDownloadedGB: (config.stop_at_downloaded || 0) / (1024 * 1024 * 1024),
+    stopAtSeedTimeEnabled: config.stop_at_seed_time !== null,
+    stopAtSeedTimeHours: (config.stop_at_seed_time || 0) / 3600,
+    idleWhenNoLeechers: config.idle_when_no_leechers || false,
+    idleWhenNoSeeders: config.idle_when_no_seeders || false,
+    postStopAction: config.post_stop_action || 'idle',
+    workflow: config.workflow ?? null,
+    progressiveRatesEnabled: config.progressive_rates || false,
+    targetUploadRate: config.target_upload_rate || 100,
+    targetDownloadRate: config.target_download_rate || 200,
+    progressiveDurationHours: (config.progressive_duration || 3600) / 3600,
+  };
 }

@@ -1,12 +1,28 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { buildFakerConfig } from '../core/fakerConfig.js';
+import { templates } from '../core/workflow.js';
 
 import {
   applyPresetToBulkState,
   buildBulkUpdateEntries,
   createBulkEditState,
   mergeBulkSectionsIntoInstance,
+  mapServerInstance,
 } from './gridBulkEdit.js';
+
+test('bulk idle settings apply without overwriting workflow thresholds', () => {
+  const instance = makeInstance({ workflow: templates[0], stopAtRatio: 3 });
+  const merged = mergeBulkSectionsIntoInstance(instance, {
+    stopConditions: {
+      apply: true,
+      value: { idleWhenNoLeechers: true, idleWhenNoSeeders: true, stopAtRatio: 4 },
+    },
+  });
+  assert.equal(merged.idleWhenNoLeechers, true);
+  assert.equal(merged.idleWhenNoSeeders, true);
+  assert.equal(merged.stopAtRatio, 3);
+});
 
 function makeInstance(overrides = {}) {
   return {
@@ -43,6 +59,99 @@ function makeInstance(overrides = {}) {
     ...overrides,
   };
 }
+
+test('bulk rate changes keep each backend workflow independent', () => {
+  const instances = templates
+    .slice(0, 2)
+    .map((workflow, id) =>
+      mapServerInstance({ id, config: buildFakerConfig(makeInstance({ workflow })) })
+    );
+  const { sections } = createBulkEditState(instances);
+  sections.rates.apply = true;
+  sections.rates.value.uploadRate = 999;
+  const entries = buildBulkUpdateEntries(instances, sections, buildFakerConfig);
+  for (const [i, entry] of entries.entries()) {
+    assert.equal(entry.config.upload_rate, 999);
+    assert.deepEqual(entry.config.workflow, templates[i]);
+  }
+});
+
+test('applying a preset replaces existing workflows with its snapshot', () => {
+  const existing = templates[1];
+  const presetFlow = templates[0];
+  const instances = [
+    mapServerInstance({
+      id: 'a',
+      config: buildFakerConfig(
+        makeInstance({ workflow: existing, stopAtRatioEnabled: true, stopAtRatio: 3 })
+      ),
+    }),
+  ];
+  const state = createBulkEditState(instances);
+  const next = applyPresetToBulkState(state, {
+    id: 'ratio-preset',
+    settings: {
+      uploadRate: 80,
+      workflow: presetFlow,
+      stopAtRatioEnabled: false,
+      stopAtUploadedEnabled: false,
+      stopAtDownloadedEnabled: false,
+      stopAtSeedTimeEnabled: false,
+    },
+  });
+
+  assert.equal(next.sections.automation.apply, true);
+  assert.deepEqual(next.sections.automation.value.workflow, presetFlow);
+  const entries = buildBulkUpdateEntries(instances, next.sections, buildFakerConfig);
+  assert.equal(entries[0].config.upload_rate, 80);
+  assert.deepEqual(entries[0].config.workflow, presetFlow);
+});
+
+test('a disabled preset workflow clears automation and legacy stop rules', () => {
+  const instances = [
+    mapServerInstance({
+      id: 'a',
+      config: buildFakerConfig(
+        makeInstance({ workflow: templates[0], stopAtRatioEnabled: true, stopAtRatio: 2 })
+      ),
+    }),
+  ];
+  const state = createBulkEditState(instances);
+  const next = applyPresetToBulkState(state, {
+    id: 'off',
+    settings: { workflow: null },
+  });
+  const [entry] = buildBulkUpdateEntries(instances, next.sections, buildFakerConfig);
+
+  assert.equal(next.sections.automation.apply, true);
+  assert.equal(next.sections.automation.value.workflow, null);
+  assert.equal(entry.config.workflow, undefined);
+  assert.equal(entry.config.stop_at_ratio, null);
+});
+
+test('manual stop-condition edits do not change instances that already have workflows', () => {
+  const flow = templates[0];
+  const withWorkflow = makeInstance({ workflow: flow, stopAtRatioEnabled: true, stopAtRatio: 2 });
+  const withoutWorkflow = makeInstance({
+    workflow: null,
+    stopAtRatioEnabled: true,
+    stopAtRatio: 2,
+  });
+  const sections = {
+    automation: { apply: false, value: { workflow: flow } },
+    stopConditions: {
+      apply: true,
+      value: { stopAtRatioEnabled: true, stopAtRatio: 4 },
+    },
+  };
+
+  const kept = mergeBulkSectionsIntoInstance(withWorkflow, sections);
+  assert.deepEqual(kept.workflow, flow);
+  assert.equal(kept.stopAtRatio, 2);
+  const updated = mergeBulkSectionsIntoInstance(withoutWorkflow, sections);
+  assert.equal(updated.workflow, null);
+  assert.equal(updated.stopAtRatio, 4);
+});
 
 test('createBulkEditState marks mixed sections correctly', () => {
   const state = createBulkEditState([

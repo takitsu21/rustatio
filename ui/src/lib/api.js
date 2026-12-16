@@ -369,7 +369,15 @@ async function serverFetch(endpoint, options = {}, logMessage = null) {
       headers,
     });
 
-    const data = await response.json();
+    const type = response.headers.get('content-type') ?? '';
+    const data =
+      response.ok || type.includes('json')
+        ? await response.json()
+        : {
+            error:
+              (type.startsWith('text/plain') && (await response.text()).trim()) ||
+              `HTTP ${response.status}`,
+          };
 
     // Handle authentication errors
     if (response.status === 401 || response.status === 403) {
@@ -638,6 +646,9 @@ const serverApi = {
   clearDefaultPreset: async () => {
     await serverFetch('/config/default-preset', { method: 'DELETE' });
   },
+  getWorkflows: () => serverFetch('/workflows', { method: 'GET' }),
+  saveWorkflows: library =>
+    serverFetch('/workflows', { method: 'PUT', body: JSON.stringify(library) }),
   listCustomPresets: async () => {
     return serverFetch('/presets/custom', { method: 'GET' });
   },
@@ -1043,6 +1054,9 @@ const tauriApi = {
     const { invoke } = await import('@tauri-apps/api/core');
     return invoke('clear_default_preset');
   },
+  getWorkflows: async () => (await import('@tauri-apps/api/core')).invoke('get_workflows'),
+  saveWorkflows: async library =>
+    (await import('@tauri-apps/api/core')).invoke('save_workflows', { library }),
   listCustomPresets: async () => {
     const { invoke } = await import('@tauri-apps/api/core');
     const remote = await invoke('list_custom_presets');
@@ -1189,9 +1203,10 @@ const tauriApi = {
 const wasmApi = {
   createInstance: () => String(wasm.create_instance()),
   deleteInstance: (id, force = false) => wasm.delete_instance(Number(id), force),
-  listInstances: async () => {
-    // WASM doesn't persist state
-    return [];
+  listInstances: async () => wasm.list_instances(),
+  restoreInstance: async (id, torrent, config) => {
+    wasm.restore_instance(Number(id), torrent, config);
+    return torrent;
   },
   loadTorrent: async file => {
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -1276,6 +1291,16 @@ const wasmApi = {
   getDefaultPreset: getLocalDefaultPreset,
   setDefaultPreset: setLocalDefaultPreset,
   clearDefaultPreset: clearLocalDefaultPreset,
+  getWorkflows: async () => JSON.parse(localStorage.getItem('rustatio-workflows') || 'null'),
+  saveWorkflows: async library => {
+    const stored = JSON.parse(localStorage.getItem('rustatio-workflows') || 'null');
+    if ((stored?.revision ?? 0) !== library.revision)
+      throw new Error('Workflows changed in another tab. Reload before saving.');
+    localStorage.setItem(
+      'rustatio-workflows',
+      JSON.stringify({ ...library, revision: library.revision + 1 })
+    );
+  },
   listCustomPresets: listLocalCustomPresets,
   upsertCustomPreset: upsertLocalCustomPreset,
   deleteCustomPreset: deleteLocalCustomPreset,
@@ -1289,7 +1314,10 @@ const wasmApi = {
       const bytes = new Uint8Array(await file.arrayBuffer());
       fileBytes.push(Array.from(bytes));
     }
-    return wasm.grid_import(fileBytes, config);
+    const library = await wasmApi.getWorkflows();
+    const { automation } = await import('./presets/customPreset.js');
+    const baseConfig = { ...config.baseConfig, ...automation(config.baseConfig ?? {}, library) };
+    return wasm.grid_import(fileBytes, { ...config, baseConfig }, library?.default);
   },
   gridImportFolder: async () => ({
     imported: [],

@@ -8,6 +8,36 @@ pub fn create_instance() -> u32 {
 }
 
 #[wasm_bindgen]
+pub fn list_instances() -> Result<JsValue, JsValue> {
+    #[derive(serde::Serialize)]
+    struct Entry<'a> {
+        id: String,
+        torrent: &'a rustatio_core::TorrentSummary,
+        config: &'a FakerConfig,
+        stats: rustatio_core::FakerStats,
+    }
+
+    state::INSTANCES.with(|instances| {
+        let instances = instances.borrow();
+        let entries: Vec<_> = instances
+            .iter()
+            .map(|(id, instance)| Entry {
+                id: id.to_string(),
+                torrent: &instance.summary,
+                config: &instance.config,
+                stats: instance.faker.get_stats(),
+            })
+            .collect();
+        state::to_js(&entries)
+    })
+}
+
+#[wasm_bindgen]
+pub fn restore_instance(id: u32, torrent: JsValue, config: JsValue) -> Result<(), JsValue> {
+    register(id, state::from_js(torrent)?, state::from_js(config)?)
+}
+
+#[wasm_bindgen]
 pub fn delete_instance(id: u32) -> Result<(), JsValue> {
     state::INSTANCES.with(|instances| {
         instances.borrow_mut().remove(&id);
@@ -41,24 +71,26 @@ pub fn load_instance_torrent(id: u32, file_bytes: &[u8]) -> Result<JsValue, JsVa
         JsValue::from_str(&error_msg)
     })?;
 
-    if state::has_other_torrent(id, &torrent.info_hash) {
-        return Err(JsValue::from_str("Duplicate torrent skipped: already imported"));
-    }
-
-    let response_torrent = torrent.clone();
-    let instance =
-        state::build_instance(torrent, FakerConfig::default(), state::InstanceSeed::fresh())
-            .map_err(state::js_error)?;
-    state::put_instance(id, instance);
+    register(id, torrent.clone(), FakerConfig::default())?;
 
     rustatio_core::log_info!(
         "Torrent loaded for instance {}: {} ({} bytes)",
         id,
-        response_torrent.name,
-        response_torrent.total_size
+        torrent.name,
+        torrent.total_size
     );
 
-    state::to_js(&response_torrent)
+    state::to_js(&torrent)
+}
+
+fn register(id: u32, torrent: TorrentInfo, config: FakerConfig) -> Result<(), JsValue> {
+    if state::has_other_torrent(id, &torrent.info_hash) {
+        return Err(JsValue::from_str("Duplicate torrent skipped: already imported"));
+    }
+    let instance = state::build_instance(torrent, config, state::InstanceSeed::fresh())
+        .map_err(state::js_error)?;
+    state::put_instance(id, instance);
+    Ok(())
 }
 
 #[wasm_bindgen]

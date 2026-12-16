@@ -8,6 +8,30 @@ use serde::Deserialize;
 pub const MAX_BATCH_SIZE: usize = 100;
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowsInput {
+    pub revision: u64,
+    pub items: Vec<rustatio_core::workflow::Workflow>,
+    /// Ignore preset automation when true.
+    #[serde(default)]
+    pub disabled: bool,
+    /// Override snapshot for new instances, or null to inherit the preset.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub default: Option<rustatio_core::workflow::Workflow>,
+}
+
+impl From<WorkflowsInput> for rustatio_core::workflow::Library {
+    fn from(input: WorkflowsInput) -> Self {
+        Self {
+            revision: input.revision,
+            items: input.items,
+            default: input.default,
+            disabled: input.disabled,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct ListInstancesInput {
     /// Filter by instance state, for example `running` or `idle`.
     pub state: Option<String>,

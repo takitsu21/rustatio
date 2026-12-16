@@ -14,7 +14,7 @@ pub use inputs::{
     normalize_ids, normalize_tags, parse_ids, AddTorrentInput, BatchInput, BrowsePathsInput,
     DeleteInstancesInput, DeletePresetInput, DeleteWatchFileInput, GetInstanceInput, GetLogsInput,
     ListInstancesInput, PresetInput, SetDefaultPresetInput, UpdateDefaultConfigInput,
-    UpdateInstancesInput, WatchConfigInput, WatchFileInput, MAX_BATCH_SIZE,
+    UpdateInstancesInput, WatchConfigInput, WatchFileInput, WorkflowsInput, MAX_BATCH_SIZE,
 };
 pub use presets::{
     build_preset, clear_default_preset, default_from_preset, delete_preset, get_default_preset,

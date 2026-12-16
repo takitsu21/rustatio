@@ -16,6 +16,7 @@ struct PersistedMetadata {
     default_config: Option<rustatio_core::FakerConfig>,
     default_preset: Option<DefaultPreset>,
     custom_presets: Vec<CustomPreset>,
+    workflows: rustatio_core::workflow::Library,
     watch_settings: Option<WatchSettings>,
     proxy_settings: Option<rustatio_core::ProxySettings>,
     mcp: McpSettings,
@@ -100,6 +101,7 @@ pub struct AppState {
     pub default_config: Arc<RwLock<Option<rustatio_core::FakerConfig>>>,
     pub default_preset: Arc<RwLock<Option<DefaultPreset>>>,
     pub custom_presets: Arc<RwLock<Vec<CustomPreset>>>,
+    pub workflows: Arc<RwLock<rustatio_core::workflow::Library>>,
     pub watch_settings: Arc<RwLock<Option<WatchSettings>>>,
     pub mcp_settings: Arc<RwLock<McpSettings>>,
     pub should_exit: Arc<AtomicBool>,
@@ -194,6 +196,22 @@ impl AppState {
     /// Current proxy settings (defaults to disabled when unset).
     pub async fn proxy_settings(&self) -> rustatio_core::ProxySettings {
         self.proxy_settings.read().await.clone().unwrap_or_default()
+    }
+
+    pub async fn save_workflows(
+        &self,
+        library: rustatio_core::workflow::Library,
+    ) -> Result<(), String> {
+        let revision = library.revision.wrapping_add(1);
+        let previous = self.workflows.write().await.replace(library)?;
+        if let Err(error) = self.save_state().await {
+            let mut current = self.workflows.write().await;
+            if current.revision == revision {
+                *current = previous;
+            }
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub async fn list_custom_presets(&self) -> Vec<CustomPreset> {
@@ -345,6 +363,7 @@ impl AppState {
             default_config: self.default_config.read().await.clone(),
             default_preset: self.default_preset.read().await.clone(),
             custom_presets: self.custom_presets.read().await.clone(),
+            workflows: self.workflows.read().await.clone(),
             watch_settings: self.watch_settings.read().await.clone(),
             proxy_settings: self.proxy_settings.read().await.clone(),
             mcp: self.mcp_settings.read().await.clone(),
@@ -359,6 +378,7 @@ impl AppState {
             default_config: self.default_config.blocking_read().clone(),
             default_preset: self.default_preset.blocking_read().clone(),
             custom_presets: self.custom_presets.blocking_read().clone(),
+            workflows: self.workflows.blocking_read().clone(),
             watch_settings: self.watch_settings.blocking_read().clone(),
             proxy_settings: self.proxy_settings.blocking_read().clone(),
             mcp: self.mcp_settings.blocking_read().clone(),
@@ -502,6 +522,7 @@ fn build_persisted_snapshot(
         default_config: meta.default_config,
         default_preset: meta.default_preset,
         custom_presets: meta.custom_presets,
+        workflows: meta.workflows,
         watch_settings: meta.watch_settings,
         proxy_settings: meta.proxy_settings,
         mcp: meta.mcp,
@@ -522,17 +543,39 @@ pub fn hex_info_hash(hash: &[u8; 20]) -> String {
         acc
     })
 }
+
+#[cfg(test)]
+pub fn test_app_state() -> AppState {
+    AppState {
+        fakers: Arc::new(RwLock::new(HashMap::new())),
+        catalog: Arc::new(rustatio_core::CatalogService::bundled_only()),
+        next_instance_id: Arc::new(RwLock::new(1)),
+        config: Arc::new(RwLock::new(rustatio_core::AppConfig::default())),
+        http_client: Arc::new(RwLock::new(rustatio_core::reqwest::Client::new())),
+        proxy_settings: Arc::new(RwLock::new(None)),
+        watch: Arc::new(RwLock::new(None)),
+        default_config: Arc::new(RwLock::new(None)),
+        default_preset: Arc::new(RwLock::new(None)),
+        custom_presets: Arc::new(RwLock::new(Vec::new())),
+        workflows: Arc::new(RwLock::new(rustatio_core::workflow::Library::default())),
+        watch_settings: Arc::new(RwLock::new(None)),
+        mcp_settings: Arc::new(RwLock::new(McpSettings::default())),
+        should_exit: Arc::new(AtomicBool::new(false)),
+        close_prompt_open: Arc::new(AtomicBool::new(false)),
+        peer_listener: Arc::new(RwLock::new(None)),
+        peer_listener_status: Arc::new(RwLock::new(rustatio_core::PeerListenerStatus::default())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::persistence;
     use crate::persistence::{CustomPreset, DefaultPreset};
     use crate::state::{AppState, FakerInstance, InstanceInfo};
-    use rustatio_core::{AppConfig, FakerConfig, PresetSettings, ProxySettings};
+    use rustatio_core::{FakerConfig, PresetSettings, ProxySettings};
     use rustatio_watch::InstanceSource;
-    use std::collections::HashMap;
-    use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
-    use tokio::sync::{Mutex, RwLock};
+    use tokio::sync::Mutex;
 
     fn state_path_test_lock() -> &'static Mutex<()> {
         crate::persistence::test_state_path_lock()
@@ -557,26 +600,7 @@ mod tests {
     }
 
     fn app_state() -> AppState {
-        AppState {
-            fakers: Arc::new(RwLock::new(HashMap::new())),
-            catalog: Arc::new(rustatio_core::CatalogService::bundled_only()),
-            next_instance_id: Arc::new(RwLock::new(1)),
-            config: Arc::new(RwLock::new(AppConfig::default())),
-            http_client: Arc::new(RwLock::new(rustatio_core::reqwest::Client::new())),
-            proxy_settings: Arc::new(RwLock::new(None)),
-            watch: Arc::new(RwLock::new(None)),
-            default_config: Arc::new(RwLock::new(None)),
-            default_preset: Arc::new(RwLock::new(None)),
-            custom_presets: Arc::new(RwLock::new(Vec::new())),
-            watch_settings: Arc::new(RwLock::new(None)),
-            mcp_settings: Arc::new(RwLock::new(crate::persistence::McpSettings::default())),
-            should_exit: Arc::new(AtomicBool::new(false)),
-            close_prompt_open: Arc::new(AtomicBool::new(false)),
-            peer_listener: Arc::new(RwLock::new(None)),
-            peer_listener_status: Arc::new(RwLock::new(
-                rustatio_core::PeerListenerStatus::default(),
-            )),
-        }
+        crate::state::test_app_state()
     }
 
     async fn insert_instance(state: &AppState, id: u32, config: rustatio_core::FakerConfig) {

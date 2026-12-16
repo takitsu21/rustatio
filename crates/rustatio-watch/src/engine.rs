@@ -19,6 +19,19 @@ pub struct InstanceState {
     pub name: String,
 }
 
+impl InstanceState {
+    pub fn label(stats: &rustatio_core::FakerStats) -> &'static str {
+        if stats.stop_condition_met
+            && (stats.delete_torrent_file
+                || stats.post_stop_action == rustatio_core::PostStopAction::DeleteInstance)
+        {
+            "deleting"
+        } else {
+            rustatio_core::faker_state_label(stats.state, stats.is_idling)
+        }
+    }
+}
+
 pub struct NewInstance {
     pub id: String,
     pub info: rustatio_core::TorrentInfo,
@@ -52,6 +65,7 @@ pub trait WatchEngine: Send + Sync {
 }
 
 pub struct WatchService<E: WatchEngine> {
+    indexed: Arc<AtomicBool>,
     config: EngineConfig,
     engine: Arc<E>,
     loaded_hashes: Arc<RwLock<HashSet<[u8; 20]>>>,
@@ -86,6 +100,7 @@ impl<E: WatchEngine + 'static> WatchService<E> {
             engine,
             loaded_hashes: Arc::new(RwLock::new(HashSet::new())),
             path_to_hash: Arc::new(RwLock::new(HashMap::new())),
+            indexed: Arc::new(AtomicBool::new(false)),
             max_depth: Arc::new(AtomicU32::new(max_depth)),
             auto_start: Arc::new(AtomicBool::new(auto_start)),
             shutdown_tx: None,
@@ -135,7 +150,9 @@ impl<E: WatchEngine + 'static> WatchService<E> {
         let (shutdown_tx, shutdown_rx) = mpsc::channel(1);
         self.shutdown_tx = Some(shutdown_tx);
 
+        self.indexed.store(false, Ordering::Release);
         let runner = WatchRunner {
+            indexed: Arc::clone(&self.indexed),
             watch_dir: self.config.watch_dir.clone(),
             auto_start: Arc::clone(&self.auto_start),
             max_depth: Arc::clone(&self.max_depth),
@@ -169,6 +186,7 @@ impl<E: WatchEngine + 'static> WatchService<E> {
                 rustatio_core::worker::finish(task, std::time::Duration::from_secs(5)).await;
             }
             tracing::info!("Watch folder service stopped");
+            self.indexed.store(false, Ordering::Release);
         }
     }
 
@@ -321,12 +339,89 @@ impl<E: WatchEngine + 'static> WatchService<E> {
         Ok(())
     }
 
+    /// Remove tracked watch-folder files for an info hash without touching instances.
+    /// Returns `false` when the hash has no tracked file in this watch service.
+    pub async fn delete_file_by_info_hash(&self, info_hash: &[u8; 20]) -> Result<bool, String> {
+        let mut removed = false;
+        let mut failure = None;
+
+        {
+            let mut paths = self.path_to_hash.write().await;
+            let targets: Vec<PathBuf> = paths
+                .iter()
+                .filter(|(_, hash)| *hash == info_hash)
+                .map(|(path, _)| path.clone())
+                .collect();
+
+            for relative in &targets {
+                match remove_matching(&self.config.watch_dir, relative, info_hash) {
+                    Ok(matched) => {
+                        removed |= matched;
+                        paths.remove(relative);
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        removed = true;
+                        paths.remove(relative);
+                    }
+                    Err(error) => {
+                        failure = Some(format!("Failed to delete torrent file: {error}"));
+                    }
+                }
+            }
+        }
+
+        if let Some(error) = failure {
+            return Err(error);
+        }
+
+        if removed {
+            let mut hashes = self.loaded_hashes.write().await;
+            let still_mapped =
+                self.path_to_hash.read().await.values().any(|hash| hash == info_hash);
+            if !still_mapped {
+                hashes.remove(info_hash);
+            }
+        }
+
+        Ok(removed)
+    }
+
     pub async fn remove_info_hash(&self, info_hash: &[u8; 20]) {
         let removed = self.loaded_hashes.write().await.remove(info_hash);
         if removed {
             tracing::info!("Removed info_hash {} from watch service", hex::encode(info_hash));
         }
     }
+}
+
+fn remove_matching(root: &Path, relative: &Path, expected: &[u8; 20]) -> std::io::Result<bool> {
+    let root = root.canonicalize()?;
+    let path = root.join(relative);
+    let current = path.canonicalize()?;
+    if current != path || !current.starts_with(&root) {
+        return Err(std::io::Error::other("watch path changed"));
+    }
+    let bytes = std::fs::read(&path)?;
+    let torrent = TorrentSummary::from_bytes(&bytes).map_err(std::io::Error::other)?;
+    if torrent.info_hash != *expected {
+        return Ok(false);
+    }
+    std::fs::remove_file(path)?;
+    Ok(true)
+}
+
+/// Delete a tracked watch-folder file when the service is available.
+/// A missing service is retried; an untracked file is treated as already absent.
+pub async fn delete_tracked_file<E: WatchEngine + 'static>(
+    watch: Option<&WatchService<E>>,
+    info_hash: &[u8; 20],
+) -> Result<(), String> {
+    let watch = watch.ok_or_else(|| "watch service unavailable".to_string())?;
+    if !watch.indexed.load(Ordering::Acquire) {
+        return Err("watch folder index unavailable".into());
+    }
+    watch.delete_file_by_info_hash(info_hash).await?;
+    Ok(())
 }
 
 struct WatchContext<E: WatchEngine> {
@@ -415,7 +510,7 @@ async fn init_instances<E: WatchEngine>(
 
         if auto_start
             && instance.source == InstanceSource::WatchFolder
-            && !matches!(instance.state.as_str(), "starting" | "running")
+            && !matches!(instance.state.as_str(), "starting" | "running" | "deleting")
         {
             watch_folder_to_start.push(instance.id.clone());
         }
@@ -430,12 +525,12 @@ async fn init_instances<E: WatchEngine>(
     }
 }
 
-async fn scan_watch_dir<E: WatchEngine>(context: &WatchContext<E>, max_depth: u32) {
+async fn scan_watch_dir<E: WatchEngine>(context: &WatchContext<E>, max_depth: u32) -> bool {
     let entries = match scan_torrent_paths(&context.watch_dir, max_depth) {
         Ok(entries) => entries,
         Err(e) => {
             tracing::warn!("Failed to scan watch directory: {}", e);
-            return;
+            return false;
         }
     };
 
@@ -449,6 +544,7 @@ async fn scan_watch_dir<E: WatchEngine>(context: &WatchContext<E>, max_depth: u3
     }
 
     context.update_watch_sources(&updates).await;
+    true
 }
 
 async fn process_torrent_file<E: WatchEngine>(
@@ -505,6 +601,7 @@ async fn process_torrent_file<E: WatchEngine>(
 }
 
 pub struct WatchRunner<E: WatchEngine> {
+    indexed: Arc<AtomicBool>,
     watch_dir: PathBuf,
     auto_start: Arc<AtomicBool>,
     max_depth: Arc<AtomicU32>,
@@ -538,7 +635,7 @@ impl<E: WatchEngine> WatchRunner<E> {
         tokio::pin!(scan);
 
         tokio::select! {
-            () = &mut scan => {}
+            indexed = &mut scan => self.indexed.store(indexed, Ordering::Release),
             _ = self.shutdown_rx.recv() => return Ok(()),
         }
 
@@ -620,6 +717,7 @@ mod tests {
     struct MockEngine {
         instances: Arc<RwLock<Vec<InstanceState>>>,
         started: Arc<RwLock<Vec<String>>>,
+        deleted: Arc<RwLock<Vec<[u8; 20]>>>,
         bulk_updates: BulkUpdates,
         gate: Option<Arc<tokio::sync::Notify>>,
     }
@@ -631,6 +729,7 @@ mod tests {
             Self {
                 instances: Arc::new(RwLock::new(instances)),
                 started: Arc::new(RwLock::new(Vec::new())),
+                deleted: Arc::new(RwLock::new(Vec::new())),
                 bulk_updates: Arc::new(RwLock::new(Vec::new())),
                 gate: None,
             }
@@ -659,7 +758,8 @@ mod tests {
             Ok(())
         }
 
-        async fn delete_instance_by_info_hash(&self, _info_hash: &[u8; 20]) -> Result<(), String> {
+        async fn delete_instance_by_info_hash(&self, info_hash: &[u8; 20]) -> Result<(), String> {
+            self.deleted.write().await.push(*info_hash);
             Ok(())
         }
 
@@ -709,6 +809,13 @@ mod tests {
         let engine = Arc::new(engine.clone());
         let hashes = Arc::new(RwLock::new(HashSet::new()));
         init_instances(&engine, &hashes, auto_start).await;
+    }
+
+    #[tokio::test]
+    async fn init_skips_pending_deletion() {
+        let engine = MockEngine::with_instances(vec![watch_instance("w1", "deleting")]);
+        init(&engine, true).await;
+        assert_eq!(engine.started_ids().await, Vec::<String>::new());
     }
 
     #[tokio::test]
@@ -834,6 +941,108 @@ mod tests {
         Ok(())
     }
 
+    struct DeleteFixture {
+        temp: TempDir,
+        engine: Arc<MockEngine>,
+        service: WatchService<MockEngine>,
+        hash: [u8; 20],
+        file: PathBuf,
+    }
+
+    async fn delete_setup() -> Result<DeleteFixture, Box<dyn std::error::Error>> {
+        let temp = TempDir::new()?;
+        let data = torrent_bytes();
+        let hash = TorrentSummary::from_bytes(&data)?.info_hash;
+        let file = temp.path().join("sample.torrent");
+        std::fs::write(&file, &data)?;
+        let mut instance = watch_instance("w1", "stopped");
+        instance.info_hash = hash;
+        let engine = Arc::new(MockEngine::with_instances(vec![instance]));
+        let config = EngineConfig {
+            watch_dir: temp.path().to_path_buf(),
+            auto_start: false,
+            enabled: true,
+            max_depth: 1,
+        };
+        let service = WatchService::new(config, Arc::clone(&engine));
+        service.loaded_hashes.write().await.insert(hash);
+        service.path_to_hash.write().await.insert(PathBuf::from("sample.torrent"), hash);
+        Ok(DeleteFixture { temp, engine, service, hash, file })
+    }
+
+    #[tokio::test]
+    async fn delete_file_by_info_hash_removes_only_tracked_files(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = delete_setup().await?;
+        let replacement = fixture.temp.path().join("replacement.torrent");
+        let mut bytes = torrent_bytes();
+        let index = bytes.len() - 3;
+        bytes[index] = b'b';
+        assert_ne!(TorrentSummary::from_bytes(&bytes)?.info_hash, fixture.hash);
+        std::fs::write(&replacement, &bytes)?;
+        fixture
+            .service
+            .path_to_hash
+            .write()
+            .await
+            .insert("replacement.torrent".into(), fixture.hash);
+        assert!(fixture.service.delete_file_by_info_hash(&fixture.hash).await?);
+        assert_eq!(std::fs::read(replacement)?, bytes);
+        assert!(!fixture.file.exists());
+        assert!(fixture.service.path_to_hash.read().await.is_empty());
+        assert!(fixture.service.loaded_hashes.read().await.is_empty());
+        assert!(fixture.engine.deleted.read().await.is_empty());
+        assert_eq!(fixture.engine.instances.read().await[0].source, InstanceSource::WatchFolder);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn delete_file_by_info_hash_ignores_untracked_hash(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = delete_setup().await?;
+        let other = [42u8; 20];
+        assert!(!fixture.service.delete_file_by_info_hash(&other).await?);
+        assert!(fixture.file.exists());
+        assert_eq!(fixture.service.path_to_hash.read().await.len(), 1);
+        assert!(fixture.service.loaded_hashes.read().await.contains(&fixture.hash));
+        assert!(fixture.engine.deleted.read().await.is_empty());
+        assert_eq!(fixture.engine.instances.read().await[0].source, InstanceSource::WatchFolder);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn delete_file_by_info_hash_retries_partial_failure(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = delete_setup().await?;
+        let data = std::fs::read(&fixture.file)?;
+        let nested = fixture.temp.path().join("dir.torrent");
+        std::fs::create_dir(&nested)?;
+        std::fs::write(nested.join("child"), data)?;
+        fixture
+            .service
+            .path_to_hash
+            .write()
+            .await
+            .insert(PathBuf::from("dir.torrent"), fixture.hash);
+
+        let result = fixture.service.delete_file_by_info_hash(&fixture.hash).await;
+        assert!(
+            matches!(result, Err(message) if message.contains("Failed to delete torrent file"))
+        );
+        assert!(!fixture.file.exists());
+        let paths = fixture.service.path_to_hash.read().await.clone();
+        assert!(paths.contains_key(Path::new("dir.torrent")));
+        assert!(!paths.contains_key(Path::new("sample.torrent")));
+        assert!(fixture.service.loaded_hashes.read().await.contains(&fixture.hash));
+
+        std::fs::remove_dir_all(&nested)?;
+        assert!(fixture.service.delete_file_by_info_hash(&fixture.hash).await?);
+        assert!(fixture.service.path_to_hash.read().await.is_empty());
+        assert!(fixture.service.loaded_hashes.read().await.is_empty());
+        assert!(fixture.engine.deleted.read().await.is_empty());
+        Ok(())
+    }
+
     #[tokio::test]
     async fn start_returns_before_initial_scan_finishes() -> Result<(), Box<dyn std::error::Error>>
     {
@@ -852,6 +1061,9 @@ mod tests {
             tokio::time::timeout(std::time::Duration::from_secs(2), async { service.start() })
                 .await;
         assert!(matches!(started, Ok(Ok(()))), "start must not wait for the initial scan");
+        assert!(
+            matches!(delete_tracked_file(Some(&service), &[1; 20]).await, Err(message) if message.contains("index unavailable"))
+        );
 
         gate.notify_one();
         service.stop().await;

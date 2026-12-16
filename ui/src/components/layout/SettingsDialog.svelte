@@ -1,5 +1,7 @@
 <script>
-  import { instances, activeInstanceId, instanceActions } from '$lib/core/instanceStore.js';
+  import { instances, activeInstanceId } from '$lib/core/instanceStore.js';
+  import { library } from '$lib/core/library.js';
+  import { activeFlow, describe, workflowChoices } from '$lib/core/workflow.js';
   import { sameId } from '$lib/core/utils.js';
   import { get } from 'svelte/store';
   import { api, getRunMode } from '$lib/api.js';
@@ -28,7 +30,7 @@
     buildPresetExportData,
     normalizePreset,
     normalizePresets,
-    normalizePresetSettings,
+    presetChanges,
   } from '$lib/presets/customPreset.js';
   import {
     THEMES,
@@ -42,10 +44,11 @@
   import ThemeSelect from '../common/ThemeSelect.svelte';
   import { ZOOM_MAX, ZOOM_MIN, zoomPercent } from '$lib/core/zoom.js';
   import { getZoom, resetZoom, zoomIn, zoomOut } from '$lib/core/zoomStore.svelte.js';
-  import { Settings, X, Download, Upload, Save, Monitor, ZoomIn, ZoomOut } from '@lucide/svelte';
-  import PresetCard from '../config/PresetCard.svelte';
+  import { Settings, X, Save, Monitor, ZoomIn, ZoomOut } from '@lucide/svelte';
+  import PresetLibrary from '../config/PresetLibrary.svelte';
   import PresetFormDialog from '../config/PresetFormDialog.svelte';
   import McpSettings from '../common/McpSettings.svelte';
+  import DetectionTips from '../config/DetectionTips.svelte';
 
   const LOG_LEVEL_OPTIONS = [
     { value: 'error', label: 'Error' },
@@ -70,7 +73,15 @@
     .filter(info => info.isDark === true)
     .map(info => info.id);
 
-  let { isOpen = $bindable(false) } = $props();
+  import Library from '../workflow/Library.svelte';
+  import { Workflow } from '@lucide/svelte';
+  let {
+    isOpen = $bindable(false),
+    activeTab = $bindable('general'),
+    instance,
+    count,
+    applyWorkflow,
+  } = $props();
 
   // Check if running in Tauri
   const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -90,7 +101,6 @@
   activeInstanceId.subscribe(value => (currentActiveId = value));
 
   // Tab state
-  let activeTab = $state('general');
 
   // Log level state (stored in localStorage)
   const LOG_LEVEL_KEY = 'rustatio-log-level';
@@ -227,68 +237,49 @@
     }
   });
 
-  // Detection avoidance tips
-  const detectionTips = [
-    {
-      title: 'Use a VPN',
-      description:
-        'Always use a VPN to hide your real IP. Trackers can correlate your IP with multiple torrents and detect anomalies.',
-      importance: 'critical',
-    },
-    {
-      title: 'Match Your History',
-      description:
-        "If you've always used qBittorrent, don't suddenly switch to uTorrent. Stick with the client you've historically used.",
-      importance: 'high',
-    },
-    {
-      title: 'Realistic Rates',
-      description:
-        "Don't set upload rates higher than your actual internet connection supports. A 10 Mbps connection shouldn't seed at 50 MB/s.",
-      importance: 'high',
-    },
-    {
-      title: 'Enable Randomization',
-      description:
-        'Real torrent transfers have variable speeds. Static rates are a red flag. Always enable rate randomization.',
-      importance: 'high',
-    },
-    {
-      title: 'Use Progressive Rates',
-      description:
-        'Real peers discover each other gradually. Starting at full speed is unnatural. Enable progressive rate adjustment.',
-      importance: 'medium',
-    },
-    {
-      title: 'Avoid Round Numbers',
-      description:
-        'Rates like exactly 100 KB/s or 50 KB/s look suspicious. The randomization feature helps avoid this, but consider setting base rates like 47 or 103 KB/s.',
-      importance: 'medium',
-    },
-    {
-      title: 'Match Completion State',
-      description:
-        'If faking a download, set completion percent appropriately. Reporting 0% downloaded while uploading lots is suspicious.',
-      importance: 'medium',
-    },
-    {
-      title: "Don't Overdo It",
-      description:
-        'Building ratio slowly over time is safer than hitting 10x ratio in a day. Set stop conditions to limit your session ratio.',
-      importance: 'medium',
-    },
-  ];
-
   function close() {
     isOpen = false;
   }
 
+  let pendingPreset = $state(null);
+  let choice = $state('preset');
+  let selection = $state('current');
+  let saving = $state(false);
+  let presetError = $state('');
+  let choices = $derived(workflowChoices($library.items));
+
+  function selectedWorkflow() {
+    if (selection === 'current') return undefined;
+    if (selection === 'none') return null;
+    const flow = choices.find(flow => `flow:${flow.name}` === selection);
+    if (!flow) throw new Error('Choose an available workflow.');
+    return flow;
+  }
+
   function applyPreset(preset) {
-    const active = get(activeInstanceId);
-    if (active !== null) {
-      instanceActions.updateInstance(active, normalizePresetSettings(preset.settings));
+    presetError = '';
+    if (!instance) {
+      presetError = 'Select an instance first.';
+      return;
     }
-    close();
+    choice = 'preset';
+    if (activeFlow(instance)) pendingPreset = preset;
+    else commitPreset(preset);
+  }
+
+  async function commitPreset(preset) {
+    if (saving) return;
+    presetError = '';
+    const changes = presetChanges(preset.settings, instance, choice);
+    saving = true;
+    await applyWorkflow(instance.id, changes.workflow, false, changes).then(
+      () => {
+        pendingPreset = null;
+        close();
+      },
+      reason => (presetError = String(reason))
+    );
+    saving = false;
   }
 
   // Check if a preset matches the current instance settings
@@ -296,7 +287,11 @@
     if (!instance) return false;
 
     // Compare all settings in the preset with the instance
-    for (const [key, value] of Object.entries(normalizePresetSettings(preset.settings))) {
+    for (const [key, value] of Object.entries(preset.settings)) {
+      if (key === 'workflow') {
+        if (JSON.stringify(value) !== JSON.stringify(activeFlow(instance))) return false;
+        continue;
+      }
       // Handle numeric comparisons with tolerance for floating point
       if (typeof value === 'number' && typeof instance[key] === 'number') {
         if (Math.abs(instance[key] - value) > 0.001) return false;
@@ -354,8 +349,11 @@
   }
 
   function resetPresetDialog() {
+    selection = 'current';
     exportError = '';
     exportSuccess = '';
+    importError = '';
+    importSuccess = '';
     exportPresetName = '';
     exportPresetDescription = '';
   }
@@ -389,6 +387,7 @@
     try {
       const instance = getActiveInstanceOrThrow();
       const preset = buildCustomPreset(instance, {
+        workflow: selectedWorkflow(),
         name: exportPresetName,
         description: exportPresetDescription,
       });
@@ -417,6 +416,7 @@
     try {
       const instance = getActiveInstanceOrThrow();
       presetData = buildPresetExportData(instance, {
+        workflow: selectedWorkflow(),
         name: exportPresetName,
         description: exportPresetDescription,
       });
@@ -476,20 +476,17 @@
   }
 
   // Import preset from file
-  let fileInput = $state(null);
   let importError = $state('');
   let importSuccess = $state('');
 
-  function triggerImport() {
-    fileInput?.click();
-  }
-
   async function handleFileImport(event) {
-    const file = event.target.files?.[0];
+    const input = event.target;
+    const file = input?.files?.[0];
     if (!file) return;
 
     importError = '';
     importSuccess = '';
+    exportSuccess = '';
 
     try {
       const text = await file.text();
@@ -520,8 +517,7 @@
       importError = `Failed to import: ${err.message}`;
     }
 
-    // Reset file input
-    if (fileInput) fileInput.value = '';
+    if (input) input.value = '';
   }
 
   async function deleteCustomPreset(presetId) {
@@ -529,32 +525,6 @@
     customPresets = customPresets.filter(p => p.id !== presetId);
     if (defaultPresetId === presetId) {
       await clearDefault();
-    }
-  }
-
-  function getImportanceColor(importance) {
-    switch (importance) {
-      case 'critical':
-        return 'text-stat-leecher bg-stat-leecher/10';
-      case 'high':
-        return 'text-stat-ratio bg-stat-ratio/10';
-      case 'medium':
-        return 'text-blue-500 bg-blue-500/10';
-      default:
-        return 'text-muted-foreground bg-muted';
-    }
-  }
-
-  function getImportanceLabel(importance) {
-    switch (importance) {
-      case 'critical':
-        return 'Critical';
-      case 'high':
-        return 'Important';
-      case 'medium':
-        return 'Recommended';
-      default:
-        return 'Tip';
     }
   }
 </script>
@@ -593,7 +563,7 @@
     </div>
 
     <!-- Tabs -->
-    <div class="flex flex-shrink-0 border-b border-border">
+    <div class="flex flex-wrap flex-shrink-0 border-b border-border">
       <button
         class="flex-1 cursor-pointer px-3 py-1.5 text-[0.6875rem] font-medium transition-colors {activeTab ===
         'general'
@@ -633,6 +603,16 @@
         onclick={() => (activeTab = 'presets')}
       >
         Presets
+      </button>
+      <button
+        class="flex flex-1 items-center justify-center gap-1 cursor-pointer px-3 py-1.5 text-[0.6875rem] font-medium transition-colors {activeTab ===
+        'workflows'
+          ? 'border-b-2 border-primary text-primary'
+          : 'text-muted-foreground hover:text-foreground'}"
+        aria-pressed={activeTab === 'workflows'}
+        onclick={() => (activeTab = 'workflows')}
+      >
+        <Workflow size={13} aria-hidden="true" />Workflows
       </button>
       <button
         class="flex-1 cursor-pointer px-3 py-1.5 text-[0.6875rem] font-medium transition-colors {activeTab ===
@@ -996,167 +976,62 @@
             Docker, use the host address (e.g. host.docker.internal) instead of localhost.
           </p>
         </div>
+      {:else if activeTab === 'workflows'}
+        <Library {instance} {count} apply={applyWorkflow} />
       {:else if activeTab === 'presets'}
-        <!-- Presets Tab -->
-        <div class="space-y-6">
-          <!-- Info box about Apply vs Default -->
-          <div class="border border-border bg-background p-3">
-            <p class="text-[0.6875rem] text-muted-foreground">
-              <span class="font-semibold text-foreground">Apply</span> applies a preset to the
-              current instance only.
-              <span class="font-semibold text-foreground">Set Default</span> makes new instances/torrents
-              use this preset's settings automatically.
-            </p>
-            <p class="text-xs text-muted-foreground mt-2">
-              Default used for watch-folder imports:
-              <span class="text-foreground font-medium">{defaultPresetName}</span>
-            </p>
-          </div>
-
-          <!-- Built-in Presets -->
-          <div>
-            <h3
-              class="mb-2 text-[0.625rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground"
-            >
-              Built-in Presets
-            </h3>
-            <div class="space-y-3">
-              {#each builtInPresets as preset (preset.id)}
-                <PresetCard
-                  {preset}
-                  applied={appliedPresetId === preset.id}
-                  isDefault={defaultPresetId === preset.id}
-                  onApply={() => applyPreset(preset)}
-                  onSetDefault={() => setAsDefault(preset)}
-                  onClearDefault={clearDefault}
-                />
-              {/each}
-            </div>
-          </div>
-
-          <!-- Custom Presets -->
-          <div>
-            <h3
-              class="mb-2 text-[0.625rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground"
-            >
-              Custom Presets
-            </h3>
-
-            {#if customPresets.length > 0}
-              <div class="space-y-3 mb-4">
-                {#each customPresets as preset (preset.id)}
-                  <PresetCard
-                    {preset}
-                    custom
-                    applied={appliedPresetId === preset.id}
-                    isDefault={defaultPresetId === preset.id}
-                    onApply={() => applyPreset(preset)}
-                    onSetDefault={() => setAsDefault(preset)}
-                    onClearDefault={clearDefault}
-                    onDelete={() => deleteCustomPreset(preset.id)}
-                  />
-                {/each}
-              </div>
-            {:else}
-              <p class="mb-2.5 text-[0.6875rem] text-muted-foreground">
-                No custom presets yet. Save the current instance as a preset or import a preset
-                file.
-              </p>
-            {/if}
-
-            <!-- Import/Export Section -->
-            <div class="space-y-3 border border-dashed border-border p-3">
-              <!-- Save current config -->
-              <div>
-                <h4 class="font-medium text-foreground mb-2">Save Current as Preset</h4>
-                <p class="mb-2 text-[0.6875rem] text-muted-foreground">
-                  Save the active instance configuration directly into your custom presets.
-                </p>
-                <button
-                  type="button"
-                  onclick={openSaveDialog}
-                  class="cursor-pointer bg-primary px-2.5 py-1 text-[0.6875rem] font-medium text-primary-foreground transition-colors hover:bg-primary/90"
-                >
-                  <Save size={16} />
-                  Save Preset
-                </button>
-                {#if exportSuccess}
-                  <p class="text-[0.6875rem] text-stat-upload">{exportSuccess}</p>
-                {/if}
-              </div>
-
-              <!-- Export current config -->
-              <div class="border-t border-border pt-4">
-                <h4 class="font-medium text-foreground mb-2">Export Current Config</h4>
-                <p class="mb-2 text-[0.6875rem] text-muted-foreground">
-                  Save your current configuration as a JSON file that can be shared and imported.
-                </p>
-                <button
-                  type="button"
-                  onclick={openExportDialog}
-                  class="cursor-pointer bg-primary px-2.5 py-1 text-[0.6875rem] font-medium text-primary-foreground transition-colors hover:bg-primary/90"
-                >
-                  <Download size={16} />
-                  Export Config
-                </button>
-              </div>
-
-              <!-- Import preset -->
-              <div class="border-t border-border pt-4">
-                <h4 class="font-medium text-foreground mb-2">Import Preset File</h4>
-                <input
-                  bind:this={fileInput}
-                  type="file"
-                  accept=".json"
-                  class="hidden"
-                  onchange={handleFileImport}
-                />
-                <button
-                  type="button"
-                  onclick={triggerImport}
-                  class="cursor-pointer border border-border px-2.5 py-1 text-[0.6875rem] font-medium transition-colors hover:bg-muted"
-                >
-                  <Upload size={16} />
-                  Import Preset
-                </button>
-                {#if importError}
-                  <p class="text-[0.6875rem] text-stat-leecher">{importError}</p>
-                {/if}
-                {#if importSuccess}
-                  <p class="text-[0.6875rem] text-stat-upload">{importSuccess}</p>
-                {/if}
-              </div>
-            </div>
-          </div>
-        </div>
+        <PresetLibrary
+          builtIn={builtInPresets}
+          custom={customPresets}
+          {defaultPresetId}
+          {defaultPresetName}
+          {appliedPresetId}
+          {instance}
+          {saving}
+          error={presetError || importError}
+          message={exportSuccess || importSuccess}
+          onApply={applyPreset}
+          onSetDefault={setAsDefault}
+          onClearDefault={clearDefault}
+          onDelete={deleteCustomPreset}
+          onSaveCurrent={openSaveDialog}
+          onExportCurrent={openExportDialog}
+          onImport={handleFileImport}
+        />
       {:else if activeTab === 'agents'}
         <McpSettings />
       {:else if activeTab === 'tips'}
-        <!-- Detection Tips Tab -->
-        <div class="space-y-4">
-          <p class="mb-2.5 text-[0.6875rem] text-muted-foreground">
-            Follow these guidelines to minimize the risk of detection by private trackers.
-          </p>
-
-          {#each detectionTips as tip, index (index)}
-            <div class="border border-border p-3">
-              <div class="flex flex-col gap-2">
-                <div class="flex items-center justify-between gap-3">
-                  <h3 class="font-semibold text-foreground">{tip.title}</h3>
-                  <span
-                    class="flex-shrink-0 text-xs font-semibold px-2 py-1 rounded {getImportanceColor(
-                      tip.importance
-                    )}"
-                  >
-                    {getImportanceLabel(tip.importance)}
-                  </span>
-                </div>
-                <p class="text-[0.6875rem] text-muted-foreground">{tip.description}</p>
-              </div>
-            </div>
-          {/each}
-        </div>
+        <DetectionTips />
       {/if}
+    </div>
+  </BaseModal>
+{/if}
+
+{#if pendingPreset && instance}
+  <BaseModal
+    open={true}
+    titleId="apply-preset"
+    onClose={() => (pendingPreset = null)}
+    closeOnEscape={!saving}
+    closeOnBackdrop={!saving}
+  >
+    <div class="space-y-4 p-4 text-xs" inert={saving}>
+      <h3 id="apply-preset" class="font-semibold">Apply {pendingPreset.name}</h3>
+      <p>This instance already has a workflow.</p>
+      {#each [['preset', 'Use preset workflow', pendingPreset.settings.workflow], ['keep', 'Keep current workflow', activeFlow(instance)], ['none', 'Disable automation', null]] as option (option[0])}
+        <label class="block cursor-pointer">
+          <input type="radio" name="automation" bind:group={choice} value={option[0]} />
+          {option[1]}
+          {#if option[2]}<span class="ml-5 block text-muted-foreground">{describe(option[2])}</span>
+          {:else if option[0] === 'preset'}<span class="ml-5 block text-muted-foreground">
+              No automation
+            </span>{/if}
+        </label>
+      {/each}
+      {#if presetError}<p role="alert">{presetError}</p>{/if}
+      <div class="flex justify-end gap-2">
+        <Button size="sm" variant="outline" onclick={() => (pendingPreset = null)}>Cancel</Button>
+        <Button size="sm" onclick={() => commitPreset(pendingPreset)}>Apply</Button>
+      </div>
     </div>
   </BaseModal>
 {/if}
@@ -1166,6 +1041,8 @@
   <PresetFormDialog
     bind:open={showSaveDialog}
     mode="save"
+    {instance}
+    bind:selection
     bind:name={exportPresetName}
     bind:description={exportPresetDescription}
     error={exportError}
@@ -1179,6 +1056,8 @@
   <PresetFormDialog
     bind:open={showExportDialog}
     mode="export"
+    {instance}
+    bind:selection
     bind:name={exportPresetName}
     bind:description={exportPresetDescription}
     error={exportError}

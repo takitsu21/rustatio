@@ -27,6 +27,7 @@ pub struct AppState {
     default_preset: Arc<RwLock<Option<DefaultPreset>>>,
     watch_settings: Arc<RwLock<Option<WatchSettings>>>,
     custom_presets: Arc<RwLock<Vec<CustomPreset>>>,
+    pub workflows: Arc<RwLock<rustatio_core::workflow::Library>>,
     http_client: Arc<RwLock<reqwest::Client>>,
     proxy_settings: Arc<RwLock<Option<rustatio_core::ProxySettings>>>,
     forwarded_port: Arc<AtomicU16>,
@@ -131,6 +132,7 @@ impl AppState {
             default_preset: Arc::new(RwLock::new(None)),
             watch_settings: Arc::new(RwLock::new(None)),
             custom_presets: Arc::new(RwLock::new(Vec::new())),
+            workflows: Arc::default(),
             http_client,
             proxy_settings: Arc::new(RwLock::new(None)),
             forwarded_port: Arc::new(AtomicU16::new(0)),
@@ -351,6 +353,22 @@ impl AppState {
         self.watch_settings.read().await.clone()
     }
 
+    pub async fn save_workflows(
+        &self,
+        library: rustatio_core::workflow::Library,
+    ) -> Result<(), String> {
+        let revision = library.revision.wrapping_add(1);
+        let previous = self.workflows.write().await.replace(library)?;
+        if let Err(error) = self.save_state().await {
+            let mut current = self.workflows.write().await;
+            if current.revision == revision {
+                *current = previous;
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
     pub async fn list_custom_presets(&self) -> Vec<CustomPreset> {
         self.custom_presets.read().await.clone()
     }
@@ -418,6 +436,7 @@ impl AppState {
             }
         }
 
+        *self.workflows.write().await = saved.workflows.clone();
         if !saved.custom_presets.is_empty() {
             *self.custom_presets.write().await = saved.custom_presets.clone();
             tracing::info!(
@@ -550,6 +569,7 @@ impl AppState {
         let watch_settings = self.watch_settings.read().await.clone();
         let proxy_settings = self.proxy_settings.read().await.clone();
         let custom_presets = self.custom_presets.read().await.clone();
+        let workflows = self.workflows.read().await.clone();
 
         let mut persisted = PersistedState {
             default_config,
@@ -557,6 +577,7 @@ impl AppState {
             watch_settings,
             proxy_settings,
             custom_presets,
+            workflows,
             ..PersistedState::new()
         };
 
@@ -712,6 +733,7 @@ impl AppState {
         torrent: rustatio_core::TorrentInfo,
     ) -> Result<(), String> {
         let config = self.get_effective_default_config().await;
+        let config = self.workflows.read().await.apply(config);
         let context = InstanceBuildContext::new(id, torrent, config, InstanceSource::Manual);
         self.create_instance_internal(context, Vec::new(), false).await
     }
@@ -1301,6 +1323,8 @@ impl AppState {
             is_idling: stats.is_idling,
             idling_reason: stats.idling_reason.clone(),
             tracker_error: stats.tracker_error.clone(),
+            post_stop_action: Some(stats.post_stop_action),
+            delete_torrent_file: stats.delete_torrent_file,
             announce_count: stats.announce_count,
         }
     }
@@ -1308,7 +1332,7 @@ impl AppState {
     fn stats_from_runtime(
         runtime: &PersistedRuntime,
         state: rustatio_core::FakerState,
-        post_stop_action: rustatio_core::PostStopAction,
+        fallback_post_stop_action: rustatio_core::PostStopAction,
     ) -> rustatio_core::FakerStats {
         rustatio_core::FakerStats {
             uploaded: runtime.uploaded,
@@ -1349,7 +1373,8 @@ impl AppState {
             next_announce: None,
             announce_count: runtime.announce_count,
             stop_condition_met: runtime.stop_condition_met,
-            post_stop_action,
+            post_stop_action: runtime.post_stop_action.unwrap_or(fallback_post_stop_action),
+            delete_torrent_file: runtime.delete_torrent_file,
         }
     }
 }
@@ -1765,6 +1790,32 @@ mod tests {
         assert_eq!(stats.session_downloaded, 500);
         assert_eq!(stats.elapsed_time.as_secs(), 7200);
         assert_eq!(stats.seed_time_progress, 50.0);
+    }
+
+    #[test]
+    fn runtime_roundtrip_preserves_workflow_delete_intent() -> anyhow::Result<()> {
+        let workflow = serde_json::from_value(serde_json::json!({
+            "name": "Remove file",
+            "blocks": [{"kind": "update", "next": 1}, {"kind": "delete_file"}]
+        }))?;
+        let config =
+            FakerConfig { workflow: Some(std::sync::Arc::new(workflow)), ..FakerConfig::default() };
+        let mut stats = rustatio_core::RatioFaker::stats_from_config(&config);
+        stats.state = rustatio_core::FakerState::Stopped;
+        stats.stop_condition_met = true;
+        stats.post_stop_action = PostStopAction::DeleteInstance;
+        stats.delete_torrent_file = true;
+
+        let runtime = AppState::runtime_from_stats(&stats);
+        let restored = AppState::stats_from_runtime(&runtime, stats.state, PostStopAction::Idle);
+        assert!(restored.stop_condition_met);
+        assert!(restored.delete_torrent_file);
+        assert_eq!(restored.post_stop_action, PostStopAction::DeleteInstance);
+
+        let legacy = PersistedRuntime { post_stop_action: None, ..runtime };
+        let fallback = AppState::stats_from_runtime(&legacy, stats.state, PostStopAction::Idle);
+        assert_eq!(fallback.post_stop_action, PostStopAction::Idle);
+        Ok(())
     }
 
     #[tokio::test]

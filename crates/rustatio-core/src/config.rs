@@ -37,6 +37,8 @@ pub struct AppConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InstanceConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<crate::workflow::Workflow>,
     pub torrent_path: Option<String>,
     #[serde(default)]
     pub torrent_name: Option<String>,

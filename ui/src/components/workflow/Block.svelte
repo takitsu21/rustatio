@@ -1,0 +1,136 @@
+<script>
+  import { getContext } from 'svelte';
+  import { Handle, Position } from '@xyflow/svelte';
+  import { label, outputs } from '$lib/core/workflow.js';
+  import { icons } from './icons.js';
+  let Icon = $derived(icons[data.metric ?? data.kind]);
+  let { data, id, selected: picked } = $props();
+  const selected = getContext('selectedBlock');
+  const edit = getContext('editBlock');
+  const links = getContext('workflowLinks');
+  let condition = $derived(outputs(data.kind).length === 2);
+</script>
+
+<div
+  class="blockbox"
+  class:vertical={!!edit}
+  class:selected={selected() === id || (selected() === null && picked)}
+  class:condition
+  class:grouped={data.conditions}
+  class:trigger={data.kind === 'update'}
+  class:destructive={data.kind === 'delete_file'}
+>
+  {#if data.kind !== 'update'}<Handle
+      type="target"
+      class={links?.compatible(id) ? 'compatible' : ''}
+      position={edit ? Position.Top : Position.Left}
+      style="width:12px;height:12px;background:#22252e;border:2px solid var(--tone)"
+    />{/if}
+  <Icon size={16} class="shrink-0" aria-hidden="true" />
+  {#if data.conditions}
+    <div class="min-w-0" title={label(data)}>
+      {#if edit}
+        <button class="font-bold hover:underline" onclick={() => edit(id, data)}>
+          {data.kind.toUpperCase()} · {data.conditions.length}
+        </button>
+      {:else}
+        <strong>{data.kind.toUpperCase()} · {data.kind === 'and' ? 'All' : 'Any'}</strong>
+      {/if}
+      {#each data.conditions.slice(0, 3) as rule, i (i)}
+        <div class="truncate text-[11px]">
+          {label({
+            ...rule,
+            kind: 'condition',
+            goal: rule.metric === 'target' ? data.goal : undefined,
+          })}
+        </div>
+      {/each}
+      {#if data.conditions.length > 3}<div>+{data.conditions.length - 3} more</div>{/if}
+    </div>
+  {:else if edit && (data.value != null || data.kind === 'delete_file')}
+    <button class="text-left font-bold hover:underline" onclick={() => edit(id, data)}>
+      {label(data)}
+    </button>
+  {:else}
+    <strong>{label(data)}</strong>
+  {/if}
+  {#each outputs(data.kind) as port (port)}
+    {@const yes = port === 'next'}
+    {#if condition}<span class:no={!yes}>{yes ? 'Yes' : 'No'}</span>{/if}
+    <Handle
+      type="source"
+      class={links?.compatible(id, port) ? 'compatible' : ''}
+      id={port}
+      position={edit ? Position.Bottom : Position.Right}
+      style="{edit ? 'left' : 'top'}:{condition
+        ? yes
+          ? 25
+          : 75
+        : 50}%; background:var(--tone); width:12px; height:12px"
+    />
+  {/each}
+</div>
+
+<style>
+  .blockbox :global(.compatible) {
+    outline: 2px solid #67d6a3;
+    outline-offset: 3px;
+  }
+  .blockbox {
+    --tone: #67d6a3;
+    width: 200px;
+    min-height: 54px;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    background: #22252e;
+    color: var(--tone);
+    border: 1px solid var(--tone);
+    border-radius: 8px;
+    padding: 12px;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .trigger {
+    --tone: #b59cf6;
+  }
+  .destructive {
+    --tone: #ff9393;
+  }
+  .condition {
+    --tone: #79b8ff;
+    padding-right: 48px;
+    min-height: 82px;
+  }
+  .selected {
+    outline: 2px solid var(--tone);
+    outline-offset: 3px;
+  }
+  .grouped {
+    --tone: #e9bb68;
+  }
+  span {
+    position: absolute;
+    right: 14px;
+    top: 25%;
+    transform: translateY(-50%);
+    color: white;
+    font-size: 11px;
+  }
+  span.no {
+    top: 75%;
+  }
+  .vertical.condition {
+    padding: 10px 12px 26px;
+  }
+  .vertical span {
+    top: auto;
+    right: auto;
+    bottom: 8px;
+    left: 25%;
+    transform: translateX(-50%);
+  }
+  .vertical span.no {
+    left: 75%;
+  }
+</style>

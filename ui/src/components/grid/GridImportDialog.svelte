@@ -11,7 +11,12 @@
   import FolderBrowser from './FolderBrowser.svelte';
   import { builtInPresets } from '$lib/presets/index.js';
   import { getDefaultPreset, refreshDefaultPreset } from '$lib/presets/defaultPreset.js';
-  import { normalizePreset, normalizePresets } from '$lib/presets/customPreset.js';
+  import {
+    importWorkflow,
+    normalizePreset,
+    normalizePresets,
+    normalizePresetSettings,
+  } from '$lib/presets/customPreset.js';
   import { Upload, FolderOpen, X, FileText, ChevronDown, Settings } from '@lucide/svelte';
   import PresetIcon from '../config/PresetIcon.svelte';
   import ClientIcon from '../config/ClientIcon.svelte';
@@ -88,6 +93,8 @@
   let targetDownloadRate = $state(0);
   let progressiveDurationHours = $state(1);
   let stopAtRatioEnabled = $state(false);
+  let workflow = $state(null);
+  let postStopAction = $state('idle');
   let stopAtRatio = $state(2.0);
   let randomizeRatio = $state(false);
   let randomRatioRangePercent = $state(10);
@@ -162,6 +169,8 @@
 
   function applyPreset(preset) {
     const s = normalizePreset(preset)?.settings || {};
+    workflow = importWorkflow(s);
+    postStopAction = s.postStopAction ?? 'idle';
 
     if (s.uploadRate != null) uploadRate = s.uploadRate;
     if (s.downloadRate != null) downloadRate = s.downloadRate;
@@ -185,15 +194,15 @@
     if (s.targetUploadRate != null) targetUploadRate = s.targetUploadRate;
     if (s.targetDownloadRate != null) targetDownloadRate = s.targetDownloadRate;
     if (s.progressiveDurationHours != null) progressiveDurationHours = s.progressiveDurationHours;
-    if (s.stopAtRatioEnabled != null) stopAtRatioEnabled = s.stopAtRatioEnabled;
+    stopAtRatioEnabled = s.stopAtRatioEnabled ?? false;
     if (s.stopAtRatio != null) stopAtRatio = s.stopAtRatio;
     if (s.randomizeRatio != null) randomizeRatio = s.randomizeRatio;
     if (s.randomRatioRangePercent != null) randomRatioRangePercent = s.randomRatioRangePercent;
-    if (s.stopAtUploadedEnabled != null) stopAtUploadedEnabled = s.stopAtUploadedEnabled;
+    stopAtUploadedEnabled = s.stopAtUploadedEnabled ?? false;
     if (s.stopAtUploadedGB != null) stopAtUploadedGB = s.stopAtUploadedGB;
-    if (s.stopAtDownloadedEnabled != null) stopAtDownloadedEnabled = s.stopAtDownloadedEnabled;
+    stopAtDownloadedEnabled = s.stopAtDownloadedEnabled ?? false;
     if (s.stopAtDownloadedGB != null) stopAtDownloadedGB = s.stopAtDownloadedGB;
-    if (s.stopAtSeedTimeEnabled != null) stopAtSeedTimeEnabled = s.stopAtSeedTimeEnabled;
+    stopAtSeedTimeEnabled = s.stopAtSeedTimeEnabled ?? false;
     if (s.stopAtSeedTimeHours != null) stopAtSeedTimeHours = s.stopAtSeedTimeHours;
     if (s.idleWhenNoLeechers != null) idleWhenNoLeechers = s.idleWhenNoLeechers;
     if (s.idleWhenNoSeeders != null) idleWhenNoSeeders = s.idleWhenNoSeeders;
@@ -202,9 +211,8 @@
   }
 
   function handlePresetChange() {
-    if (!selectedPresetId) return;
     const preset = allPresets.find(p => p.id === selectedPresetId);
-    if (preset) applyPreset(preset);
+    applyPreset(preset);
   }
 
   const presetDropdown = createDropdown({
@@ -346,6 +354,8 @@
     }
 
     config.baseConfig = {
+      workflow,
+      postStopAction,
       uploadRate: resolvedUploadRate,
       downloadRate: resolvedDownloadRate,
       port: parseInt(port) || 6881,
@@ -377,6 +387,9 @@
       scrapeInterval: parseInt(scrapeInterval) || 60,
     };
 
+    if (selectedPresetId && !workflow) {
+      config.baseConfig = normalizePresetSettings(config.baseConfig);
+    }
     return config;
   }
 
@@ -439,6 +452,8 @@
     port = 6881;
     vpnPortSync = false;
     selectedPresetId = '';
+    workflow = null;
+    postStopAction = 'idle';
     presetDropdown.close();
     randomizeRates = true;
     randomRangePercent = 20;
@@ -915,7 +930,14 @@
 
             <div>
               <span class="text-sm font-medium mb-2 block">Stop & Idle Conditions</span>
+              {#if workflow}
+                <p class="text-sm mb-2">
+                  Workflow: {workflow.name}. Stop conditions follow this workflow.
+                </p>
+              {/if}
               <StopConditionSettings
+                idleOnly={!!workflow}
+                bind:postStopAction
                 bind:stopAtRatioEnabled
                 bind:stopAtRatio
                 bind:randomizeRatio
