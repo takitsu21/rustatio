@@ -9,7 +9,8 @@ const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 // We detect this by checking if /api/health endpoint responds
 let isServerMode = false;
 let runModeDetected = false;
-let serverBaseUrl = '';
+// Relative, so the UI also works under a reverse proxy sub-path
+let serverBaseUrl = '.';
 
 let initialized = false;
 let wasm = null;
@@ -163,14 +164,12 @@ export async function verifyAuthToken() {
 // Detect server mode by checking the public /api/auth/status endpoint
 async function detectServerMode() {
   try {
-    const response = await fetch('/api/auth/status', { method: 'GET' });
+    const response = await fetch(`${serverBaseUrl}/api/auth/status`, { method: 'GET' });
     if (response.ok) {
       // Verify it's actually JSON (not Vite's HTML fallback)
       const contentType = response.headers.get('content-type');
       if (contentType && contentType.includes('application/json')) {
         isServerMode = true;
-        serverBaseUrl = '';
-
         return true;
       }
     }

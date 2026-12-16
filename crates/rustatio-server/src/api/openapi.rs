@@ -1,5 +1,8 @@
+use axum::http::{header::LOCATION, HeaderValue};
+use axum::{middleware, response::Response, Router};
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi};
+use utoipa_swagger_ui::{Config, SwaggerUi};
 
 use super::{common, routes};
 
@@ -138,7 +141,78 @@ impl Modify for SecurityAddon {
     ),
     modifiers(&SecurityAddon),
     servers(
-        (url = "/api", description = "API base path")
+        // Relative to this document, so it stays under a reverse proxy sub-path
+        (url = "../api", description = "API base path")
     )
 )]
 pub struct ApiDoc;
+
+const OPENAPI_PATH: &str = "/api-docs/openapi.json";
+
+/// Swagger UI at `/docs`, with relative URLs so it also works behind a reverse
+/// proxy that strips a path prefix.
+pub fn docs_router<S: Clone + Send + Sync + 'static>() -> Router<S> {
+    Router::from(
+        SwaggerUi::new("/docs").url(OPENAPI_PATH, ApiDoc::openapi()).config(
+            // Swagger UI runs from `/docs/`: `..` climbs back to the app root.
+            Config::new([format!("..{OPENAPI_PATH}")])
+                .persist_authorization(true)
+                .try_it_out_enabled(true),
+        ),
+    )
+    .layer(middleware::map_response(relative_redirect))
+}
+
+/// utoipa-swagger-ui redirects `/docs` to the absolute `/docs/`, which would
+/// leave a reverse proxy sub-path. From `/docs`, the same URL without its
+/// leading slash is relative and lands on the same page.
+async fn relative_redirect(mut response: Response) -> Response {
+    let relative = response
+        .headers()
+        .get(LOCATION)
+        .and_then(|location| location.to_str().ok())
+        .and_then(|location| location.strip_prefix('/'))
+        .and_then(|location| HeaderValue::from_str(location).ok());
+    if let Some(location) = relative {
+        response.headers_mut().insert(LOCATION, location);
+    }
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::{to_bytes, Body};
+    use axum::http::{Request, StatusCode};
+    use tower::ServiceExt;
+
+    async fn get(path: &str) -> Response {
+        let request = Request::get(path).body(Body::empty()).unwrap();
+        docs_router::<()>().oneshot(request).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn docs_redirect_is_relative() {
+        let response = get("/docs").await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(response.headers()[LOCATION], "docs/");
+    }
+
+    #[tokio::test]
+    async fn swagger_ui_loads_the_spec_relatively() {
+        let response = get("/docs/swagger-initializer.js").await;
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert!(String::from_utf8_lossy(&body).contains(r#""url": "../api-docs/openapi.json""#));
+    }
+
+    #[tokio::test]
+    async fn spec_is_served() {
+        assert_eq!(get(OPENAPI_PATH).await.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn api_server_is_relative_to_the_spec() {
+        let servers = ApiDoc::openapi().servers.unwrap();
+        assert_eq!(servers[0].url, "../api");
+    }
+}
