@@ -507,6 +507,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
+            rpm \
             libwebkit2gtk-4.1-dev \
             build-essential \
             curl \
@@ -560,6 +561,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
+          TAURI_SIGNING_RPM_KEY: ${{ runner.os == 'Linux' && secrets.RPM_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_RPM_KEY_PASSPHRASE: ${{ runner.os == 'Linux' && secrets.RPM_KEY_PASSPHRASE || '' }}
         with:
           projectPath: crates/rustatio-desktop
           tagName: ${{ needs.prepare-release.outputs.tag }}
@@ -569,6 +572,13 @@ jobs:
           args: ${{ matrix.args }}
           includeUpdaterJson: true
           updaterJsonKeepUniversal: false
+
+      - name: Verify RPM signature before publishing
+        if: runner.os == 'Linux'
+        env:
+          TARGET: ${{ steps.target.outputs.target }}
+          VERSION: ${{ needs.prepare-release.outputs.version }}
+        run: bash scripts/verify-rpm.sh "target/$TARGET/release/bundle/rpm/Rustatio-$VERSION-1.x86_64.rpm"
 
   prepare-pages:
     name: Prepare GitHub Pages
@@ -608,6 +618,8 @@ jobs:
             "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
             -f tag_name="$TAG" > "$RUNNER_TEMP/release-notes.json"
           jq -r .body "$RUNNER_TEMP/release-notes.json" > "$RUNNER_TEMP/release-notes.md"
+          printf '\n**RPM users:** If your system requires trusted signatures, [import the signing key once](https://github.com/%s/blob/%s/README.md#rpm-signing-key) before updating.\n' \
+            "$GITHUB_REPOSITORY" "$TAG" >> "$RUNNER_TEMP/release-notes.md"
 
       - name: Generate checksums
         env:
@@ -646,6 +658,15 @@ jobs:
         run: |
           echo "Release ${TAG} has been published!"
           echo "Binaries are now available on GitHub Releases"
+
+  test-rpm:
+    needs: [prepare-release, publish-release]
+    permissions:
+      contents: read
+    # actionlint does not yet support the $/ shorthand.
+    uses: ./.github/workflows/rpm.yml # zizmor: ignore[self-repository]
+    with:
+      tag: ${{ needs.prepare-release.outputs.tag }}
 
   deploy-pages:
     name: Deploy to GitHub Pages

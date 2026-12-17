@@ -105,10 +105,27 @@ Debian/Ubuntu:
 sudo apt install ./Rustatio_*.deb
 ```
 
-Fedora/RHEL/CentOS:
+Fedora/RHEL/CentOS: If your system requires trusted RPM signatures, [import the signing key](#rpm-signing-key) once before installing or updating.
 
 ```bash
 sudo dnf install Rustatio-*.rpm
+```
+
+<a id="rpm-signing-key"></a>
+
+**RPM signing key**
+
+If RPM reports `NOKEY`, verify and import the Rustatio public key into the system RPM keyring, then retry the in-app update. Releases through 2.18.1 are unsigned; the key only verifies newer, signed RPMs.
+
+```bash
+curl -fsSLo rustatio-rpm.asc https://raw.githubusercontent.com/takitsu21/rustatio/main/docs/rustatio-rpm.asc
+gpg --show-keys --fingerprint rustatio-rpm.asc
+```
+
+Check that the fingerprint is `49C9 06DC 2C10 2D08 3F7E  2FB6 A527 1126 AC59 2EA9`, then run:
+
+```bash
+sudo rpm --import rustatio-rpm.asc
 ```
 
 Arch Linux ([AUR](https://aur.archlinux.org/packages/rustatio-bin)):
