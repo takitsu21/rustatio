@@ -142,7 +142,9 @@ pub async fn update_watch_config(
 }
 
 pub async fn get_default_config(state: &ServerState) -> Value {
-    json!({ "config": state.app.get_effective_default_config().await })
+    let defaults = state.app.get_effective_default_config().await;
+    let config = state.app.workflows.read().await.apply(defaults);
+    json!({ "config": config })
 }
 
 pub async fn update_default_config(
@@ -518,7 +520,8 @@ async fn add_torrent_result(
         })
         .unwrap_or_default();
 
-    let mut config = app.get_effective_default_config().await;
+    let defaults = app.get_effective_default_config().await;
+    let mut config = app.workflows.read().await.apply(defaults);
     if let Some(settings) = &input.settings {
         settings.apply(&mut config).map_err(|error| error.to_string())?;
     }
@@ -632,6 +635,35 @@ mod tests {
         assert!(load_torrent(None, None).await.is_err());
         assert!(load_torrent(Some("one.torrent"), Some("dGVzdA==")).await.is_err());
         assert!(load_torrent(None, Some("not base64!")).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn workflow_defaults_are_copied_and_can_be_cleared() -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let app = AppState::new(&temp.path().to_string_lossy());
+        let flow = json!({"name":"Pause","blocks":[{"kind":"update","next":1},{"kind":"idle"}]});
+        let input: rustatio_mcp::WorkflowsInput = serde_json::from_value(json!({
+            "items":[flow], "default":flow, "revision":0
+        }))?;
+        app.save_workflows(input.into()).await?;
+        let id = add(&app, "automation.txt", &[]).await?;
+        let default = app.workflows.read().await.default.clone();
+        assert!(default.is_some());
+        assert!(app
+            .list_instances()
+            .await
+            .iter()
+            .any(|info| { info.id == id && info.config.workflow.as_deref() == default.as_ref() }));
+        let patch = serde_json::from_value(json!({"workflow":null}))?;
+        let result = update_instances(&app, std::slice::from_ref(&id), &patch).await;
+        assert_eq!(result["results"][0]["ok"], true);
+        assert!(app
+            .list_instances()
+            .await
+            .iter()
+            .any(|info| { info.id == id && info.config.workflow.is_none() }));
+        assert_eq!(app.workflows.read().await.default, default);
+        Ok(())
     }
 
     #[tokio::test]
@@ -756,6 +788,10 @@ mod tests {
         let saved =
             app.get_default_config().await.ok_or_else(|| io::Error::other("missing default"))?;
         assert_eq!(saved.upload_rate, 321.0);
+        app.workflows.write().await.default = Some(serde_json::from_value(json!({
+            "name":"Pause","blocks":[{"kind":"update","next":1},{"kind":"idle"}]
+        }))?);
+        assert_eq!(get_default_config(&state).await["config"]["workflow"]["name"], "Pause");
         Ok(())
     }
 

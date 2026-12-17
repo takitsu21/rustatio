@@ -69,6 +69,10 @@ pub struct PersistedRuntime {
     pub idling_reason: Option<String>,
     #[serde(default)]
     pub tracker_error: Option<String>,
+    #[serde(default)]
+    pub post_stop_action: Option<rustatio_core::PostStopAction>,
+    #[serde(default)]
+    pub delete_torrent_file: bool,
     pub announce_count: u32,
 }
 
@@ -129,6 +133,8 @@ pub struct PersistedState {
     pub proxy_settings: Option<ProxySettings>,
     #[serde(default)]
     pub custom_presets: Vec<CustomPreset>,
+    #[serde(default)]
+    pub workflows: rustatio_core::workflow::Library,
     #[serde(default = "default_state_version")]
     pub version: u32,
 }
@@ -148,6 +154,7 @@ impl PersistedState {
             watch_settings: None,
             proxy_settings: None,
             custom_presets: Vec::new(),
+            workflows: rustatio_core::workflow::Library::default(),
             version: STATE_VERSION,
         }
     }
@@ -347,6 +354,7 @@ mod tests {
             watch_settings: None,
             proxy_settings: None,
             custom_presets: Vec::new(),
+            workflows: rustatio_core::workflow::Library::default(),
             version: 1,
         }
     }

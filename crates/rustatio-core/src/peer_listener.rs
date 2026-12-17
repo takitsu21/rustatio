@@ -12,6 +12,11 @@ use tokio::sync::{mpsc, watch};
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const KEEP_OPEN_DELAY: Duration = Duration::from_secs(2);
 const BIND_RETRY_DELAY: Duration = Duration::from_millis(500);
+const MAX_BIND_RETRY_DELAY: Duration = Duration::from_secs(30);
+
+fn next_bind_retry_delay(delay: Duration) -> Duration {
+    delay.saturating_mul(2).min(MAX_BIND_RETRY_DELAY)
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PeerListenerStatus {
@@ -64,7 +69,8 @@ impl PeerListenerService {
     }
 
     pub fn set_desired_port(&self, port: Option<u16>) {
-        let _ = self.desired_port_tx.send(port);
+        // Same-port notifications also refresh the active torrent catalog.
+        self.desired_port_tx.send_replace(port);
     }
 
     pub async fn shutdown(&mut self) {
@@ -110,6 +116,9 @@ async fn run_listener_loop(
 ) {
     let mut bound_port: Option<u16> = None;
     let mut listener: Option<TcpListener> = None;
+    let mut retry_delay = BIND_RETRY_DELAY;
+    let mut retry_attempt: u32 = 0;
+    let mut failed_port: Option<u16> = None;
 
     loop {
         let desired = *desired_port_rx.borrow();
@@ -127,12 +136,20 @@ async fn run_listener_loop(
         } else {
             listener = None;
             bound_port = None;
+            if failed_port != desired {
+                retry_delay = BIND_RETRY_DELAY;
+                retry_attempt = 0;
+                failed_port = None;
+            }
 
             if let Some(port) = desired {
                 match TcpListener::bind(("0.0.0.0", port)).await {
                     Ok(sock) => {
                         bound_port = Some(port);
                         listener = Some(sock);
+                        retry_delay = BIND_RETRY_DELAY;
+                        retry_attempt = 0;
+                        failed_port = None;
                         log_info!("Peer listener bound on port {}", port);
                         publish_status(
                             &status_tx,
@@ -140,7 +157,11 @@ async fn run_listener_loop(
                         );
                     }
                     Err(err) => {
-                        log_warn!("Failed to bind peer listener on port {}: {}", port, err);
+                        if crate::retry::should_log_retry_failure(retry_attempt) {
+                            log_warn!("Failed to bind peer listener on port {}: {}", port, err);
+                        }
+                        retry_attempt = retry_attempt.saturating_add(1);
+                        failed_port = Some(port);
                         publish_status(
                             &status_tx,
                             listener_status(desired, None, active_torrents, Some(err.to_string())),
@@ -190,7 +211,9 @@ async fn run_listener_loop(
                             break;
                         }
                     }
-                    () = tokio::time::sleep(BIND_RETRY_DELAY), if desired.is_some() => {}
+                    () = tokio::time::sleep(retry_delay), if desired.is_some() => {
+                        retry_delay = next_bind_retry_delay(retry_delay);
+                    }
                 }
             }
         }
@@ -306,6 +329,16 @@ mod tests {
     }
 
     #[test]
+    fn same_port_notifies_catalog_refresh() {
+        let svc = PeerListenerService::new();
+        let mut rx = svc.desired_port_tx.subscribe();
+        svc.set_desired_port(Some(6881));
+        rx.borrow_and_update();
+        svc.set_desired_port(Some(6881));
+        assert!(matches!(rx.has_changed(), Ok(true)));
+    }
+
+    #[test]
     fn listener_status_derives_enabled_from_desired_port() {
         let enabled = listener_status(Some(6881), Some(6881), 2, None);
         assert!(enabled.enabled);
@@ -386,6 +419,12 @@ mod tests {
         let arr = peer_id_to_array("-UT0001-123456789012");
         assert!(arr.is_ok());
         assert_eq!(arr.unwrap_or_else(|_| unreachable!()).len(), 20);
+    }
+
+    #[test]
+    fn bind_retry_delay_doubles_and_caps() {
+        assert_eq!(next_bind_retry_delay(BIND_RETRY_DELAY), Duration::from_secs(1));
+        assert_eq!(next_bind_retry_delay(MAX_BIND_RETRY_DELAY), MAX_BIND_RETRY_DELAY);
     }
 
     #[tokio::test]

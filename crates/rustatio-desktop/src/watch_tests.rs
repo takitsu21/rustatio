@@ -2,11 +2,9 @@
 mod tests {
     use crate::state::AppState;
     use crate::watch::{default_watch_dir, DesktopWatchEngine};
-    use rustatio_core::{AppConfig, CatalogService, FakerConfig, PeerListenerStatus, TorrentInfo};
+    use rustatio_core::{FakerConfig, TorrentInfo};
     use rustatio_watch::{InstanceSource, NewInstance, WatchEngine};
-    use std::collections::HashMap;
     use std::env;
-    use std::sync::atomic::AtomicBool;
     use std::sync::{Arc, Mutex, OnceLock};
     use tempfile::TempDir;
     use tokio::sync::RwLock;
@@ -97,24 +95,7 @@ mod tests {
     }
 
     fn app_state() -> AppState {
-        AppState {
-            fakers: Arc::new(RwLock::new(HashMap::new())),
-            catalog: Arc::new(CatalogService::bundled_only()),
-            next_instance_id: Arc::new(RwLock::new(1)),
-            config: Arc::new(RwLock::new(AppConfig::default())),
-            http_client: Arc::new(RwLock::new(rustatio_core::reqwest::Client::new())),
-            proxy_settings: Arc::new(RwLock::new(None)),
-            watch: Arc::new(RwLock::new(None)),
-            default_config: Arc::new(RwLock::new(None)),
-            default_preset: Arc::new(RwLock::new(None)),
-            custom_presets: Arc::new(RwLock::new(Vec::new())),
-            watch_settings: Arc::new(RwLock::new(None)),
-            mcp_settings: Arc::new(RwLock::new(crate::persistence::McpSettings::default())),
-            should_exit: Arc::new(AtomicBool::new(false)),
-            close_prompt_open: Arc::new(AtomicBool::new(false)),
-            peer_listener: Arc::new(RwLock::new(None)),
-            peer_listener_status: Arc::new(RwLock::new(PeerListenerStatus::default())),
-        }
+        crate::state::test_app_state()
     }
 
     fn torrent() -> TorrentInfo {

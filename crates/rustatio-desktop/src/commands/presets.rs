@@ -4,6 +4,21 @@ use crate::persistence::{CustomPreset, DefaultPreset};
 use crate::state::AppState;
 
 #[tauri::command]
+pub async fn get_workflows(
+    state: State<'_, AppState>,
+) -> Result<rustatio_core::workflow::Library, String> {
+    Ok(state.workflows.read().await.clone())
+}
+
+#[tauri::command]
+pub async fn save_workflows(
+    state: State<'_, AppState>,
+    library: rustatio_core::workflow::Library,
+) -> Result<(), String> {
+    state.save_workflows(library).await
+}
+
+#[tauri::command]
 pub async fn list_custom_presets(state: State<'_, AppState>) -> Result<Vec<CustomPreset>, String> {
     Ok(state.list_custom_presets().await)
 }

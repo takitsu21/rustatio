@@ -1,5 +1,6 @@
 use crate::state::{build_summary, AppState};
 use rustatio_core::logger::set_instance_context_str;
+use rustatio_core::retry::{should_log_retry_failure, RetryQueue};
 use rustatio_core::{
     apply_runtime_stats, FakerState, FakerStats, InstanceSummary, PostStopAction, RatioFakerHandle,
 };
@@ -9,6 +10,16 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 const TICK: Duration = Duration::from_secs(5);
+
+struct Task {
+    id: u32,
+    faker: Arc<RatioFakerHandle>,
+    name: String,
+    interval: u64,
+    retry: bool,
+    info_hash: [u8; 20],
+    watch_folder: bool,
+}
 
 fn tracker_retryable(state: FakerState, tracker_error: Option<&str>) -> bool {
     rustatio_core::should_retry_tracker(state, tracker_error)
@@ -23,47 +34,87 @@ fn should_delete(stats: &FakerStats) -> bool {
     stats.stop_condition_met && stats.post_stop_action == PostStopAction::DeleteInstance
 }
 
+fn log_file_delete_error(attempt: u32, id: u32, error: &str) {
+    if should_log_retry_failure(attempt) {
+        log::warn!("Workflow could not delete torrent file for instance {id}: {error}");
+    } else {
+        log::debug!("Workflow could not delete torrent file for instance {id}: {error}");
+    }
+}
+
 pub fn spawn(state: AppState, app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut timer = tokio::time::interval(TICK);
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut due = HashMap::new();
+        let mut retries = RetryQueue::default();
 
         loop {
             timer.tick().await;
-            tick(&state, &app, &mut due).await;
+            tick(&state, &app, &mut due, &mut retries).await;
         }
     });
 }
 
-async fn tick(state: &AppState, app: &AppHandle, due: &mut HashMap<u32, Instant>) {
+async fn tick(
+    state: &AppState,
+    app: &AppHandle,
+    due: &mut HashMap<u32, Instant>,
+    retries: &mut RetryQueue<u32>,
+) {
     let mut dirty = false;
     let mut updated = Vec::new();
     let mut deleted = Vec::new();
     let now = Instant::now();
 
     let instances = snapshot(state).await;
-    let ids: HashSet<u32> = instances.iter().map(|(id, _, _, _, _)| *id).collect();
+    let ids: HashSet<u32> = instances.iter().map(|item| item.id).collect();
 
-    for (id, faker, name, interval, retry) in instances {
-        let interval = Duration::from_secs(interval.max(1));
+    for task in instances {
+        let id = task.id;
+        let before = task.faker.stats_snapshot();
+        if should_delete(&before) || (before.stop_condition_met && before.delete_torrent_file) {
+            if before.delete_torrent_file && retries.waiting(&id, now) {
+                continue;
+            }
+            if matches!(
+                apply_after_run(state, &task, &before, retries, now).await,
+                AfterOutcome::Removed
+            ) {
+                due.remove(&id);
+                deleted.push(id);
+                dirty = true;
+            }
+            continue;
+        }
+        retries.clear(&id);
+
+        let interval = Duration::from_secs(task.interval.max(1));
         let next = *due.entry(id).or_insert(now + interval);
-        if !retry && now < next {
+        if !task.retry && now < next {
             continue;
         }
 
-        let Some((before, after)) = run(id, &faker, &name).await else {
+        let Some((before, after)) = run(id, &task.faker, &task.name).await else {
             continue;
         };
 
         due.insert(id, now + interval);
 
-        if should_delete(&after) {
-            delete(state, id).await;
-            due.remove(&id);
-            deleted.push(id);
-            dirty = true;
-            continue;
+        match apply_after_run(state, &task, &after, retries, now).await {
+            AfterOutcome::Removed => {
+                due.remove(&id);
+                deleted.push(id);
+                dirty = true;
+                continue;
+            }
+            AfterOutcome::Failed => {
+                store(state, id, &after).await;
+                dirty |= changed(&before, &after);
+                updated.push(id);
+                continue;
+            }
+            AfterOutcome::None => {}
         }
 
         store(state, id, &after).await;
@@ -72,10 +123,69 @@ async fn tick(state: &AppState, app: &AppHandle, due: &mut HashMap<u32, Instant>
     }
 
     due.retain(|id, _| ids.contains(id));
+    retries.retain(|id| ids.contains(id));
     publish(state, app, dirty, &updated, &deleted).await;
 }
 
-async fn snapshot(state: &AppState) -> Vec<(u32, Arc<RatioFakerHandle>, String, u64, bool)> {
+enum AfterOutcome {
+    None,
+    Removed,
+    Failed,
+}
+
+async fn run_file_delete(
+    state: &AppState,
+    task: &Task,
+    retries: &mut RetryQueue<u32>,
+    now: Instant,
+) -> bool {
+    match handle_file_delete(state, task).await {
+        Ok(()) => {
+            retries.clear(&task.id);
+            true
+        }
+        Err(error) => {
+            let attempt = retries.record(task.id, now);
+            log_file_delete_error(attempt, task.id, &error);
+            false
+        }
+    }
+}
+
+async fn apply_after_run(
+    state: &AppState,
+    task: &Task,
+    after: &FakerStats,
+    retries: &mut RetryQueue<u32>,
+    now: Instant,
+) -> AfterOutcome {
+    if after.stop_condition_met && after.delete_torrent_file {
+        return if run_file_delete(state, task, retries, now).await {
+            AfterOutcome::Removed
+        } else {
+            AfterOutcome::Failed
+        };
+    }
+    if should_delete(after) {
+        delete(state, task.id).await;
+        return AfterOutcome::Removed;
+    }
+    AfterOutcome::None
+}
+
+async fn handle_file_delete(state: &AppState, task: &Task) -> Result<(), String> {
+    if !task.watch_folder {
+        delete(state, task.id).await;
+        return Ok(());
+    }
+    let guard = state.watch.read().await;
+    rustatio_watch::delete_tracked_file(guard.as_ref(), &task.info_hash).await?;
+    drop(guard);
+    delete(state, task.id).await;
+    Ok(())
+}
+
+async fn snapshot(state: &AppState) -> Vec<Task> {
     let fakers = state.fakers.read().await;
     fakers
         .iter()
@@ -88,7 +198,18 @@ async fn snapshot(state: &AppState) -> Vec<(u32, Arc<RatioFakerHandle>, String, 
             let retry = instance
                 .faker
                 .with_stats(|stats| tracker_retryable(stats.state, stats.tracker_error.as_deref()));
-            (*id, Arc::clone(&instance.faker), name, instance.config.update_interval_seconds, retry)
+            Task {
+                id: *id,
+                faker: Arc::clone(&instance.faker),
+                name,
+                interval: instance.config.update_interval_seconds,
+                retry,
+                info_hash: instance.summary.info_hash,
+                watch_folder: matches!(
+                    instance.source,
+                    rustatio_watch::InstanceSource::WatchFolder
+                ),
+            }
         })
         .collect()
 }
@@ -198,7 +319,150 @@ async fn publish(state: &AppState, app: &AppHandle, dirty: bool, updated: &[u32]
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustatio_core::{RatioFaker, TRACKER_UNAVAILABLE};
+    use crate::state::FakerInstance;
+    use rustatio_core::{FakerConfig, RatioFaker, TorrentInfo, TRACKER_UNAVAILABLE};
+    use rustatio_watch::InstanceSource;
+
+    fn app_state() -> AppState {
+        crate::state::test_app_state()
+    }
+
+    async fn insert_instance(
+        state: &AppState,
+        id: u32,
+        source: InstanceSource,
+    ) -> Result<Task, String> {
+        let info = TorrentInfo {
+            info_hash: [5u8; 20],
+            announce: "https://tracker.test/announce".to_string(),
+            announce_list: None,
+            name: "delete-file".to_string(),
+            total_size: 1024,
+            piece_length: 256,
+            num_pieces: 4,
+            creation_date: None,
+            comment: None,
+            created_by: None,
+            is_single_file: true,
+            file_count: 1,
+            files: Vec::new(),
+        };
+        let summary = info.summary();
+        let torrent = Arc::new(info);
+        let workflow = serde_json::from_value(serde_json::json!({
+            "name": "Remove file",
+            "blocks": [{"kind": "update", "next": 1}, {"kind": "delete_file"}]
+        }))
+        .map_err(|error| error.to_string())?;
+        let config = FakerConfig { workflow: Some(Arc::new(workflow)), ..FakerConfig::default() };
+        let faker = RatioFaker::new(Arc::clone(&torrent), config.clone(), None)
+            .map_err(|error| error.to_string())?;
+        let faker = Arc::new(RatioFakerHandle::new(faker));
+        state.fakers.write().await.insert(
+            id,
+            FakerInstance {
+                faker: Arc::clone(&faker),
+                torrent,
+                summary: Arc::new(summary),
+                config,
+                cumulative_uploaded: 0,
+                cumulative_downloaded: 0,
+                tags: Vec::new(),
+                created_at: 0,
+                source,
+            },
+        );
+        Ok(Task {
+            id,
+            faker,
+            name: "delete-file".to_string(),
+            interval: 5,
+            retry: false,
+            info_hash: [5u8; 20],
+            watch_folder: matches!(source, InstanceSource::WatchFolder),
+        })
+    }
+
+    fn delete_stats(task: &Task, delete_file: bool) -> FakerStats {
+        let mut stats = task.faker.stats_snapshot();
+        stats.stop_condition_met = true;
+        stats.delete_torrent_file = delete_file;
+        stats.post_stop_action = PostStopAction::DeleteInstance;
+        stats
+    }
+
+    #[tokio::test]
+    async fn delete_file_waits_for_watch_service_and_index() -> Result<(), String> {
+        let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let state = app_state();
+        let task = insert_instance(&state, 2, InstanceSource::WatchFolder).await?;
+        let error = handle_file_delete(&state, &task).await.err();
+        assert!(
+            matches!(error.as_deref(), Some(message) if message.contains("watch service unavailable"))
+        );
+        assert!(state.fakers.read().await.contains_key(&2));
+
+        let watch = crate::watch::build_watch_service(
+            state.clone(),
+            Arc::clone(&state.default_config),
+            Some(crate::persistence::WatchSettings {
+                watch_dir: Some(temp.path().to_string_lossy().to_string()),
+                ..crate::persistence::WatchSettings::default()
+            }),
+        );
+        *state.watch.write().await = Some(watch);
+        assert!(
+            matches!(handle_file_delete(&state, &task).await, Err(message) if message.contains("index unavailable"))
+        );
+        assert!(state.fakers.read().await.contains_key(&2));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn post_workflow_delete_file_uses_watch_path_and_retries() -> Result<(), String> {
+        let now = Instant::now();
+        let state = app_state();
+        let task = insert_instance(&state, 3, InstanceSource::WatchFolder).await?;
+        let after = delete_stats(&task, true);
+        let mut retries = RetryQueue::default();
+        assert!(matches!(
+            apply_after_run(&state, &task, &after, &mut retries, now).await,
+            AfterOutcome::Failed
+        ));
+        assert!(state.fakers.read().await.contains_key(&3));
+        assert!(retries.waiting(&3, now));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn post_workflow_delete_removes_watch_folder_instance() -> Result<(), String> {
+        let now = Instant::now();
+        let state = app_state();
+        let task = insert_instance(&state, 4, InstanceSource::WatchFolder).await?;
+        let after = delete_stats(&task, false);
+        let mut retries = RetryQueue::default();
+        assert!(matches!(
+            apply_after_run(&state, &task, &after, &mut retries, now).await,
+            AfterOutcome::Removed
+        ));
+        assert!(!state.fakers.read().await.contains_key(&4));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn post_workflow_delete_file_removes_manual_instance() -> Result<(), String> {
+        let now = Instant::now();
+        let state = app_state();
+        let task = insert_instance(&state, 5, InstanceSource::Manual).await?;
+        let after = delete_stats(&task, true);
+        let mut retries = RetryQueue::default();
+        assert!(matches!(
+            apply_after_run(&state, &task, &after, &mut retries, now).await,
+            AfterOutcome::Removed
+        ));
+        assert!(!state.fakers.read().await.contains_key(&5));
+        Ok(())
+    }
 
     #[test]
     fn only_running_or_due_tracker_retries_are_updated() {

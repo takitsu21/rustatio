@@ -9,7 +9,9 @@ const presetModules = import.meta.glob('./*.json', { eager: true });
 // Convert to array and sort (recommended first, then alphabetically)
 export const builtInPresets = Object.values(presetModules)
   .map(module => module.default)
-  .map(normalizePreset)
+  .map(preset =>
+    normalizePreset({ ...preset, settings: { postStopAction: 'stop_seeding', ...preset.settings } })
+  )
   .sort((a, b) => {
     // Recommended presets first
     if (a.recommended && !b.recommended) return -1;

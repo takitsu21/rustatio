@@ -1,5 +1,5 @@
 use crate::persistence::WatchSettings;
-use crate::state::{state_label, AppState, FakerInstance};
+use crate::state::{AppState, FakerInstance};
 use rustatio_core::FakerConfig;
 use rustatio_watch::{
     EngineConfig, InstanceSource, InstanceState, NewInstance, WatchEngine, WatchService,
@@ -28,7 +28,7 @@ impl WatchEngine for DesktopWatchEngine {
         fakers
             .iter()
             .map(|(id, instance)| {
-                let state = instance.faker.with_stats(state_label);
+                let state = instance.faker.with_stats(InstanceState::label);
                 InstanceState {
                     id: id.to_string(),
                     info_hash: instance.summary.info_hash,
@@ -117,8 +117,8 @@ impl WatchEngine for DesktopWatchEngine {
     }
 
     async fn default_config(&self) -> Option<FakerConfig> {
-        let config = self.default_config.read().await;
-        config.clone()
+        let config = self.default_config.read().await.clone();
+        self.state.workflows.read().await.defaults(config)
     }
 
     fn next_instance_id(&self) -> String {

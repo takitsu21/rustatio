@@ -50,6 +50,8 @@ const DEFAULT_PRESET_COMPLETION_PERCENT: f64 = 100.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FakerConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<Arc<crate::workflow::Workflow>>,
     /// Upload rate in KB/s
     pub upload_rate: f64,
 
@@ -156,6 +158,8 @@ pub struct FakerConfig {
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
 pub struct PresetSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<crate::workflow::Workflow>,
     pub upload_rate: Option<f64>,
     pub download_rate: Option<f64>,
     pub port: Option<u16>,
@@ -171,8 +175,10 @@ pub struct PresetSettings {
     pub stop_at_ratio_enabled: Option<bool>,
     pub stop_at_ratio: Option<f64>,
     pub stop_at_uploaded_enabled: Option<bool>,
+    #[serde(alias = "stopAtUploadedGB")]
     pub stop_at_uploaded_gb: Option<f64>,
     pub stop_at_downloaded_enabled: Option<bool>,
+    #[serde(alias = "stopAtDownloadedGB")]
     pub stop_at_downloaded_gb: Option<f64>,
     pub stop_at_seed_time_enabled: Option<bool>,
     pub stop_at_seed_time_hours: Option<f64>,
@@ -226,6 +232,7 @@ impl From<PresetSettings> for FakerConfig {
                 .random_ratio_range_percent
                 .unwrap_or(default.random_ratio_range_percent),
             stop_at_ratio,
+            workflow: p.workflow.map(Arc::new),
             stop_at_uploaded,
             stop_at_downloaded,
             stop_at_seed_time,
@@ -292,6 +299,7 @@ impl Default for FakerConfig {
             randomize_ratio: false,
             random_ratio_range_percent: DEFAULT_RANDOM_RATIO_RANGE_PERCENT,
             stop_at_ratio: None,
+            workflow: None,
             effective_stop_at_ratio: None,
             stop_at_uploaded: None,
             stop_at_downloaded: None,
@@ -427,6 +435,9 @@ pub struct FakerStats {
     pub stop_condition_met: bool,
     #[serde(default)]
     pub post_stop_action: PostStopAction,
+    /// Workflow requested deleting the instance's watch-folder torrent file.
+    #[serde(default)]
+    pub delete_torrent_file: bool,
 
     // === INTERNAL ===
     #[serde(skip)]
@@ -483,12 +494,14 @@ impl FakerStats {
             announce_count: 0,
             stop_condition_met: false,
             post_stop_action: config.post_stop_action,
+            delete_torrent_file: false,
         }
     }
 
     /// Build a stats snapshot with torrent completion derived from config.
     pub fn from_config_for_torrent(config: &FakerConfig, total_size: u64) -> Self {
         let mut stats = Self::from_config(config);
+        stats.ratio = if total_size == 0 { 0.0 } else { stats.uploaded as f64 / total_size as f64 };
         stats.set_completion(total_size, config.completion_percent);
         stats
     }
@@ -536,6 +549,7 @@ pub const fn apply_runtime_stats(config: &mut FakerConfig, stats: &FakerStats) {
 }
 
 pub struct RatioFaker {
+    workflow_revision: u64,
     torrent: Arc<TorrentInfo>,
     config: FakerConfig,
     tracker_client: Arc<TrackerClient>,
@@ -570,7 +584,7 @@ struct TickPlan {
     completed: Option<AnnouncePlan>,
     scrape: Option<ScrapePlan>,
     announce: Option<AnnouncePlan>,
-    stop: bool,
+    stop: Option<u64>,
 }
 
 struct TickInputs {
@@ -787,6 +801,7 @@ impl RatioFaker {
         let stats = FakerStats::from_config_for_torrent(&config, torrent.total_size);
 
         Ok(Self {
+            workflow_revision: 0,
             torrent,
             config,
             tracker_client: Arc::new(tracker_client),
@@ -856,6 +871,7 @@ impl RatioFaker {
         self.stats.next_announce = None;
         self.stats.announce_count = 0;
         self.stats.stop_condition_met = false;
+        self.stats.delete_torrent_file = false;
         self.stats.is_idling = false;
         self.stats.idling_reason = None;
         self.stats.tracker_error = None;
@@ -873,7 +889,12 @@ impl RatioFaker {
     pub fn restore_runtime(&mut self, mut stats: FakerStats) {
         let now = Instant::now();
 
-        stats.post_stop_action = self.config.post_stop_action;
+        if self.config.workflow.is_none() {
+            stats.post_stop_action = self.config.post_stop_action;
+            stats.delete_torrent_file = false;
+        } else if stats.stop_condition_met && stats.is_idling {
+            stats.post_stop_action = PostStopAction::Idle;
+        }
         stats.last_announce = None;
         stats.next_announce = None;
 
@@ -1018,7 +1039,7 @@ impl RatioFaker {
 
     async fn apply_post_stop_action(&mut self) -> Result<()> {
         self.stats.stop_condition_met = true;
-        match self.config.post_stop_action {
+        match self.stats.post_stop_action {
             PostStopAction::Idle => {
                 log_info!("Stop condition met, idling (post_stop_action=idle)");
                 self.mark_idle();
@@ -1048,7 +1069,12 @@ impl RatioFaker {
         } else {
             None
         };
-        TickPlan { completed, scrape, announce, stop: outcome.stop }
+        TickPlan {
+            completed,
+            scrape,
+            announce,
+            stop: outcome.stop.then_some(self.workflow_revision),
+        }
     }
 
     async fn run_tick(&mut self, now: Instant, include_periodic_announce: bool) -> Result<()> {
@@ -1070,7 +1096,7 @@ impl RatioFaker {
             self.apply_periodic_announce_result(result);
         }
 
-        if stop {
+        if stop.is_some() {
             self.apply_post_stop_action().await?;
         }
 
@@ -1100,7 +1126,8 @@ impl RatioFaker {
             };
         }
 
-        if self.check_stop_conditions(&self.stats) {
+        let decision = self.decide();
+        if decision.action.is_some() {
             self.stats.current_upload_rate = 0.0;
             self.stats.current_download_rate = 0.0;
             return UpdateOutcome {
@@ -1116,11 +1143,15 @@ impl RatioFaker {
         let (upload_rate, download_rate) =
             self.apply_randomized_rates(base_upload_rate, base_download_rate, inputs.left);
         let (mut upload_rate, mut download_rate, is_idling, idling_reason) =
-            Self::apply_idling_rules(&inputs, upload_rate, download_rate);
+            Self::apply_idling_rules(
+                &inputs,
+                decision.upload.unwrap_or(upload_rate),
+                if inputs.left == 0 { 0.0 } else { decision.download.unwrap_or(download_rate) },
+            );
 
         // Preserve idling state if stop condition was met with post_stop_action=Idle
         let (is_idling, idling_reason) = if self.stats.stop_condition_met
-            && self.config.post_stop_action == PostStopAction::Idle
+            && self.stats.post_stop_action == PostStopAction::Idle
         {
             upload_rate = 0.0;
             download_rate = 0.0;
@@ -1141,7 +1172,8 @@ impl RatioFaker {
 
         Self::apply_derived_updates(&mut self.stats, now, &inputs);
 
-        self.compute_tick_outcome(&self.stats, now, &inputs, completed)
+        let stop = self.decide().action.is_some();
+        self.compute_tick_outcome(now, &inputs, completed, stop)
     }
 
     fn build_tick_inputs(&self, elapsed: Duration) -> TickInputs {
@@ -1280,17 +1312,16 @@ impl RatioFaker {
 
     fn compute_tick_outcome(
         &self,
-        stats: &FakerStats,
         now: Instant,
         inputs: &TickInputs,
         completed: bool,
+        stop: bool,
     ) -> UpdateOutcome {
-        let stop = self.check_stop_conditions(stats);
-
         let scrape_due = self.scrape_supported
             && now.duration_since(self.last_scrape).as_secs() >= inputs.config.scrape_interval;
 
-        let announce_due = stats.next_announce.is_some_and(|next_announce| now >= next_announce);
+        let announce_due =
+            self.stats.next_announce.is_some_and(|next_announce| now >= next_announce);
 
         UpdateOutcome { completed, stop, scrape_due, announce_due }
     }
@@ -1435,11 +1466,19 @@ impl RatioFaker {
         // Recompute left/torrent_completion from the new completion_percent.
         // This ensures that changing completion_percent in the UI takes effect
         // without having to recreate the faker.
-        self.stats.set_completion(self.torrent.total_size, config.completion_percent);
+        if self.config.completion_percent != config.completion_percent {
+            self.stats.set_completion(self.torrent.total_size, config.completion_percent);
+        }
 
         Self::resolve_stop_ratio(&mut config);
         self.stats.effective_stop_at_ratio = config.stop_at_ratio;
 
+        if self.config.workflow != config.workflow {
+            self.workflow_revision = self.workflow_revision.wrapping_add(1);
+            self.stats.post_stop_action = config.post_stop_action;
+            self.stats.stop_condition_met = false;
+            self.stats.delete_torrent_file = false;
+        }
         self.config = config;
         Ok(())
     }
@@ -1618,7 +1657,25 @@ impl RatioFaker {
         }
     }
 
-    /// Get current timestamp in milliseconds (cross-platform)
+    fn decide(&mut self) -> crate::workflow::Decision {
+        let mut decision = crate::workflow::Decision::default();
+        if self.stats.stop_condition_met {
+            return decision;
+        }
+        if let Some(flow) = &self.config.workflow {
+            decision = flow.evaluate(&self.stats, &self.config);
+        } else if self.check_stop_conditions(&self.stats) {
+            decision.action = Some(self.config.post_stop_action);
+        }
+        if let Some(action) = decision.action {
+            self.stats.post_stop_action = action;
+        }
+        if decision.delete_file {
+            self.stats.delete_torrent_file = true;
+        }
+        decision
+    }
+
     fn check_stop_conditions(&self, stats: &FakerStats) -> bool {
         // Don't re-trigger if already met
         if stats.stop_condition_met {
@@ -1875,29 +1932,24 @@ impl RatioFakerHandle {
         let _ = self.stats_tx.send(guard.stats_snapshot());
     }
 
-    async fn apply_post_stop_action(&self) -> Result<()> {
-        let post_stop_action = {
-            let guard = self.inner.lock().await;
-            guard.config.post_stop_action
-        };
-        match post_stop_action {
+    async fn apply_post_stop_action(&self, revision: u64) -> Result<()> {
+        let mut guard = self.inner.lock().await;
+        if guard.workflow_revision != revision || guard.stats.stop_condition_met {
+            return Ok(());
+        }
+        guard.stats.stop_condition_met = true;
+        match guard.stats.post_stop_action {
             PostStopAction::Idle => {
                 log_info!("Stop condition met, idling (post_stop_action=idle)");
-                let mut guard = self.inner.lock().await;
-                guard.stats.stop_condition_met = true;
                 guard.mark_idle();
             }
             PostStopAction::StopSeeding | PostStopAction::DeleteInstance => {
                 log_info!("Stop condition met, stopping faker");
-                let plan = {
-                    let mut guard = self.inner.lock().await;
-                    guard.stats.stop_condition_met = true;
-                    let plan = guard.begin_stop();
-                    // This stop is final even if shutdown cancels the tracker request.
-                    guard.stats.state = FakerState::Stopped;
-                    self.stats_tx.send_replace(guard.stats_snapshot());
-                    plan
-                };
+                let plan = guard.begin_stop();
+                // This stop is final even if shutdown cancels the tracker request.
+                guard.stats.state = FakerState::Stopped;
+                self.stats_tx.send_replace(guard.stats_snapshot());
+                drop(guard);
                 if let Some(plan) = plan {
                     match plan.execute().await {
                         Ok(_) => self.inner.lock().await.stats.announce_count += 1,
@@ -1934,8 +1986,8 @@ impl RatioFakerHandle {
             guard.apply_periodic_announce_result(result);
         }
 
-        if stop {
-            self.apply_post_stop_action().await?;
+        if let Some(revision) = stop {
+            self.apply_post_stop_action(revision).await?;
         }
 
         let guard = self.inner.lock().await;
@@ -2073,7 +2125,7 @@ mod tests {
         faker.stats.state = FakerState::Running;
         let handle = RatioFakerHandle::new(faker);
         tokio::select! {
-            result = handle.apply_post_stop_action() => return Err(format!("unexpected completion: {result:?}").into()),
+            result = handle.apply_post_stop_action(0) => return Err(format!("unexpected completion: {result:?}").into()),
             connection = tokio::time::timeout(Duration::from_secs(3), listener.accept()) => { connection??; }
         }
         assert!(matches!(handle.stats_snapshot().state, FakerState::Stopped));
@@ -2295,6 +2347,290 @@ mod tests {
         assert_eq!(faker.stats.downloaded, downloaded_before);
         assert_eq!(faker.stats.current_upload_rate, 0.0);
         assert_eq!(faker.stats.current_download_rate, 0.0);
+    }
+
+    fn workflow_config(
+        workflow: serde_json::Value,
+        base: FakerConfig,
+    ) -> std::result::Result<FakerConfig, serde_json::Error> {
+        Ok(FakerConfig { workflow: Some(Arc::new(serde_json::from_value(workflow)?)), ..base })
+    }
+
+    fn running_faker(
+        hash: [u8; 20],
+        workflow: serde_json::Value,
+        base: FakerConfig,
+    ) -> std::result::Result<(RatioFaker, Instant), Box<dyn std::error::Error>> {
+        let config = workflow_config(workflow, base)?;
+        let mut faker = RatioFaker::new(torrent(hash), config, None)?;
+        faker.stats.state = FakerState::Running;
+        let now = faker.last_update;
+        Ok((faker, now))
+    }
+
+    #[test]
+    fn restored_ratio_uses_torrent_size() {
+        let config = FakerConfig {
+            initial_uploaded: 2048,
+            initial_downloaded: 1024,
+            ..FakerConfig::default()
+        };
+        let stats = FakerStats::from_config_for_torrent(&config, 10240);
+        assert!((stats.ratio - 0.2).abs() < f64::EPSILON);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn replacing_workflow_invalidates_planned_deletion(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let (mut faker, now) = running_faker(
+            [9; 20],
+            serde_json::json!({
+                "name":"Remove","blocks":[{"kind":"update","next":1},{"kind":"delete_file"}]
+            }),
+            FakerConfig::default(),
+        )?;
+        let plan = faker.plan_tick(now + Duration::from_secs(1), false);
+        let revision = plan.stop.ok_or("expected deletion")?;
+        faker.update_config(FakerConfig::default(), None)?;
+        assert!(!faker.stats.delete_torrent_file);
+        assert_ne!(faker.stats.post_stop_action, PostStopAction::DeleteInstance);
+        let handle = RatioFakerHandle::new(faker);
+        handle.apply_post_stop_action(revision).await?;
+        assert!(!handle.inner.lock().await.stats.stop_condition_met);
+        Ok(())
+    }
+
+    #[test]
+    fn workflow_reapply_preserves_progress() -> std::result::Result<(), Box<dyn std::error::Error>>
+    {
+        let mut config = workflow_config(
+            serde_json::json!({"name":"Stop","blocks":[{"kind":"update","next":1},{"kind":"stop"}]}),
+            FakerConfig { completion_percent: 20.0, ..FakerConfig::default() },
+        )?;
+        let mut faker = RatioFaker::new(torrent([11; 20]), config.clone(), None)?;
+        faker.stats.set_completion(faker.torrent.total_size, 65.0);
+        let left = faker.stats.left;
+        faker.update_config(config.clone(), None)?;
+        assert_eq!(faker.stats.left, left);
+        config.completion_percent = 100.0;
+        faker.update_config(config, None)?;
+        assert_eq!(faker.stats.left, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn workflow_overrides_simple_rules_and_stops_on_crossing(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let (mut faker, now) = running_faker(
+            [11; 20],
+            serde_json::json!({
+                "name":"Rate until goal",
+                "blocks":[
+                    {"kind":"update","next":1},
+                    {"kind":"condition","metric":"ratio","op":">=","value":2,"next":2,"otherwise":3},
+                    {"kind":"stop"},
+                    {"kind":"upload","value":1}
+                ]
+            }),
+            FakerConfig {
+                stop_at_ratio: Some(0.1),
+                initial_uploaded: 1024,
+                initial_downloaded: 1024,
+                completion_percent: 100.0,
+                post_stop_action: PostStopAction::DeleteInstance,
+                ..FakerConfig::default()
+            },
+        )?;
+        assert!(!faker.tick(now + Duration::from_millis(500)).stop);
+        assert_eq!(faker.stats.uploaded, 1536);
+        assert!(faker.tick(now + Duration::from_secs(1)).stop);
+        assert_eq!(faker.stats.uploaded, 2048);
+        assert_eq!(faker.stats.post_stop_action, PostStopAction::StopSeeding);
+        Ok(())
+    }
+
+    #[test]
+    fn workflow_download_and_upload_override_tick_rates(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let (mut faker, now) = running_faker(
+            [11; 20],
+            serde_json::json!({
+                "name": "Rates",
+                "blocks": [
+                    {"kind": "update", "next": 1},
+                    {"kind": "download", "value": 4, "next": 2},
+                    {"kind": "upload", "value": 2, "next": 3},
+                    {"kind": "condition", "metric": "completion", "op": ">=", "value": 200, "next": 4},
+                    {"kind": "stop"}
+                ]
+            }),
+            FakerConfig {
+                upload_rate: 50.0,
+                download_rate: 100.0,
+                completion_percent: 0.0,
+                ..FakerConfig::default()
+            },
+        )?;
+        let outcome = faker.tick(now + Duration::from_secs(1));
+        assert!(!outcome.stop);
+        assert_eq!(faker.stats.current_upload_rate, 2.0);
+        assert_eq!(faker.stats.current_download_rate, 4.0);
+        assert_eq!(faker.stats.uploaded, 2048);
+        assert_eq!(faker.stats.downloaded, 1024);
+        assert_eq!(faker.stats.left, 0);
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn workflow_idle_action_preserves_connection_without_transfer(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let (mut faker, now) = running_faker(
+            [11; 20],
+            serde_json::json!({
+                "name": "Idle at ratio",
+                "blocks": [
+                    {"kind": "update", "next": 1},
+                    {"kind": "condition", "metric": "ratio", "op": ">=", "value": 2, "next": 2, "otherwise": 3},
+                    {"kind": "idle"},
+                    {"kind": "upload", "value": 1}
+                ]
+            }),
+            FakerConfig {
+                initial_uploaded: 1024,
+                initial_downloaded: 1024,
+                completion_percent: 100.0,
+                ..FakerConfig::default()
+            },
+        )?;
+        let outcome = faker.tick(now + Duration::from_secs(1));
+        assert!(outcome.stop);
+        assert_eq!(faker.stats.post_stop_action, PostStopAction::Idle);
+        assert_eq!(faker.stats.uploaded, 2048);
+        faker.apply_post_stop_action().await?;
+        assert!(faker.stats.stop_condition_met);
+        assert!(faker.stats.is_idling);
+        assert_eq!(faker.stats.idling_reason.as_deref(), Some("stop_condition_met"));
+        let outcome = faker.tick(now + Duration::from_secs(2));
+        assert!(!outcome.stop);
+        assert_eq!(faker.stats.uploaded, 2048);
+        assert_eq!(faker.stats.current_upload_rate, 0.0);
+        assert_eq!(faker.stats.current_download_rate, 0.0);
+        assert!(faker.stats.is_idling);
+        Ok(())
+    }
+
+    #[test]
+    fn workflow_conditions_cross_on_uploaded() -> std::result::Result<(), Box<dyn std::error::Error>>
+    {
+        let gib = 1_073_741_824_u64;
+        let (mut faker, now) = running_faker(
+            [11; 20],
+            serde_json::json!({
+                "name": "Uploaded",
+                "blocks": [
+                    {"kind": "update", "next": 1},
+                    {"kind": "condition", "metric": "uploaded", "op": ">=", "value": 2, "next": 2, "otherwise": 3},
+                    {"kind": "delete"},
+                    {"kind": "upload", "value": 1}
+                ]
+            }),
+            FakerConfig {
+                initial_uploaded: 2 * gib - 512,
+                initial_downloaded: 1024,
+                completion_percent: 100.0,
+                ..FakerConfig::default()
+            },
+        )?;
+        let outcome = faker.tick(now + Duration::from_millis(500));
+        assert!(outcome.stop);
+        assert_eq!(faker.stats.uploaded, 2 * gib);
+        assert_eq!(faker.stats.post_stop_action, PostStopAction::DeleteInstance);
+        Ok(())
+    }
+
+    #[test]
+    fn workflow_conditions_cross_on_elapsed_time(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let (mut faker, now) = running_faker(
+            [12; 20],
+            serde_json::json!({
+                "name": "Hours",
+                "blocks": [
+                    {"kind": "update", "next": 1},
+                    {"kind": "condition", "metric": "hours", "op": ">=", "value": 2, "next": 2, "otherwise": 3},
+                    {"kind": "stop"},
+                    {"kind": "upload", "value": 1}
+                ]
+            }),
+            FakerConfig {
+                initial_uploaded: 1024,
+                initial_downloaded: 1024,
+                completion_percent: 100.0,
+                ..FakerConfig::default()
+            },
+        )?;
+        faker.start_time = now.checked_sub(Duration::from_secs(7199)).unwrap_or(now);
+        let outcome = faker.tick(now + Duration::from_secs(1));
+        assert!(outcome.stop);
+        assert_eq!(faker.stats.elapsed_time.as_secs(), 7200);
+        assert_eq!(faker.stats.uploaded, 2048);
+        assert_eq!(faker.stats.post_stop_action, PostStopAction::StopSeeding);
+        Ok(())
+    }
+
+    #[test]
+    fn workflow_delete_file_sets_action_and_flag(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let (mut faker, now) = running_faker(
+            [24; 20],
+            serde_json::json!({
+                "name": "Remove file",
+                "blocks": [
+                    {"kind": "update", "next": 1},
+                    {"kind": "condition", "metric": "ratio", "op": ">=", "value": 2, "next": 2},
+                    {"kind": "delete_file"}
+                ]
+            }),
+            FakerConfig {
+                initial_uploaded: 1024,
+                initial_downloaded: 1024,
+                completion_percent: 100.0,
+                ..FakerConfig::default()
+            },
+        )?;
+        let outcome = faker.tick(now + Duration::from_millis(500));
+        assert!(outcome.stop);
+        assert!(faker.stats.delete_torrent_file);
+        assert_eq!(faker.stats.post_stop_action, PostStopAction::DeleteInstance);
+        Ok(())
+    }
+
+    #[test]
+    fn workflow_change_clears_pending_file_delete(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let config = workflow_config(
+            serde_json::json!({
+                "name": "Remove file",
+                "blocks": [{"kind": "update", "next": 1}, {"kind": "delete_file"}]
+            }),
+            FakerConfig::default(),
+        )?;
+        let mut faker = RatioFaker::new(torrent([25u8; 20]), config.clone(), None)?;
+        faker.stats.state = FakerState::Running;
+        faker.tick(faker.last_update);
+        assert!(faker.stats.delete_torrent_file);
+        let next = workflow_config(
+            serde_json::json!({
+                "name": "Idle",
+                "blocks": [{"kind": "update", "next": 1}, {"kind": "idle"}]
+            }),
+            config,
+        )?;
+        faker.update_config(next, None)?;
+        assert!(!faker.stats.delete_torrent_file);
+        Ok(())
     }
 
     #[test]

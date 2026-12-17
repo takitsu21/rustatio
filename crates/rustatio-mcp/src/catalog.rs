@@ -22,6 +22,7 @@ pub enum InputKind {
     Preset,
     DeletePreset,
     SetDefaultPreset,
+    Workflows,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -33,6 +34,18 @@ pub struct ToolSpec {
 }
 
 pub const TOOLS: &[ToolSpec] = &[
+    ToolSpec {
+        name: "list_workflows",
+        description: "Get saved workflows, default and revision. Apply a copy via update_instances settings.workflow.",
+        read_only: true,
+        input: InputKind::None,
+    },
+    ToolSpec {
+        name: "save_workflows",
+        description: "Replace the saved workflow library using the latest list_workflows revision. Include all retained items and default (null to clear). Existing instance copies are independent.",
+        read_only: false,
+        input: InputKind::Workflows,
+    },
     ToolSpec {
         name: "list_instances",
         description: "List Rustatio instances with compact status. Supports state, name, and tag filters plus pagination.",
@@ -233,6 +246,7 @@ pub fn tool_schema(name: &str) -> Value {
 pub fn input_schema(kind: InputKind) -> Value {
     match kind {
         InputKind::None => json!({"type": "object", "properties": {}}),
+        InputKind::Workflows => schema::<inputs::WorkflowsInput>(),
         InputKind::ListInstances => schema::<inputs::ListInstancesInput>(),
         InputKind::GetInstance => schema::<inputs::GetInstanceInput>(),
         InputKind::AddTorrent => schema::<inputs::AddTorrentInput>(),
@@ -266,7 +280,7 @@ mod tests {
         names.dedup();
 
         assert_eq!(names.len(), TOOLS.len());
-        assert_eq!(TOOLS.len(), 30);
+        assert_eq!(TOOLS.len(), 32);
         assert!(TOOLS.iter().all(|tool| !tool.description.is_empty()));
     }
 

@@ -70,6 +70,13 @@ pub struct InstancePatch {
     pub target_download_rate: Option<Option<f64>>,
     pub progressive_duration: Option<u64>,
     pub post_stop_action: Option<PostStopAction>,
+    /// Apply a workflow copy. Null restores legacy stop conditions; clear `stop_at_*` too for no automation.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub workflow: Option<Option<crate::workflow::Workflow>>,
     /// Replacement tag list. `None` leaves tags unchanged; `Some([])` clears them.
     pub tags: Option<Vec<String>>,
 }
@@ -159,6 +166,9 @@ impl InstancePatch {
         }
         if let Some(value) = self.post_stop_action {
             config.post_stop_action = value;
+        }
+        if let Some(value) = &self.workflow {
+            config.workflow = value.clone().map(std::sync::Arc::new);
         }
 
         if self.stop_at_ratio.is_some()
@@ -267,6 +277,28 @@ where
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn workflow_patch_replaces_preserves_and_clears() -> Result<(), Box<dyn std::error::Error>> {
+        let mut config = FakerConfig::default();
+        let patch: InstancePatch = serde_json::from_value(json!({"workflow":{
+            "name":"Pause", "blocks":[{"kind":"update","next":1},{"kind":"idle"}]
+        }}))?;
+        assert!(patch.has_config_changes());
+        patch.apply(&mut config)?;
+        InstancePatch::default().apply(&mut config)?;
+        assert!(config.workflow.is_some());
+        assert!(matches!(
+            serde_json::from_value::<InstancePatch>(json!({"workflow":{
+                "name":"Loop", "blocks":[{"kind":"update","next":0},{"kind":"idle"}]
+            }})),
+            Err(serde_json::Error { .. })
+        ));
+        let clear: InstancePatch = serde_json::from_value(json!({"workflow": null}))?;
+        clear.apply(&mut config)?;
+        assert!(config.workflow.is_none());
+        Ok(())
+    }
 
     #[test]
     fn empty_patch_keeps_config_unchanged() {

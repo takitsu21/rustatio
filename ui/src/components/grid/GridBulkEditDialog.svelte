@@ -19,6 +19,7 @@
     applyPresetToBulkState,
     buildBulkUpdateEntries,
     createBulkEditState,
+    mapServerInstance,
     mergeBulkSectionsIntoInstance,
   } from '$lib/grid/gridBulkEdit.js';
   import { buildFakerConfig } from '$lib/core/fakerConfig.js';
@@ -27,7 +28,6 @@
   let {
     isOpen = $bindable(false),
     selectedIds = [],
-    selectedSummaries = [],
     fallbackInstances = [],
     clients = [],
     clientVersions = {},
@@ -122,135 +122,6 @@
     saveError = '';
   }
 
-  function mapServerInstance(serverInst) {
-    const config = serverInst.config || serverInst;
-    return {
-      id: String(serverInst.id),
-      torrent: serverInst.torrent || null,
-      selectedClient: config.client_type,
-      selectedClientVersion: config.client_version,
-      uploadRate: config.upload_rate,
-      downloadRate: config.download_rate,
-      port: config.port,
-      vpnPortSync: config.vpn_port_sync || false,
-      completionPercent: config.completion_percent,
-      initialUploaded: Math.round((config.initial_uploaded || 0) / (1024 * 1024)),
-      initialDownloaded: Math.round((config.initial_downloaded || 0) / (1024 * 1024)),
-      effectiveStopAtRatio: config.effective_stop_at_ratio ?? null,
-      randomizeRates: config.randomize_rates,
-      randomRangePercent: config.random_range_percent,
-      updateIntervalSeconds: config.update_interval_seconds ?? 5,
-      scrapeInterval: config.scrape_interval ?? 60,
-      stopAtRatioEnabled: config.stop_at_ratio !== null,
-      stopAtRatio: config.stop_at_ratio || 2.0,
-      randomizeRatio: config.randomize_ratio || false,
-      randomRatioRangePercent: config.random_ratio_range_percent ?? 10,
-      stopAtUploadedEnabled: config.stop_at_uploaded !== null,
-      stopAtUploadedGB: (config.stop_at_uploaded || 0) / (1024 * 1024 * 1024),
-      stopAtDownloadedEnabled: config.stop_at_downloaded !== null,
-      stopAtDownloadedGB: (config.stop_at_downloaded || 0) / (1024 * 1024 * 1024),
-      stopAtSeedTimeEnabled: config.stop_at_seed_time !== null,
-      stopAtSeedTimeHours: (config.stop_at_seed_time || 0) / 3600,
-      idleWhenNoLeechers: config.idle_when_no_leechers || false,
-      idleWhenNoSeeders: config.idle_when_no_seeders || false,
-      postStopAction: config.post_stop_action || 'idle',
-      progressiveRatesEnabled: config.progressive_rates || false,
-      targetUploadRate: config.target_upload_rate || 100,
-      targetDownloadRate: config.target_download_rate || 200,
-      progressiveDurationHours: (config.progressive_duration || 3600) / 3600,
-    };
-  }
-
-  function mapSummaryInstance(summary = {}) {
-    return {
-      id: String(summary.id),
-      torrent: null,
-      selectedClient: 'qbittorrent',
-      selectedClientVersion: clientVersions.qbittorrent?.[0] || '5.3.0',
-      uploadRate: 50,
-      downloadRate: 100,
-      port: 6881,
-      vpnPortSync: false,
-      completionPercent: summary.torrentCompletion ?? 100,
-      initialUploaded: Math.round((summary.uploaded || 0) / (1024 * 1024)),
-      initialDownloaded: Math.round((summary.downloaded || 0) / (1024 * 1024)),
-      effectiveStopAtRatio: null,
-      randomizeRates: true,
-      randomRangePercent: 20,
-      updateIntervalSeconds: 5,
-      scrapeInterval: 60,
-      stopAtRatioEnabled: false,
-      stopAtRatio: 2.0,
-      randomizeRatio: false,
-      randomRatioRangePercent: 10,
-      stopAtUploadedEnabled: false,
-      stopAtUploadedGB: 10,
-      stopAtDownloadedEnabled: false,
-      stopAtDownloadedGB: 10,
-      stopAtSeedTimeEnabled: false,
-      stopAtSeedTimeHours: 24,
-      idleWhenNoLeechers: false,
-      idleWhenNoSeeders: false,
-      postStopAction: 'idle',
-      progressiveRatesEnabled: false,
-      targetUploadRate: 100,
-      targetDownloadRate: 200,
-      progressiveDurationHours: 1,
-    };
-  }
-
-  function mapFallbackInstance(instance) {
-    return {
-      id: String(instance.id),
-      torrent: instance.torrent || null,
-      selectedClient: instance.selectedClient,
-      selectedClientVersion: instance.selectedClientVersion,
-      uploadRate: instance.uploadRate,
-      downloadRate: instance.downloadRate,
-      port: instance.port,
-      vpnPortSync: instance.vpnPortSync ?? false,
-      completionPercent: instance.completionPercent,
-      initialUploaded: instance.initialUploaded,
-      initialDownloaded: instance.initialDownloaded,
-      effectiveStopAtRatio: instance.effectiveStopAtRatio ?? null,
-      randomizeRates: instance.randomizeRates,
-      randomRangePercent: instance.randomRangePercent,
-      updateIntervalSeconds: instance.updateIntervalSeconds,
-      scrapeInterval: instance.scrapeInterval,
-      stopAtRatioEnabled: instance.stopAtRatioEnabled,
-      stopAtRatio: instance.stopAtRatio,
-      randomizeRatio: instance.randomizeRatio,
-      randomRatioRangePercent: instance.randomRatioRangePercent,
-      stopAtUploadedEnabled: instance.stopAtUploadedEnabled,
-      stopAtUploadedGB: instance.stopAtUploadedGB,
-      stopAtDownloadedEnabled: instance.stopAtDownloadedEnabled,
-      stopAtDownloadedGB: instance.stopAtDownloadedGB,
-      stopAtSeedTimeEnabled: instance.stopAtSeedTimeEnabled,
-      stopAtSeedTimeHours: instance.stopAtSeedTimeHours,
-      idleWhenNoLeechers: instance.idleWhenNoLeechers,
-      idleWhenNoSeeders: instance.idleWhenNoSeeders,
-      postStopAction: instance.postStopAction,
-      progressiveRatesEnabled: instance.progressiveRatesEnabled,
-      targetUploadRate: instance.targetUploadRate,
-      targetDownloadRate: instance.targetDownloadRate,
-      progressiveDurationHours: instance.progressiveDurationHours,
-    };
-  }
-
-  function resolveHydratedInstance(id, byId) {
-    const serverInst = byId.get(String(id));
-    if (serverInst) {
-      return mapServerInstance(serverInst);
-    }
-
-    const fallbackInst = fallbackInstances.find(item => String(item.id) === String(id));
-    if (fallbackInst) {
-      return mapFallbackInstance(fallbackInst);
-    }
-
-    return mapSummaryInstance(selectedSummaries.find(item => String(item.id) === String(id)));
-  }
-
   async function hydrate() {
     if (!isOpen || selectedIds.length === 0) {
       hydratedInstances = [];
@@ -266,14 +137,17 @@
       customPresets = normalizePresets((await api.listCustomPresets()) || []);
       const serverInstances = (await api.listInstances()) || [];
       const byId = new Map(serverInstances.map(inst => [String(inst.id), inst]));
-      hydratedInstances = selectedIds.map(id => resolveHydratedInstance(id, byId));
+      hydratedInstances = selectedIds.map(id => {
+        const backend = byId.get(String(id));
+        if (backend) return mapServerInstance(backend);
+        const fallback = fallbackInstances.find(item => String(item.id) === String(id));
+        if (fallback && 'workflow' in fallback) return fallback;
+        throw new Error(`Could not load configuration for instance ${id}. Try again.`);
+      });
       applyState(createBulkEditState(hydratedInstances));
     } catch (error) {
-      hydratedInstances = selectedIds.map(id => resolveHydratedInstance(id, new Map()));
-      applyState(createBulkEditState(hydratedInstances));
-      if (hydratedInstances.length === 0) {
-        loadError = error.message || 'Failed to load selected instances.';
-      }
+      hydratedInstances = [];
+      loadError = error.message || 'Failed to load selected instances.';
     } finally {
       loading = false;
     }
@@ -404,6 +278,23 @@
           <p class="text-xs text-muted-foreground">
             Presets enable and fill the sections they define. Tags stay in the separate tag action.
           </p>
+          {#if selectedPresetId || sections.automation.apply}
+            <div class="flex items-center gap-2 text-xs">
+              <Checkbox
+                checked={sections.automation.apply}
+                aria-label="Apply preset automation"
+                onchange={checked => setSectionApply('automation', checked)}
+              />
+              <span>
+                Automation:
+                <strong>
+                  {sections.automation.value.workflow
+                    ? sections.automation.value.workflow.name
+                    : 'No automation'}
+                </strong>
+              </span>
+            </div>
+          {/if}
         </div>
 
         <OverrideSection
@@ -635,6 +526,12 @@
           onApplyChange={checked => setSectionApply('stopConditions', checked)}
         >
           <div class="p-4">
+            {#if hydratedInstances.some(instance => instance.workflow) && !sections.automation.apply}
+              <p class="mb-2 text-[0.6875rem] text-muted-foreground">
+                Instances with an existing workflow keep it; these thresholds apply only to
+                instances without one. Peer-idling settings apply to all.
+              </p>
+            {/if}
             <StopConditionSettings
               bind:stopAtRatioEnabled={sections.stopConditions.value.stopAtRatioEnabled}
               bind:stopAtRatio={sections.stopConditions.value.stopAtRatio}

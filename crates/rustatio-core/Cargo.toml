@@ -10,7 +10,7 @@ description = "Core BitTorrent ratio faking library"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-serde = { version = "1.0", features = ["derive"] }
+serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = "1.0"
 serde_bencode = "0.2"
 toml = "1"

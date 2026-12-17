@@ -52,9 +52,6 @@
 
   let clients = $derived(clientInfos.map(c => ({ id: c.id, name: c.name })));
   let clientVersions = $derived(Object.fromEntries(clientInfos.map(c => [c.id, c.versions])));
-  let selectedSummaries = $derived(
-    $filteredGridInstances.filter(instance => $selectedIds.has(instance.id))
-  );
   let forwardedPort = $derived(getForwardedPort(networkStatus));
 
   let activeFiltersCount = $derived(
@@ -308,7 +305,6 @@
 <GridBulkEditDialog
   bind:isOpen={bulkEditDialogOpen}
   selectedIds={[...$selectedIds]}
-  {selectedSummaries}
   fallbackInstances={$instances.filter(instance => $selectedIds.has(instance.id))}
   {clients}
   {clientVersions}

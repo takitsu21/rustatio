@@ -2,6 +2,7 @@
   import Card from '$lib/components/ui/card.svelte';
   import Label from '$lib/components/ui/label.svelte';
   import Input from '$lib/components/ui/input.svelte';
+  import Checkbox from '$lib/components/ui/checkbox.svelte';
   import { cn } from '$lib/core/utils.js';
   import { Settings, ArrowUpDown, Clock, Timer, Upload, Download, RefreshCw } from '@lucide/svelte';
   import ClientIcon from './ClientIcon.svelte';
@@ -37,6 +38,8 @@
     scrapeInterval,
     randomizeRates = $bindable(),
     randomRangePercent = $bindable(),
+    idleWhenNoLeechers,
+    idleWhenNoSeeders,
     progressiveRatesEnabled = $bindable(),
     targetUploadRate = $bindable(),
     targetDownloadRate = $bindable(),
@@ -568,6 +571,23 @@
           for (const [key, value] of Object.entries(updates)) updateValue(key, value);
         }}
       />
+    </div>
+
+    <div class="flex flex-wrap gap-3 text-xs">
+      <Checkbox
+        id="instance-idle-leechers"
+        checked={idleWhenNoLeechers}
+        disabled={isRunning}
+        onchange={checked => onUpdate({ idleWhenNoLeechers: checked })}
+      />
+      <Label for="instance-idle-leechers">Idle when no leechers</Label>
+      <Checkbox
+        id="instance-idle-seeders"
+        checked={idleWhenNoSeeders}
+        disabled={isRunning}
+        onchange={checked => onUpdate({ idleWhenNoSeeders: checked })}
+      />
+      <Label for="instance-idle-seeders">Idle when no seeders</Label>
     </div>
 
     <!-- Progressive Rates -->

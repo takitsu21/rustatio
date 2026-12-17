@@ -236,6 +236,32 @@ impl McpServer {
     }
 
     #[tool(
+        description = rustatio_mcp::tool_description("list_workflows"),
+        annotations(title = "List workflows", read_only_hint = true)
+    )]
+    async fn list_workflows(&self) -> CallToolResult {
+        let library = self.state.app.workflows.read().await;
+        ops::tool_ok(serde_json::json!(&*library))
+    }
+
+    #[tool(description = rustatio_mcp::tool_description("save_workflows"))]
+    async fn save_workflows(
+        &self,
+        Parameters(input): Parameters<rustatio_mcp::WorkflowsInput>,
+    ) -> CallToolResult {
+        if let Some(error) = self.readonly_error() {
+            return error;
+        }
+        ops::tool_result(
+            self.state
+                .app
+                .save_workflows(input.into())
+                .await
+                .map(|()| serde_json::json!({"saved": true})),
+        )
+    }
+
+    #[tool(
         description = rustatio_mcp::tool_description("list_presets"),
         annotations(title = "List presets", read_only_hint = true)
     )]

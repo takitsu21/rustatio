@@ -222,7 +222,7 @@ async fn import_torrent_files(
         }
 
         let preset = config.resolve_for_instance();
-        let faker_config: rustatio_core::FakerConfig = preset.into();
+        let faker_config = state.workflows.read().await.apply(preset.into());
         let torrent_arc = Arc::new(torrent.without_files());
         let summary_arc = Arc::new(torrent_arc.summary());
 
@@ -618,7 +618,18 @@ pub async fn grid_update_config(
     app: AppHandle,
 ) -> Result<GridActionResponse, String> {
     let faker_config: rustatio_core::FakerConfig = config.into();
-    let entries = ids.into_iter().map(|id| (id, faker_config.clone())).collect();
+    let entries: Vec<_> = {
+        let fakers = state.fakers.read().await;
+        ids.into_iter()
+            .map(|id| {
+                let mut entry = faker_config.clone();
+                if let Some(instance) = fakers.get(&id) {
+                    entry.workflow.clone_from(&instance.config.workflow);
+                }
+                (id, entry)
+            })
+            .collect()
+    };
     let response =
         update_grid_configs(entries, &state, &app, "Config updated via grid action").await;
 
@@ -718,33 +729,10 @@ pub async fn list_summaries(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustatio_core::{
-        AppConfig, CatalogService, FakerConfig, PeerListenerStatus, RatioFaker, RatioFakerHandle,
-        TorrentInfo,
-    };
-    use std::collections::HashMap;
-    use std::sync::atomic::AtomicBool;
-    use tokio::sync::RwLock;
+    use rustatio_core::{FakerConfig, RatioFaker, RatioFakerHandle, TorrentInfo};
 
     fn app_state() -> AppState {
-        AppState {
-            fakers: Arc::new(RwLock::new(HashMap::new())),
-            catalog: Arc::new(CatalogService::bundled_only()),
-            next_instance_id: Arc::new(RwLock::new(1)),
-            config: Arc::new(RwLock::new(AppConfig::default())),
-            http_client: Arc::new(RwLock::new(rustatio_core::reqwest::Client::new())),
-            proxy_settings: Arc::new(RwLock::new(None)),
-            watch: Arc::new(RwLock::new(None)),
-            default_config: Arc::new(RwLock::new(None)),
-            default_preset: Arc::new(RwLock::new(None)),
-            custom_presets: Arc::new(RwLock::new(Vec::new())),
-            watch_settings: Arc::new(RwLock::new(None)),
-            mcp_settings: Arc::new(RwLock::new(crate::persistence::McpSettings::default())),
-            should_exit: Arc::new(AtomicBool::new(false)),
-            close_prompt_open: Arc::new(AtomicBool::new(false)),
-            peer_listener: Arc::new(RwLock::new(None)),
-            peer_listener_status: Arc::new(RwLock::new(PeerListenerStatus::default())),
-        }
+        crate::state::test_app_state()
     }
 
     fn torrent() -> TorrentInfo {

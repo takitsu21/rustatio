@@ -1,6 +1,88 @@
-export function normalizePresetSettings(settings = {}) {
+import { convert, validate } from '../core/workflow.js';
+
+export const disabledAutomation = {
+  workflow: null,
+  stopAtRatioEnabled: false,
+  effectiveStopAtRatio: null,
+  stopAtUploadedEnabled: false,
+  stopAtDownloadedEnabled: false,
+  stopAtSeedTimeEnabled: false,
+};
+
+function snapshot(settings) {
+  if (settings.workflow) {
+    const error = validate(settings.workflow);
+    if (error) throw new Error(error);
+    return JSON.parse(JSON.stringify(settings.workflow));
+  }
+  if (
+    settings.stopAtRatioEnabled ||
+    settings.stopAtUploadedEnabled ||
+    settings.stopAtDownloadedEnabled ||
+    settings.stopAtSeedTimeEnabled
+  )
+    return convert(settings, true);
+  return null;
+}
+
+// Rust round trips can reorder fields and add null links to terminal blocks.
+function comparable(flow) {
+  return JSON.stringify(flow, (_, value) => {
+    if (value === null) return undefined;
+    if (typeof value !== 'object' || Array.isArray(value)) return value;
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map(key => [key, value[key]])
+    );
+  });
+}
+
+export function importWorkflow(settings = {}) {
+  if (!settings.workflow) return null;
+  const converted = snapshot({ ...settings, workflow: null });
+  return converted && comparable(converted) === comparable(settings.workflow)
+    ? null
+    : settings.workflow;
+}
+
+export function automation(settings, library) {
+  if (library?.disabled) return disabledAutomation;
+  return { workflow: library?.default ?? settings.workflow ?? null };
+}
+
+export function presetChanges(settings, current, choice) {
+  const changes = { ...settings, effectiveStopAtRatio: null };
+  if (choice === 'keep') {
+    for (const key of Object.keys(changes)) {
+      if (
+        key.startsWith('stopAt') ||
+        [
+          'effectiveStopAtRatio',
+          'postStopAction',
+          'workflow',
+          'randomizeRatio',
+          'randomRatioRangePercent',
+        ].includes(key)
+      )
+        delete changes[key];
+    }
+    return { ...changes, workflow: snapshot(current) };
+  }
+  if (choice === 'none' || !settings.workflow) return { ...changes, ...disabledAutomation };
+  return { ...changes, workflow: snapshot(settings) };
+}
+
+export function normalizePresetSettings({
+  stopAtDownloadedGb,
+  stopAtUploadedGb,
+  ...settings
+} = {}) {
+  if (stopAtDownloadedGb != null) settings.stopAtDownloadedGB ??= stopAtDownloadedGb;
+  if (stopAtUploadedGb != null) settings.stopAtUploadedGB ??= stopAtUploadedGb;
   return {
     ...settings,
+    workflow: snapshot(settings),
     ...(settings.idleWhenNoLeechers == null && settings.stopWhenNoLeechers != null
       ? { idleWhenNoLeechers: settings.stopWhenNoLeechers }
       : {}),
@@ -25,7 +107,10 @@ export function normalizePresets(presets = []) {
   return presets.map(normalizePreset);
 }
 
-export function buildCustomPreset(instance, { name, description = '', id, now = new Date() } = {}) {
+export function buildCustomPreset(
+  instance,
+  { name, description = '', id, now = new Date(), workflow } = {}
+) {
   if (!instance) {
     throw new Error('Instance not found.');
   }
@@ -75,6 +160,9 @@ export function buildCustomPreset(instance, { name, description = '', id, now = 
       idleWhenNoLeechers: instance.idleWhenNoLeechers,
       idleWhenNoSeeders: instance.idleWhenNoSeeders,
       postStopAction: instance.postStopAction,
+      ...(workflow === null
+        ? disabledAutomation
+        : { workflow: snapshot(workflow ? { workflow } : instance) }),
     },
   };
 }

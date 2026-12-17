@@ -19,6 +19,7 @@
     "@tauri-apps/plugin-process": "^2.3.1",
     "@tauri-apps/plugin-shell": "^2.3.3",
     "@tauri-apps/plugin-updater": "^2.9.0",
+    "@xyflow/svelte": "^2.1.0",
     "echarts": "^6.0.0",
     "simple-icons": "^16.5.0"
   },

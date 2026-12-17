@@ -82,7 +82,12 @@ where
 // --- Grid Operations ---
 
 #[wasm_bindgen]
-pub async fn grid_import(torrent_files: JsValue, config_json: JsValue) -> Result<JsValue, JsValue> {
+pub async fn grid_import(
+    torrent_files: JsValue,
+    config_json: JsValue,
+    workflow: JsValue,
+) -> Result<JsValue, JsValue> {
+    let workflow: Option<rustatio_core::workflow::Workflow> = state::from_js(workflow)?;
     let files: Vec<Vec<u8>> = state::from_js(torrent_files)?;
     let settings: GridImportSettings = state::from_js(config_json)?;
 
@@ -102,6 +107,9 @@ pub async fn grid_import(torrent_files: JsValue, config_json: JsValue) -> Result
 
         let preset = settings.resolve_for_instance();
         let mut config: FakerConfig = preset.into();
+        if let Some(flow) = &workflow {
+            config.workflow = Some(std::sync::Arc::new(flow.clone()));
+        }
         config.initial_uploaded = 0;
         config.initial_downloaded = 0;
 
@@ -208,12 +216,14 @@ pub fn grid_update_config(ids_json: JsValue, config_json: JsValue) -> Result<JsV
     let faker_config: FakerConfig = preset.into();
 
     run_sync(ids_json, |instance| {
+        let workflow = instance.config.workflow.clone();
         let mut new_config = faker_config.clone();
+        new_config.workflow = workflow.clone();
         new_config.initial_uploaded = instance.cumulative_uploaded;
         new_config.initial_downloaded = instance.cumulative_downloaded;
 
         instance.faker.update_config(new_config, None).map_err(|e| e.to_string())?;
-        instance.config = faker_config.clone();
+        instance.config = FakerConfig { workflow, ..faker_config.clone() };
         Ok(())
     })
 }

@@ -155,6 +155,16 @@ mod tests {
     }
 
     #[test]
+    fn grid_import_accepts_ui_transfer_limits() -> Result<(), serde_json::Error> {
+        let settings: GridImportSettings = serde_json::from_value(serde_json::json!({
+            "baseConfig":{"stopAtDownloadedGB":10,"stopAtUploadedGB":5}
+        }))?;
+        assert_eq!(settings.base_config.stop_at_downloaded_gb, Some(10.0));
+        assert_eq!(settings.base_config.stop_at_uploaded_gb, Some(5.0));
+        Ok(())
+    }
+
+    #[test]
     fn test_resolve_for_instance_applies_mode() {
         let settings = GridImportSettings { mode: GridMode::Leech, ..Default::default() };
         let resolved = settings.resolve_for_instance();

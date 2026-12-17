@@ -6,7 +6,31 @@ import {
   buildPresetExportData,
   normalizePreset,
   normalizePresetSettings,
+  importWorkflow,
 } from './customPreset.js';
+
+test('import keeps custom workflows but rebuilds converted rules after edits', () => {
+  const settings = normalizePresetSettings({
+    stopAtDownloadedEnabled: true,
+    stopAtDownloadedGB: 5,
+  });
+  assert.equal(importWorkflow(settings), null);
+  const edited = normalizePresetSettings({ ...settings, workflow: null, stopAtDownloadedGB: 10 });
+  assert.equal(edited.workflow.blocks[1].value, 10);
+  const custom = { ...settings.workflow, name: 'Custom' };
+  assert.deepEqual(importWorkflow({ ...settings, workflow: custom }), custom);
+  assert.equal(importWorkflow(), null);
+});
+
+test('server transfer units normalize before building editable workflow rules', () => {
+  const settings = normalizePresetSettings({
+    stopAtDownloadedEnabled: true,
+    stopAtDownloadedGb: 5,
+  });
+  assert.equal(settings.workflow.blocks[1].value, 5);
+  assert.equal(settings.stopAtDownloadedGB, 5);
+  assert.equal(importWorkflow(settings), null);
+});
 
 function makeInstance() {
   return {
@@ -40,6 +64,20 @@ function makeInstance() {
     postStopAction: 'pause',
   };
 }
+
+test('legacy presets become independent OR snapshots and can disable automation', () => {
+  const instance = makeInstance();
+  const { settings } = normalizePreset({ settings: instance });
+  assert.equal(settings.workflow.blocks[1].kind, 'or');
+  assert.equal(settings.workflow.blocks[2].kind, 'idle');
+  const saved = buildCustomPreset(settings, { name: 'Snapshot' });
+  settings.workflow.blocks[1].conditions[0].value = 9;
+  assert.equal(saved.settings.workflow.blocks[1].conditions[0].value, 2.5);
+  const off = buildCustomPreset(instance, { name: 'Off', workflow: null });
+  assert.equal(normalizePreset(off).settings.workflow, null);
+  assert.equal(off.settings.stopAtRatioEnabled, false);
+  assert.equal(off.settings.stopAtSeedTimeEnabled, false);
+});
 
 test('buildCustomPreset creates a storable custom preset', () => {
   const now = new Date('2026-03-27T12:00:00.000Z');

@@ -325,6 +325,8 @@ There is no URL download support in this version.
 | `delete_watch_file` | Delete one watch-folder torrent; requires `confirm: true` |
 | `reload_watch` | Reload all torrents in the watch folder |
 | `list_clients` | List supported torrent clients |
+| `list_workflows` | Read saved workflows, the default snapshot, and library revision |
+| `save_workflows` | Replace the saved workflows and default using the current revision |
 | `list_presets` | List custom presets |
 | `save_preset` | Create or update a custom preset |
 | `delete_preset` | Delete a preset; requires `confirm: true` |
@@ -342,6 +344,67 @@ depth.
 
 Batch tools return per-instance results, so a failure on one id does not hide
 successes on the others. Statistics histories are omitted from MCP responses.
+
+## Workflows
+
+Read `get_instance` → `config.workflow` to inspect an applied graph. To apply
+a copy, pass a saved workflow or a new graph to `update_instances`:
+
+```json
+{
+  "ids": ["1"],
+  "settings": {
+    "workflow": {
+      "name": "Stop at 1.15",
+      "blocks": [
+        { "kind": "update", "next": 1 },
+        { "kind": "condition", "metric": "ratio", "op": ">=", "value": 1.15, "next": 2 },
+        { "kind": "stop" }
+      ]
+    }
+  }
+}
+```
+
+`next` and `otherwise` are zero-based block indices for the Yes and No paths.
+Use `and` (all match) or `or` (any match) with 2–32 conditions evaluated
+against the same statistics. Chain groups via their Yes or No outputs. For
+example, replace block 1 above with this block to stop at either threshold:
+
+```json
+{
+  "kind": "or",
+  "conditions": [
+    { "metric": "ratio", "op": ">=", "value": 3 },
+    { "metric": "uploaded", "op": ">=", "value": 50 }
+  ],
+  "next": 2
+}
+```
+
+Uploaded and downloaded amounts are in GiB. A preset can store a workflow
+snapshot in `settings.workflow`. Editing the library does not edit the preset.
+
+Action blocks are `stop`, `idle`, `delete`, and `delete_file`. `delete`
+removes the instance and keeps any watch-folder file, which can be imported
+again if it changes or the watch folder is rescanned. `delete_file` removes
+the associated `.torrent` file from the watch folder and always removes the
+instance as well; downloaded content is never touched. File deletion applies
+only to watch-folder instances and runs automatically without a confirmation
+prompt.
+
+An unconnected branch ends evaluation until the next update. Omit `workflow`
+to keep it unchanged. Set it to `null` to restore legacy thresholds. To disable
+both, also set `stop_at_ratio`, `stop_at_uploaded`, `stop_at_downloaded`, and
+`stop_at_seed_time` to `null`.
+
+To edit the library, call `list_workflows`, edit the returned `items`, and send
+the complete `items`, `default` (a workflow or `null`), `disabled`, and `revision` to
+`save_workflows`. On a revision conflict, fetch and merge again. The default
+applies to new instances, including `add_torrent` unless overridden in
+`settings.workflow`. Existing copies are independent.
+With `default: null`, `disabled: false` uses the preset's automation;
+`disabled: true` suppresses both preset workflows and legacy stop rules.
 
 ## Preset safety
 

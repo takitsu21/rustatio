@@ -75,8 +75,7 @@ impl WatchEngine for ServerWatchEngine {
                 id: inst.id,
                 info_hash: inst.torrent.info_hash,
                 source: inst.source,
-                state: rustatio_core::faker_state_label(inst.stats.state, inst.stats.is_idling)
-                    .to_string(),
+                state: InstanceState::label(&inst.stats).to_string(),
                 name: inst.torrent.name.clone(),
             })
             .collect()
@@ -118,7 +117,8 @@ impl WatchEngine for ServerWatchEngine {
     }
 
     async fn default_config(&self) -> Option<rustatio_core::FakerConfig> {
-        self.state.get_default_config().await
+        let config = self.state.get_default_config().await;
+        self.state.workflows.read().await.defaults(config)
     }
 
     fn next_instance_id(&self) -> String {
