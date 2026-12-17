@@ -105,15 +105,17 @@ Debian/Ubuntu:
 sudo apt install ./Rustatio_*.deb
 ```
 
-Fedora/RHEL/CentOS: If your system requires trusted RPM signatures, [import the signing key](#rpm-signing-key) once before installing or updating.
+Fedora (x86_64): Enable the [Rustatio COPR repository](https://copr.fedorainfracloud.org/coprs/takitsu21/rustatio/) once, then install the desktop app. Future updates are included in `sudo dnf upgrade`.
 
 ```bash
-sudo dnf install Rustatio-*.rpm
+sudo dnf copr enable takitsu21/rustatio
+sudo dnf install rustatio
 ```
 
 <a id="rpm-signing-key"></a>
 
-**RPM signing key**
+<details>
+<summary>RPM signing key for GitHub Releases (not needed for COPR)</summary>
 
 If RPM reports `NOKEY`, verify and import the Rustatio public key into the system RPM keyring, then retry the in-app update. Releases through 2.18.1 are unsigned; the key only verifies newer, signed RPMs.
 
@@ -127,6 +129,8 @@ Check that the fingerprint is `49C9 06DC 2C10 2D08 3F7E  2FB6 A527 1126 AC59 2EA
 ```bash
 sudo rpm --import rustatio-rpm.asc
 ```
+
+</details>
 
 Arch Linux ([AUR](https://aur.archlinux.org/packages/rustatio-bin)):
 
