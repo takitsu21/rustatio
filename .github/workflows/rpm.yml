@@ -1,0 +1,53 @@
+name: Fedora RPM update
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download previous stable and released RPMs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          previous=$(gh api --paginate 'repos/{owner}/{repo}/releases?per_page=100' |
+            jq -s -er --arg tag "$TAG" -f scripts/rpm-baseline.jq)
+          echo "Testing RPM upgrade from $previous to $TAG"
+          digest=$(gh release view "$previous" --json assets \
+            --jq '.assets[] | select(.name | endswith(".x86_64.rpm")) | .digest')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+            echo "Missing or invalid RPM digest for $previous" >&2
+            exit 1
+          }
+          gh release download "$previous" --pattern '*.x86_64.rpm' --output "$RUNNER_TEMP/baseline.rpm"
+          echo "${digest#sha256:}  $RUNNER_TEMP/baseline.rpm" | sha256sum -c -
+          gh release download "$TAG" --pattern '*.x86_64.rpm' --output "$RUNNER_TEMP/update.rpm"
+      - name: Test RPM upgrade on Fedora
+        run: |
+          tar -cf - docs/rustatio-rpm.asc -C "$RUNNER_TEMP" baseline.rpm update.rpm |
+            docker run --rm -i -w /test fedora:latest bash -euc '
+              tar -xf -
+              rpmkeys --import docs/rustatio-rpm.asc
+              dnf -qy --setopt=install_weak_deps=False install ./baseline.rpm
+              rpm -U update.rpm
+              test "$(rpm -q rustatio)" = "$(rpm -qp update.rpm)"
+            '
