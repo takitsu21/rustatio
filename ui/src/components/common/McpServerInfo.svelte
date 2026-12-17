@@ -24,7 +24,9 @@
   } from './mcpStatus.svelte.js';
 
   const endpoint =
-    typeof window !== 'undefined' ? `${window.location.origin}/mcp` : 'http://localhost:8080/mcp';
+    typeof window !== 'undefined'
+      ? new URL('mcp', window.location.href).href
+      : 'http://localhost:8080/mcp';
   const token = getAuthToken() ?? '';
   const bearer = token ? `Bearer ${token}` : 'Bearer YOUR_AUTH_TOKEN';
   const config = { url: endpoint, authorization: bearer };

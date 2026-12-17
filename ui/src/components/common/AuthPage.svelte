@@ -79,7 +79,7 @@
       <!-- Logo Icon -->
       <div class="mb-3 inline-flex items-center justify-center">
         <img
-          src="/android-chrome-512x512.png"
+          src="android-chrome-512x512.png"
           alt="Rustatio"
           width="56"
           height="56"

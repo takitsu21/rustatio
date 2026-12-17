@@ -28,7 +28,8 @@ function themeTones() {
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  base: process.env.GITHUB_PAGES ? '/rustatio/' : '/', // Only use /rustatio/ for GitHub Pages
+  // Relative outside GitHub Pages, so the server UI also works under a reverse proxy sub-path
+  base: process.env.GITHUB_PAGES ? '/rustatio/' : './',
   plugins: [themeTones(), svelte()],
 
   // Expose version at build time

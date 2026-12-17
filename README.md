@@ -236,6 +236,15 @@ Compose reads `.env` automatically for these substitutions. Do not commit it.
 
 **No VPN?** Remove the `gluetun` service and the `network_mode` line, then publish the port on `rustatio` directly. This is optional and done at your own risk.
 
+**Sub-path behind a reverse proxy**: the web UI uses relative URLs, so it can be served under a path such as `https://example.com/rustatio/`. The proxy must strip the prefix and redirect `/rustatio` to `/rustatio/`. With Caddy:
+
+```caddy
+redir /rustatio /rustatio/
+handle_path /rustatio/* {
+    reverse_proxy rustatio:8080
+}
+```
+
 ### AI Agents (MCP)
 
 Rustatio can expose its instances to AI agents through a

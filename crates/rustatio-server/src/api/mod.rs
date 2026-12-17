@@ -6,7 +6,7 @@ pub mod routes;
 
 mod openapi;
 
-pub use openapi::ApiDoc;
+pub use openapi::docs_router;
 
 mod delete;
 

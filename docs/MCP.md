@@ -143,8 +143,8 @@ without TLS.
 
 Replace `http://localhost:8080` with your public Rustatio origin (for example
 `https://rustatio.example.com`) and `YOUR_AUTH_TOKEN` with the token from
-`AUTH_TOKEN`. Behind a reverse proxy, the MCP URL is the public origin plus
-`/mcp`.
+`AUTH_TOKEN`. Behind a reverse proxy, the MCP URL is the public Rustatio URL,
+sub-path included, plus `/mcp`.
 
 ### OpenCode
 

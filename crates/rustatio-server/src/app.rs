@@ -7,10 +7,8 @@ use tokio::sync::{oneshot, OwnedRwLockWriteGuard, RwLock};
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::trace::{MakeSpan, TraceLayer};
 use tracing_subscriber::layer::SubscriberExt;
-use utoipa::OpenApi;
-use utoipa_swagger_ui::SwaggerUi;
 
-use crate::api::{ApiDoc, ServerState};
+use crate::api::ServerState;
 use crate::services;
 use crate::util::BroadcastLayer;
 use crate::{api, mcp, util};
@@ -122,13 +120,7 @@ pub async fn run() {
     let (updates, mut restart) = crate::updates::start();
     let mut app = Router::new()
         .route("/health", get(|| async { "OK" }))
-        .merge(
-            SwaggerUi::new("/docs").url("/api-docs/openapi.json", ApiDoc::openapi()).config(
-                utoipa_swagger_ui::Config::default()
-                    .persist_authorization(true)
-                    .try_it_out_enabled(true),
-            ),
-        )
+        .merge(api::docs_router())
         .nest("/api", api::public_router())
         .nest(
             "/api",
