@@ -665,8 +665,11 @@ jobs:
       contents: read
     # actionlint does not yet support the $/ shorthand.
     uses: ./.github/workflows/rpm.yml # zizmor: ignore[self-repository]
+    secrets:
+      COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
     with:
       tag: ${{ needs.prepare-release.outputs.tag }}
+      publish: ${{ vars.COPR_PROJECT != '' }}
 
   deploy-pages:
     name: Deploy to GitHub Pages
