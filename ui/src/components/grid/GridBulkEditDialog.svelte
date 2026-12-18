@@ -1,6 +1,6 @@
 <script>
+  import { setContext } from 'svelte';
   import { api } from '$lib/api.js';
-  import BaseModal from '../common/BaseModal.svelte';
   import Button from '$lib/components/ui/button.svelte';
   import Checkbox from '$lib/components/ui/checkbox.svelte';
   import Input from '$lib/components/ui/input.svelte';
@@ -8,22 +8,26 @@
   import Select from '$lib/components/ui/select.svelte';
   import RandomizationSettings from '../config/RandomizationSettings.svelte';
   import ProgressiveRateSettings from '../config/ProgressiveRateSettings.svelte';
-  import StopConditionSettings from '../config/StopConditionSettings.svelte';
   import GridClientConfigFields from './GridClientConfigFields.svelte';
   import OverrideSection from './OverrideSection.svelte';
+  import Automation from '../workflow/Automation.svelte';
+  import { impact } from '$lib/core/workflow.js';
   import VpnPortSyncMessages from '../common/VpnPortSyncMessages.svelte';
   import { getVpnPortSyncFlags, getVpnPortSyncUpdate } from '../common/vpnPortSync.js';
   import { builtInPresets } from '$lib/presets/index.js';
   import { normalizePreset, normalizePresets } from '$lib/presets/customPreset.js';
   import {
     applyPresetToBulkState,
+    automationError,
+    automationPreview,
     buildBulkUpdateEntries,
     createBulkEditState,
     mapServerInstance,
-    mergeBulkSectionsIntoInstance,
+    sectionSummary,
+    undoSection,
   } from '$lib/grid/gridBulkEdit.js';
   import { buildFakerConfig } from '$lib/core/fakerConfig.js';
-  import { ArrowUpDown, Clock, LoaderCircle, Settings, Target, Timer, X } from '@lucide/svelte';
+  import { X } from '@lucide/svelte';
 
   let {
     isOpen = $bindable(false),
@@ -47,9 +51,50 @@
   let customPresets = $state([]);
   let hydratedInstances = $state([]);
   let sections = $state(createBulkEditState().sections);
+  let original;
   let selectedPresetId = $state('');
+  let editing = $state(null);
+  const issue = $derived(automationError(sections.automation));
+  const flow = $derived(sections.automation.value.workflow);
+  const preview = $derived(automationPreview(hydratedInstances, sections.automation.value));
+  setContext('bulkAutomation', {
+    get mixedTarget() {
+      return preview.mixedTarget;
+    },
+  });
+  const idleOptions = [
+    { key: 'idleWhenNoLeechers', label: 'Idle when no leechers' },
+    { key: 'idleWhenNoSeeders', label: 'Idle when no seeders' },
+  ];
+
+  async function stage(workflow) {
+    autoEnable('automation', { workflow });
+  }
 
   let selectedCount = $derived(selectedIds.length);
+  const selection = $derived(`${selectedCount} instance${selectedCount === 1 ? '' : 's'}`);
+  const changes = $derived(Object.values(sections).filter(section => section.apply).length);
+
+  function row(key) {
+    const section = sections[key];
+    return {
+      section,
+      summary: sectionSummary(key, section, hydratedInstances[0], clients),
+      useValues: key === 'automation' ? undefined : () => (section.apply = true),
+      undo: () => undo(key),
+    };
+  }
+
+  function show(dialog) {
+    const previous = document.activeElement;
+    dialog.showModal();
+    return {
+      destroy() {
+        dialog.close();
+        previous?.focus();
+      },
+    };
+  }
   let allPresets = $derived([...builtInPresets, ...normalizePresets(customPresets)]);
   let presetOptions = $derived([
     { value: '', label: 'No preset' },
@@ -68,10 +113,7 @@
   );
 
   let canSubmit = $derived(
-    !loading &&
-      !saving &&
-      hydratedInstances.length > 0 &&
-      Object.values(sections).some(section => section.apply)
+    !loading && !issue && !saving && hydratedInstances.length > 0 && changes > 0
   );
 
   function applyState(state) {
@@ -79,50 +121,26 @@
     selectedPresetId = state.selectedPresetId;
   }
 
-  function setSectionApply(sectionKey, apply) {
-    sections = {
-      ...sections,
-      [sectionKey]: {
-        ...sections[sectionKey],
-        apply,
-      },
-    };
-  }
-
-  function updateSection(sectionKey, updates) {
-    sections = {
-      ...sections,
-      [sectionKey]: {
-        ...sections[sectionKey],
-        value: {
-          ...sections[sectionKey].value,
-          ...updates,
-        },
-      },
-    };
+  function undo(key) {
+    sections = undoSection(sections, original, key);
+    selectedPresetId = '';
+    saveError = '';
   }
 
   function autoEnable(sectionKey, updates) {
-    const nextUpdates =
-      sectionKey === 'stopConditions' &&
-      ('stopAtRatioEnabled' in updates ||
-        'stopAtRatio' in updates ||
-        'randomizeRatio' in updates ||
-        'randomRatioRangePercent' in updates)
-        ? { ...updates, effectiveStopAtRatio: null }
-        : updates;
-
-    setSectionApply(sectionKey, true);
-    updateSection(sectionKey, nextUpdates);
+    sections[sectionKey].apply = true;
+    Object.assign(sections[sectionKey].value, updates);
   }
 
   function close() {
+    editing = null;
     isOpen = false;
     loadError = '';
     saveError = '';
   }
 
   async function hydrate() {
+    editing = null;
     if (!isOpen || selectedIds.length === 0) {
       hydratedInstances = [];
       applyState(createBulkEditState());
@@ -145,6 +163,7 @@
         throw new Error(`Could not load configuration for instance ${id}. Try again.`);
       });
       applyState(createBulkEditState(hydratedInstances));
+      original = $state.snapshot(sections);
     } catch (error) {
       hydratedInstances = [];
       loadError = error.message || 'Failed to load selected instances.';
@@ -171,7 +190,8 @@
           selectedCount,
           sections,
         },
-        preset
+        preset,
+        clientVersions
       )
     );
   }
@@ -185,14 +205,14 @@
     saveError = '';
 
     try {
-      const mergedInstances = hydratedInstances.map(instance =>
-        mergeBulkSectionsIntoInstance(instance, sections)
-      );
-      const entries = buildBulkUpdateEntries(hydratedInstances, sections, instance =>
-        buildFakerConfig(instance, clientVersions, {
-          isServerMode,
-          useCalculatedInitialDownloaded: true,
-        })
+      const { entries, mergedInstances } = buildBulkUpdateEntries(
+        hydratedInstances,
+        sections,
+        instance =>
+          buildFakerConfig(instance, clientVersions, {
+            isServerMode,
+            useCalculatedInitialDownloaded: true,
+          })
       );
       await onApply(entries, mergedInstances);
       close();
@@ -211,102 +231,66 @@
 </script>
 
 {#if isOpen}
-  <BaseModal
-    bind:open={isOpen}
-    onClose={close}
-    titleId="grid-bulk-edit-title"
-    maxWidthClass="max-w-4xl"
-    panelClass="max-h-[90vh] overflow-y-auto"
+  <dialog
+    use:show
+    aria-labelledby="grid-bulk-edit-title"
+    aria-describedby="bulk-instructions"
+    class="m-auto flex h-[40rem] max-h-[92dvh] w-[calc(100%-1rem)] max-w-3xl flex-col overflow-hidden border border-border bg-card p-0 text-card-foreground backdrop:bg-black/50"
+    oncancel={event => {
+      event.preventDefault();
+      if (!saving) close();
+    }}
+    closedby="any"
   >
-    <div class="flex items-center justify-between border-b border-border p-4">
+    <div class="flex shrink-0 items-center justify-between px-4 py-3">
       <div>
-        <h2
-          id="grid-bulk-edit-title"
-          class="text-xs font-semibold uppercase tracking-wider text-foreground"
-        >
-          Edit Selected
+        <h2 id="grid-bulk-edit-title" class="text-base font-semibold text-foreground">
+          Edit {selection}
         </h2>
-        <p class="text-xs text-muted-foreground">
-          Apply checked sections to {selectedCount} selected instance{selectedCount !== 1
-            ? 's'
-            : ''}.
+        <p id="bulk-instructions" class="text-xs text-muted-foreground">
+          When you apply changes, all values in each edited section update every selected instance.
         </p>
       </div>
       <button
         onclick={close}
+        disabled={saving}
         class="rounded p-1 hover:bg-muted bg-transparent border-0 cursor-pointer"
         aria-label="Close"
       >
-        <X size={18} class="text-muted-foreground" />
+        <X size={18} aria-hidden="true" class="text-muted-foreground" />
       </button>
     </div>
 
-    <div class="space-y-4 p-4">
+    {#if !loading && hydratedInstances.length}
+      <div class="flex shrink-0 items-center gap-3 px-4 pb-3">
+        <Label for="bulk-preset" class="text-sm font-medium">Preset</Label>
+        <Select
+          class="min-w-0 flex-1"
+          id="bulk-preset"
+          label="Preset"
+          value={selectedPresetId}
+          options={presetOptions}
+          onchange={handlePresetChange}
+          disabled={saving}
+        />
+      </div>
+    {/if}
+    <div
+      class="min-h-0 flex-1 divide-y divide-border overflow-y-auto overscroll-contain border-y border-border [scrollbar-gutter:stable]"
+      inert={saving}
+    >
       {#if loadError}
-        <div
-          class="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
-        >
+        <div role="alert" class="p-3 text-sm text-destructive">
           {loadError}
         </div>
       {/if}
 
-      {#if saveError}
-        <div
-          class="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
-        >
-          {saveError}
-        </div>
-      {/if}
-
       {#if loading}
-        <div
-          class="flex items-center gap-2 rounded-lg border border-border bg-muted/30 p-4 text-sm text-muted-foreground"
-        >
-          <LoaderCircle size={16} class="animate-spin" />
+        <div role="status" class="p-4 text-sm text-muted-foreground">
           Loading selected instance configs...
         </div>
       {:else if hydratedInstances.length > 0}
-        <div class="rounded-lg border border-border bg-muted/20 p-4 space-y-2">
-          <Label for="bulk-preset" class="text-sm font-medium">Preset</Label>
-          <Select
-            id="bulk-preset"
-            label="Preset"
-            value={selectedPresetId}
-            options={presetOptions}
-            onchange={handlePresetChange}
-          />
-          <p class="text-xs text-muted-foreground">
-            Presets enable and fill the sections they define. Tags stay in the separate tag action.
-          </p>
-          {#if selectedPresetId || sections.automation.apply}
-            <div class="flex items-center gap-2 text-xs">
-              <Checkbox
-                checked={sections.automation.apply}
-                aria-label="Apply preset automation"
-                onchange={checked => setSectionApply('automation', checked)}
-              />
-              <span>
-                Automation:
-                <strong>
-                  {sections.automation.value.workflow
-                    ? sections.automation.value.workflow.name
-                    : 'No automation'}
-                </strong>
-              </span>
-            </div>
-          {/if}
-        </div>
-
-        <OverrideSection
-          sectionClass="relative z-10 rounded-lg border border-border"
-          headerClass="rounded-t-lg"
-          apply={sections.client.apply}
-          mixed={sections.client.mixed}
-          label="Client"
-          ariaLabel="Override client settings"
-          icon={Settings}
-          onApplyChange={checked => setSectionApply('client', checked)}
-        >
+        <OverrideSection {...row('client')} label="Client">
           <div class="p-4">
             <GridClientConfigFields
               {clients}
@@ -353,6 +337,7 @@
                 {#if vpnPortSyncVisible}
                   <div class="flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
                     <Checkbox
+                      aria-label="VPN sync"
                       checked={sections.client.value.vpnPortSync}
                       disabled={vpnFlags.disableToggle}
                       onchange={checked => {
@@ -378,14 +363,7 @@
           </div>
         </OverrideSection>
 
-        <OverrideSection
-          apply={sections.rates.apply}
-          mixed={sections.rates.mixed}
-          label="Transfer Rates"
-          ariaLabel="Override transfer rates"
-          icon={ArrowUpDown}
-          onApplyChange={checked => setSectionApply('rates', checked)}
-        >
+        <OverrideSection {...row('rates')} label="Transfer rates">
           <div class="p-4">
             <GridClientConfigFields
               mode="rates"
@@ -404,20 +382,16 @@
           </div>
         </OverrideSection>
 
-        <OverrideSection
-          apply={sections.initial.apply}
-          mixed={sections.initial.mixed}
-          label="Initial State"
-          ariaLabel="Override initial state"
-          icon={Clock}
-          onApplyChange={checked => setSectionApply('initial', checked)}
-        >
+        <OverrideSection {...row('initial')} label="Initial state">
           <div class="grid gap-3 p-4 md:grid-cols-2">
             <div>
-              <Label class="mb-1.5 block text-xs text-muted-foreground">Completion</Label>
+              <Label for="bulk-completion" class="mb-1.5 block text-xs text-muted-foreground">
+                Completion
+              </Label>
               <div class="flex items-center gap-2">
                 <Input
                   type="number"
+                  id="bulk-completion"
                   bind:value={sections.initial.value.completionPercent}
                   min="0"
                   max="100"
@@ -432,10 +406,13 @@
               </div>
             </div>
             <div>
-              <Label class="mb-1.5 block text-xs text-muted-foreground">Already Uploaded</Label>
+              <Label for="bulk-uploaded" class="mb-1.5 block text-xs text-muted-foreground">
+                Already uploaded
+              </Label>
               <div class="flex items-center gap-2">
                 <Input
                   type="number"
+                  id="bulk-uploaded"
                   bind:value={sections.initial.value.initialUploaded}
                   min="0"
                   step="1"
@@ -452,14 +429,7 @@
           </div>
         </OverrideSection>
 
-        <OverrideSection
-          apply={sections.timing.apply}
-          mixed={sections.timing.mixed}
-          label="Timing"
-          ariaLabel="Override timing"
-          icon={Timer}
-          onApplyChange={checked => setSectionApply('timing', checked)}
-        >
+        <OverrideSection {...row('timing')} label="Timing">
           <div class="p-4">
             <GridClientConfigFields
               mode="timing"
@@ -479,13 +449,7 @@
           </div>
         </OverrideSection>
 
-        <OverrideSection
-          apply={sections.randomization.apply}
-          mixed={sections.randomization.mixed}
-          label="Randomization"
-          ariaLabel="Override randomization"
-          onApplyChange={checked => setSectionApply('randomization', checked)}
-        >
+        <OverrideSection {...row('randomization')} label="Randomization">
           <div class="p-4">
             <RandomizationSettings
               bind:enabled={sections.randomization.value.randomizeRates}
@@ -497,13 +461,41 @@
           </div>
         </OverrideSection>
 
-        <OverrideSection
-          apply={sections.progressive.apply}
-          mixed={sections.progressive.mixed}
-          label="Progressive Rates"
-          ariaLabel="Override progressive rates"
-          onApplyChange={checked => setSectionApply('progressive', checked)}
-        >
+        {#each idleOptions as { key, label } (key)}
+          <div
+            class="flex min-h-11 items-center gap-x-3 pl-9 pr-3 text-sm {sections[key].apply
+              ? 'bg-background text-primary'
+              : ''}"
+          >
+            <label class="flex-1 cursor-pointer py-2" for="bulk-{key}">{label}</label>
+            <select
+              id="bulk-{key}"
+              class="ml-auto h-8 cursor-pointer rounded border border-input bg-background px-2 text-xs hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring"
+              value={String(sections[key].value[key])}
+              onchange={event => autoEnable(key, { [key]: event.currentTarget.value === 'true' })}
+            >
+              {#if sections[key].value[key] === undefined}
+                <option value="undefined" disabled>Mixed</option>
+              {/if}
+              <option value="true">On</option>
+              <option value="false">Off</option>
+            </select>
+            {#if sections[key].apply}
+              <button
+                type="button"
+                class="cursor-pointer px-2 py-2 text-xs text-primary hover:underline focus-visible:outline-ring"
+                aria-label="Undo {label}"
+                onclick={() => {
+                  document.getElementById(`bulk-${key}`)?.focus();
+                  undo(key);
+                }}
+              >
+                Undo
+              </button>
+            {/if}
+          </div>
+        {/each}
+        <OverrideSection {...row('progressive')} label="Progressive rates">
           <div class="p-4">
             <ProgressiveRateSettings
               bind:enabled={sections.progressive.value.progressiveRatesEnabled}
@@ -517,50 +509,45 @@
           </div>
         </OverrideSection>
 
-        <OverrideSection
-          apply={sections.stopConditions.apply}
-          mixed={sections.stopConditions.mixed}
-          label="Stop Conditions"
-          ariaLabel="Override stop conditions"
-          icon={Target}
-          onApplyChange={checked => setSectionApply('stopConditions', checked)}
-        >
-          <div class="p-4">
-            {#if hydratedInstances.some(instance => instance.workflow) && !sections.automation.apply}
-              <p class="mb-2 text-[0.6875rem] text-muted-foreground">
-                Instances with an existing workflow keep it; these thresholds apply only to
-                instances without one. Peer-idling settings apply to all.
-              </p>
-            {/if}
-            <StopConditionSettings
-              bind:stopAtRatioEnabled={sections.stopConditions.value.stopAtRatioEnabled}
-              bind:stopAtRatio={sections.stopConditions.value.stopAtRatio}
-              bind:randomizeRatio={sections.stopConditions.value.randomizeRatio}
-              bind:randomRatioRangePercent={sections.stopConditions.value.randomRatioRangePercent}
-              effectiveStopAtRatio={sections.stopConditions.value.effectiveStopAtRatio}
-              bind:stopAtUploadedEnabled={sections.stopConditions.value.stopAtUploadedEnabled}
-              bind:stopAtUploadedGB={sections.stopConditions.value.stopAtUploadedGB}
-              bind:stopAtDownloadedEnabled={sections.stopConditions.value.stopAtDownloadedEnabled}
-              bind:stopAtDownloadedGB={sections.stopConditions.value.stopAtDownloadedGB}
-              bind:stopAtSeedTimeEnabled={sections.stopConditions.value.stopAtSeedTimeEnabled}
-              bind:stopAtSeedTimeHours={sections.stopConditions.value.stopAtSeedTimeHours}
-              bind:idleWhenNoLeechers={sections.stopConditions.value.idleWhenNoLeechers}
-              bind:idleWhenNoSeeders={sections.stopConditions.value.idleWhenNoSeeders}
-              bind:postStopAction={sections.stopConditions.value.postStopAction}
-              completionPercent={sections.initial.value.completionPercent}
-              onchange={updates => autoEnable('stopConditions', updates)}
+        <OverrideSection {...row('automation')} label="Automation" error={issue}>
+          <div class="p-2">
+            <Automation
+              instance={preview}
+              save={(_, workflow) => stage(workflow)}
+              edit={instance => (editing = instance)}
             />
           </div>
+          {#snippet notice()}
+            <div role="status" class="px-4 text-xs text-foreground sm:pl-9">
+              {#if preview.mixedTarget && flow}
+                <p class="pb-2">Ratio targets vary across selected instances.</p>
+              {/if}
+              {#if sections.automation.apply && !issue}
+                {#if flow}
+                  {@const risk = impact(flow)}
+                  {#if risk.instance}<p class="pb-2">This workflow deletes instances.</p>{/if}
+                  {#if risk.file}<p class="pb-2">
+                      This workflow deletes watch-folder .torrent files.
+                    </p>{/if}
+                {:else}
+                  <p class="pb-2">This will clear workflows and stop rules for {selection}.</p>
+                {/if}
+              {/if}
+            </div>
+          {/snippet}
         </OverrideSection>
       {/if}
     </div>
 
-    <div class="flex items-center justify-between gap-3 border-t border-border p-4">
-      <p class="text-xs text-muted-foreground">
-        Only checked sections will be merged into each selected instance.
+    {#if saveError}
+      <p role="alert" class="px-4 pt-2 text-sm text-destructive">{saveError}</p>
+    {/if}
+    <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-3">
+      <p role="status" class="text-xs text-muted-foreground">
+        {changes} change{changes === 1 ? '' : 's'} · {selection}
       </p>
-      <div class="flex items-center gap-2">
-        <Button onclick={close} size="sm" variant="secondary">
+      <div class="ml-auto flex items-center gap-2">
+        <Button onclick={close} disabled={saving} size="sm" variant="secondary">
           {#snippet children()}Cancel{/snippet}
         </Button>
         <Button onclick={handleApply} size="sm" disabled={!canSubmit}>
@@ -568,11 +555,21 @@
             {#if saving}
               Applying...
             {:else}
-              Apply Changes
+              Apply changes
             {/if}
           {/snippet}
         </Button>
       </div>
     </div>
-  </BaseModal>
+    {#if editing}
+      {#await import('../workflow/Workflow.svelte') then module}
+        <module.default instance={editing} count={0} save={stage} close={() => (editing = null)} />
+      {:catch error}
+        <p role="alert" class="fixed inset-x-0 top-0 z-[90] bg-card p-4">
+          Could not load workflow editor: {String(error)}
+          <button onclick={() => (editing = null)}>Dismiss</button>
+        </p>
+      {/await}
+    {/if}
+  </dialog>
 {/if}

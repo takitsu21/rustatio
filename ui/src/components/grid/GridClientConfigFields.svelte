@@ -4,6 +4,7 @@
   import Label from '$lib/components/ui/label.svelte';
   import ClientSelect from '../config/ClientSelect.svelte';
   import VersionSelect from '../config/VersionSelect.svelte';
+  const id = $props.id();
 
   let {
     class: className = '',
@@ -48,25 +49,36 @@
 {#if mode === 'client'}
   <div class={cn('grid gap-3 md:grid-cols-3', className)}>
     <div>
-      <Label class="mb-1.5 block text-xs text-muted-foreground">Type</Label>
-      <ClientSelect {clients} bind:value={selectedClient} onchange={onClientChange} />
+      <Label for="{id}-type" class="mb-1.5 block text-xs text-muted-foreground">Type</Label>
+      <ClientSelect
+        id="{id}-type"
+        {clients}
+        bind:value={selectedClient}
+        onchange={onClientChange}
+      />
     </div>
 
     {#if showVersion}
       <div>
-        <Label class="mb-1.5 block text-xs text-muted-foreground">Version</Label>
-        <VersionSelect {versions} bind:value={selectedVersion} onchange={onVersionChange} />
+        <Label for="{id}-version" class="mb-1.5 block text-xs text-muted-foreground">Version</Label>
+        <VersionSelect
+          id="{id}-version"
+          {versions}
+          bind:value={selectedVersion}
+          onchange={onVersionChange}
+        />
         {@render versionFooter?.()}
       </div>
     {/if}
 
     <div>
       <div class="mb-1.5 flex items-center justify-between gap-2">
-        <Label class="text-xs text-muted-foreground">Port</Label>
+        <Label for="{id}-port" class="text-xs text-muted-foreground">Port</Label>
         {@render portHeaderExtra?.()}
       </div>
       <Input
         type="number"
+        id="{id}-port"
         bind:value={port}
         disabled={portDisabled}
         min="1024"
@@ -80,11 +92,12 @@
 {:else if mode === 'rates'}
   <div class={cn('grid gap-3 md:grid-cols-2', className)}>
     <div>
-      <Label class={labelClass}>{uploadLabel}</Label>
+      <Label for="{id}-upload" class={labelClass}>{uploadLabel}</Label>
       {#if showUnit}
         <div class="flex items-center gap-2">
           <Input
             type="number"
+            id="{id}-upload"
             bind:value={uploadRate}
             min="0"
             step={inputStep}
@@ -96,6 +109,7 @@
       {:else}
         <Input
           type="number"
+          id="{id}-upload"
           bind:value={uploadRate}
           min="0"
           step={inputStep}
@@ -106,11 +120,12 @@
     </div>
 
     <div>
-      <Label class={labelClass}>{downloadLabel}</Label>
+      <Label for="{id}-download" class={labelClass}>{downloadLabel}</Label>
       {#if showUnit}
         <div class="flex items-center gap-2">
           <Input
             type="number"
+            id="{id}-download"
             bind:value={downloadRate}
             min="0"
             step={inputStep}
@@ -122,6 +137,7 @@
       {:else}
         <Input
           type="number"
+          id="{id}-download"
           bind:value={downloadRate}
           min="0"
           step={inputStep}
@@ -134,11 +150,12 @@
 {:else if mode === 'timing'}
   <div class={cn('grid gap-3 md:grid-cols-2', className)}>
     <div>
-      <Label class={labelClass}>{refreshLabel}</Label>
+      <Label for="{id}-refresh" class={labelClass}>{refreshLabel}</Label>
       {#if showUnit}
         <div class="flex items-center gap-2">
           <Input
             type="number"
+            id="{id}-refresh"
             bind:value={updateIntervalSeconds}
             min="1"
             max="300"
@@ -152,6 +169,7 @@
       {:else}
         <Input
           type="number"
+          id="{id}-refresh"
           bind:value={updateIntervalSeconds}
           min="1"
           max="300"
@@ -164,11 +182,12 @@
     </div>
 
     <div>
-      <Label class={labelClass}>{scrapeLabel}</Label>
+      <Label for="{id}-scrape" class={labelClass}>{scrapeLabel}</Label>
       {#if showUnit}
         <div class="flex items-center gap-2">
           <Input
             type="number"
+            id="{id}-scrape"
             bind:value={scrapeInterval}
             min="10"
             max="3600"
@@ -182,6 +201,7 @@
       {:else}
         <Input
           type="number"
+          id="{id}-scrape"
           bind:value={scrapeInterval}
           min="10"
           max="3600"

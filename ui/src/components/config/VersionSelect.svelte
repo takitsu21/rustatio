@@ -3,6 +3,7 @@
   import { createDropdown } from '../common/dropdown.svelte.js';
 
   let {
+    id,
     versions = [],
     value = $bindable(),
     disabled = false,
@@ -30,6 +31,8 @@
 <div class="relative {className}" bind:this={state.container}>
   <!-- Selected value button -->
   <button
+    {id}
+    aria-expanded={state.open}
     type="button"
     {disabled}
     onclick={toggle}

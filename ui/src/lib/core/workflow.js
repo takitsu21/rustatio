@@ -23,12 +23,18 @@ export const logic = { and: 'AND — All match', or: 'OR — Any match' };
 export function label(data) {
   if (logic[data.kind])
     return data.conditions
-      .map(rule => label({ ...rule, kind: 'condition' }))
+      .map(rule =>
+        label({ ...rule, kind: 'condition', goal: data.goal, mixedTarget: data.mixedTarget })
+      )
       .join(` ${data.kind.toUpperCase()} `);
   if (data.kind === 'update') return 'On each update';
   if (data.kind === 'condition') {
-    if (data.metric === 'target')
-      return `Ratio ${data.op === '>=' ? 'reaches' : data.op} ${data.goal ?? `target (${data.value})`}`;
+    if (data.metric === 'target') {
+      const target = data.mixedTarget
+        ? 'per-instance target'
+        : (data.goal ?? `target (${data.value})`);
+      return `Ratio ${data.op === '>=' ? 'reaches' : data.op} ${target}`;
+    }
     return `${metrics[data.metric]} ${data.op} ${data.value ?? '?'}`;
   }
   return actions[data.kind] + (data.value != null ? `: ${data.value} KiB/s` : '');
@@ -45,6 +51,19 @@ export function impact(flow) {
 export function outputs(kind) {
   if (kind === 'condition' || logic[kind]) return ['next', 'otherwise'];
   return ['update', 'upload', 'download'].includes(kind) ? ['next'] : [];
+}
+
+// Rust round trips can reorder fields and add null links to terminal blocks.
+export function comparable(flow) {
+  return JSON.stringify(flow, (_, value) => {
+    if (value === null) return undefined;
+    if (typeof value !== 'object' || Array.isArray(value)) return value;
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map(key => [key, value[key]])
+    );
+  });
 }
 
 export function activeFlow(instance) {

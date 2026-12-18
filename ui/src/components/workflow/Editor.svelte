@@ -1,5 +1,5 @@
 <script>
-  import { setContext, untrack } from 'svelte';
+  import { getContext, setContext, untrack } from 'svelte';
   import {
     SvelteFlow,
     Background,
@@ -44,6 +44,7 @@
   import Group from './Group.svelte';
 
   let { instance, count, save, close, busy = $bindable() } = $props();
+  const bulk = getContext('bulkAutomation');
   const { screenToFlowPosition, fitView } = useSvelteFlow();
   const initial = untrack(() => instance.workflow ?? convert(instance));
   const layout = graph(initial);
@@ -83,7 +84,7 @@
   let blocks = $derived(
     nodes.map(({ id, data }, i) => ({
       value: id,
-      label: `${i + 1}. ${label(data)}`,
+      label: `${i + 1}. ${label({ ...data, mixedTarget: bulk?.mixedTarget })}`,
       icon: icons[data.metric ?? data.kind],
     }))
   );
@@ -368,9 +369,11 @@
     <button aria-label="Redo" title="Redo" disabled={!future.length} onclick={() => restore(false)}>
       <Redo2 size={16} aria-hidden="true" />
     </button>
-    <button aria-pressed={testing} onclick={() => (testing = !testing)}>
-      <FlaskConical size={15} aria-hidden="true" />Test
-    </button>
+    {#if !bulk}
+      <button aria-pressed={testing} onclick={() => (testing = !testing)}>
+        <FlaskConical size={15} aria-hidden="true" />Test
+      </button>
+    {/if}
     {#if count}
       <div class="w-64 max-w-full">
         <Dropdown
@@ -564,7 +567,9 @@
           {/if}
         {/if}
       {/if}
-      {#if testing}
+      {#if bulk}
+        <p>Test is available when editing one instance.</p>
+      {:else if testing}
         <h2>Test without applying</h2>
         <label>Sample ratio<input type="number" min="0" step="any" bind:value={ratio} /></label>
         <p>Other values use this instance’s stats.</p>

@@ -1,4 +1,5 @@
 <script>
+  import { getContext } from 'svelte';
   import { Ban, Maximize, Plus, Settings2, Workflow } from '@lucide/svelte';
   import { library } from '$lib/core/library.js';
   import { activeFlow, convert, impact, validate, workflowChoices } from '$lib/core/workflow.js';
@@ -6,7 +7,9 @@
   import Dropdown from '../common/Dropdown.svelte';
 
   let { instance, save, edit, manage } = $props();
-  let flow = $derived(activeFlow(instance));
+  const bulk = getContext('bulkAutomation');
+  let flow = $derived(bulk ? instance.workflow : activeFlow(instance));
+  let pending = $derived(bulk && flow === undefined);
   let choices = $derived(workflowChoices($library.items));
   let busy = $state(false);
   let error = $state('');
@@ -21,27 +24,41 @@
   }
 </script>
 
-<Card class="flex flex-1 flex-col text-xs">
-  <div class="flex h-8 items-center gap-2 border-b px-2.5 text-muted-foreground">
-    <Workflow size={13} aria-hidden="true" />
-    <h2 class="flex-1 text-[0.625rem] font-semibold uppercase tracking-[0.16em]">Automation</h2>
-    <button title="Manage workflows" aria-label="Manage workflows" onclick={manage}>
-      <Settings2 size={15} />
+{#snippet editButton()}
+  {#if flow}
+    <button title="Edit workflow" aria-label="Edit workflow" onclick={() => edit(instance)}>
+      <Maximize size={15} aria-hidden="true" />
     </button>
-    {#if flow}
-      <button title="Edit workflow" aria-label="Edit workflow" onclick={() => edit(instance)}>
-        <Maximize size={15} />
+  {/if}
+{/snippet}
+
+<Card class="flex flex-1 flex-col text-xs {bulk ? 'border-0 shadow-none' : ''}">
+  {#if !bulk}
+    <div class="flex h-8 items-center gap-2 border-b px-2.5 text-muted-foreground">
+      <Workflow size={13} aria-hidden="true" />
+      <h2 class="flex-1 text-[0.625rem] font-semibold uppercase tracking-[0.16em]">Automation</h2>
+      <button title="Manage workflows" aria-label="Manage workflows" onclick={manage}>
+        <Settings2 size={15} />
       </button>
-    {/if}
-  </div>
+      {@render editButton()}
+    </div>
+  {/if}
   <div class="flex items-center gap-2 p-2" inert={busy}>
     <div class="min-w-0 flex-1">
       <Dropdown
-        label="Automation"
-        value={flow ? 'current' : 'off'}
+        label={pending ? 'Choose a workflow…' : 'Automation'}
+        value={pending ? undefined : flow ? 'current' : 'off'}
         options={[
           { value: 'off', label: 'No automation', icon: Ban },
-          ...(flow ? [{ value: 'current', label: `${flow.name} (current)`, icon: Workflow }] : []),
+          ...(flow
+            ? [
+                {
+                  value: 'current',
+                  label: bulk ? flow.name : `${flow.name} (current)`,
+                  icon: Workflow,
+                },
+              ]
+            : []),
           ...choices.map((item, value) => ({
             value,
             label:
@@ -54,6 +71,7 @@
         onchange={value => apply(value === 'off' ? null : choices[value])}
       />
     </div>
+    {#if bulk}{@render editButton()}{/if}
     <button
       aria-label="Create workflow"
       title="Create workflow"

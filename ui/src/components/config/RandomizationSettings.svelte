@@ -43,13 +43,14 @@
         </span>
         <input
           id="randomRange"
+          aria-label="Randomization range in percent"
           type="range"
           bind:value={rangePercent}
           {disabled}
           min="1"
           max="50"
           step="1"
-          class="h-1.5 flex-1 cursor-pointer appearance-none accent-primary"
+          class="h-1.5 min-w-0 flex-1 cursor-pointer appearance-none accent-primary"
           style="background: linear-gradient(to right, var(--color-primary) {((rangePercent - 1) /
             49) *
             100}%, var(--color-border) {((rangePercent - 1) / 49) * 100}%);"
