@@ -8,6 +8,9 @@
   const selected = getContext('selectedBlock');
   const edit = getContext('editBlock');
   const links = getContext('workflowLinks');
+  const bulk = getContext('bulkAutomation');
+  const mixedTarget = $derived(bulk?.mixedTarget);
+  const text = $derived(label({ ...data, mixedTarget }));
   let condition = $derived(outputs(data.kind).length === 2);
 </script>
 
@@ -28,7 +31,7 @@
     />{/if}
   <Icon size={16} class="shrink-0" aria-hidden="true" />
   {#if data.conditions}
-    <div class="min-w-0" title={label(data)}>
+    <div class="min-w-0" title={text}>
       {#if edit}
         <button class="font-bold hover:underline" onclick={() => edit(id, data)}>
           {data.kind.toUpperCase()} · {data.conditions.length}
@@ -41,6 +44,7 @@
           {label({
             ...rule,
             kind: 'condition',
+            mixedTarget,
             goal: rule.metric === 'target' ? data.goal : undefined,
           })}
         </div>
@@ -49,10 +53,10 @@
     </div>
   {:else if edit && (data.value != null || data.kind === 'delete_file')}
     <button class="text-left font-bold hover:underline" onclick={() => edit(id, data)}>
-      {label(data)}
+      {text}
     </button>
   {:else}
-    <strong>{label(data)}</strong>
+    <strong>{text}</strong>
   {/if}
   {#each outputs(data.kind) as port (port)}
     {@const yes = port === 'next'}

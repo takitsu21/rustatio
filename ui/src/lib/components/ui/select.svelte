@@ -109,6 +109,7 @@
   async function onButtonKeydown(event) {
     if (event.key === 'Escape') {
       if (!open) return;
+      event.preventDefault();
       close();
       buttonEl?.focus();
       event.stopPropagation();
@@ -130,6 +131,7 @@
 
   function onMenuKeydown(event) {
     if (event.key === 'Escape') {
+      event.preventDefault();
       close();
       buttonEl?.focus();
       event.stopPropagation();

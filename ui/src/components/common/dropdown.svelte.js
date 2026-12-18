@@ -23,6 +23,7 @@ export function createDropdown({
   function onButtonKeydown(event) {
     if (!keyboard) return;
     if (event.key === 'Escape') {
+      if (state.open) event.preventDefault();
       close();
       return;
     }
@@ -33,6 +34,11 @@ export function createDropdown({
 
   function onOptionKeydown(event, value) {
     if (!keyboard) return;
+    if (event.key === 'Escape') {
+      onButtonKeydown(event);
+      state.container?.querySelector('button')?.focus();
+      return;
+    }
     if (event.key !== 'Enter' && event.key !== ' ') return;
     if (preventDefault) event.preventDefault();
     select(value);

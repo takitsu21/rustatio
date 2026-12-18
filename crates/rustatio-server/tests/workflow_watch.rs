@@ -32,7 +32,7 @@ impl Drop for TestServer {
 }
 
 impl TestServer {
-    async fn start(workflow: Value) -> Result<Self> {
+    async fn start(workflow: Value, auto_start: bool) -> Result<Self> {
         let temp = tempfile::tempdir()?;
         let watch_dir = temp.path().join("watch");
         std::fs::create_dir(&watch_dir)?;
@@ -47,7 +47,7 @@ impl TestServer {
             .env("DATA_DIR", data_dir)
             .env("WATCH_DIR", &watch_dir)
             .env("WATCH_ENABLED", "true")
-            .env("WATCH_AUTO_START", "true")
+            .env("WATCH_AUTO_START", auto_start.to_string())
             .env("AUTH_TOKEN", TOKEN)
             .env("MCP_ENABLED", "false")
             .env("SCHEDULER_INTERVAL_MS", "50")
@@ -140,13 +140,9 @@ impl TestServer {
         Ok(path)
     }
 
-    async fn import_running(&self, name: &str, workflow: &str) -> Result<(PathBuf, String)> {
+    async fn import(&self, name: &str, workflow: &str) -> Result<(PathBuf, String)> {
         let file = self.write_torrent(name, 1_000_000).await?;
-        let items = self
-            .wait_instances("watch import running", |items| {
-                items.len() == 1 && state_is(&items[0], "running")
-            })
-            .await?;
+        let items = self.wait_instances("watch import", |items| items.len() == 1).await?;
         assert_watch_source(&items[0], workflow)?;
         let id = instance_id(&items)?;
         Ok((file, id))
@@ -178,8 +174,13 @@ impl TestServer {
         }
     }
 
-    async fn trigger(&self, id: &str) {
-        let _ = self.api(Method::POST, &format!("/faker/{id}/stats-only"), None).await;
+    // A terminal action can finish between polls. Verify the import before allowing
+    // the scheduler to run the workflow, then wait only for its durable outcome.
+    async fn terminal(name: &str, workflow: &str, action: &str) -> Result<(Self, PathBuf)> {
+        let server = Self::start(completion_flow(workflow, action), false).await?;
+        let (file, id) = server.import(name, workflow).await?;
+        server.api(Method::POST, "/grid/start", Some(json!({"ids": [id]}))).await?;
+        Ok((server, file))
     }
 
     async fn status(&self) -> Result<Value> {
@@ -289,9 +290,7 @@ fn assert_watch_source(item: &Value, workflow: &str) -> Result<()> {
 
 #[tokio::test]
 async fn watch_stop_workflow_stops_and_keeps_torrent_file() -> Result<()> {
-    let server = TestServer::start(completion_flow("Watch stop", "stop")).await?;
-    let (file, id) = server.import_running("stop-demo", "Watch stop").await?;
-    server.trigger(&id).await;
+    let (server, file) = TestServer::terminal("stop-demo", "Watch stop", "stop").await?;
     let items = server
         .wait_instances("stop condition met", |items| {
             items.len() == 1
@@ -314,9 +313,8 @@ async fn watch_stop_workflow_stops_and_keeps_torrent_file() -> Result<()> {
 
 #[tokio::test]
 async fn watch_idle_workflow_keeps_connection_and_file() -> Result<()> {
-    let server = TestServer::start(completion_flow("Watch idle", "idle")).await?;
-    let (file, id) = server.import_running("idle-demo", "Watch idle").await?;
-    server.trigger(&id).await;
+    let server = TestServer::start(completion_flow("Watch idle", "idle"), true).await?;
+    let (file, _) = server.import("idle-demo", "Watch idle").await?;
     let items = server
         .wait_instances("idle condition met", |items| {
             items.len() == 1
@@ -339,9 +337,8 @@ async fn watch_idle_workflow_keeps_connection_and_file() -> Result<()> {
 
 #[tokio::test]
 async fn watch_delete_file_workflow_removes_file_and_instance() -> Result<()> {
-    let server = TestServer::start(completion_flow("Watch cleanup", "delete_file")).await?;
-    let (file, id) = server.import_running("delete-demo", "Watch cleanup").await?;
-    server.trigger(&id).await;
+    let (server, file) =
+        TestServer::terminal("delete-demo", "Watch cleanup", "delete_file").await?;
     server.wait_instances("instance removal", <[Value]>::is_empty).await?;
     if Path::new(&file).exists() {
         bail!("delete_file workflow must remove the watch file");
@@ -351,9 +348,8 @@ async fn watch_delete_file_workflow_removes_file_and_instance() -> Result<()> {
 
 #[tokio::test]
 async fn watch_delete_action_removes_instance_and_keeps_file() -> Result<()> {
-    let server = TestServer::start(completion_flow("Watch delete", "delete")).await?;
-    let (file, id) = server.import_running("delete-instance-demo", "Watch delete").await?;
-    server.trigger(&id).await;
+    let (server, file) =
+        TestServer::terminal("delete-instance-demo", "Watch delete", "delete").await?;
     server.wait_instances("instance removal", <[Value]>::is_empty).await?;
     if !Path::new(&file).exists() {
         bail!("delete action must keep the watch file");
@@ -364,8 +360,11 @@ async fn watch_delete_action_removes_instance_and_keeps_file() -> Result<()> {
 
 #[tokio::test]
 async fn watch_unmatched_condition_keeps_running_instance_and_file() -> Result<()> {
-    let server = TestServer::start(not_met_flow()).await?;
-    let (file, id) = server.import_running("keep-demo", "Watch keeps file").await?;
+    let server = TestServer::start(not_met_flow(), true).await?;
+    let (file, id) = server.import("keep-demo", "Watch keeps file").await?;
+    server
+        .wait_instances("auto-start", |items| items.len() == 1 && state_is(&items[0], "running"))
+        .await?;
     let stats = server.api(Method::POST, &format!("/faker/{id}/stats-only"), None).await?;
     if stats["stop_condition_met"] != false
         || stats["delete_torrent_file"] != false

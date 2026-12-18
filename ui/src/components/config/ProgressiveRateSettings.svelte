@@ -46,13 +46,14 @@
         </span>
         <input
           id="progressiveDuration"
+          aria-label="Duration in hours"
           type="range"
           bind:value={durationHours}
           {disabled}
           min="0.5"
           max="24"
           step="0.5"
-          class="h-1.5 flex-1 cursor-pointer appearance-none accent-primary"
+          class="h-1.5 min-w-0 flex-1 cursor-pointer appearance-none accent-primary"
           style="background: linear-gradient(to right, var(--color-primary) {((durationHours -
             0.5) /
             23.5) *
@@ -67,7 +68,7 @@
         </div>
       </div>
 
-      <div class="grid grid-cols-2 border-t border-border">
+      <div class="grid sm:grid-cols-2 border-t border-border">
         <div class="border-r border-border p-2">
           <div class="mb-1.5 text-[0.5625rem] uppercase tracking-wider text-stat-upload">
             ↑ Upload
@@ -90,6 +91,7 @@
               </div>
               <Input
                 id="targetUpload"
+                aria-label="Target upload rate in KB/s"
                 type="number"
                 bind:value={targetUploadRate}
                 {disabled}
@@ -124,6 +126,7 @@
               </div>
               <Input
                 id="targetDownload"
+                aria-label="Target download rate in KB/s"
                 type="number"
                 bind:value={targetDownloadRate}
                 {disabled}

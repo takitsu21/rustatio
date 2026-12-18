@@ -1,4 +1,4 @@
-import { convert, validate } from '../core/workflow.js';
+import { comparable, convert, validate } from '../core/workflow.js';
 
 export const disabledAutomation = {
   workflow: null,
@@ -23,19 +23,6 @@ function snapshot(settings) {
   )
     return convert(settings, true);
   return null;
-}
-
-// Rust round trips can reorder fields and add null links to terminal blocks.
-function comparable(flow) {
-  return JSON.stringify(flow, (_, value) => {
-    if (value === null) return undefined;
-    if (typeof value !== 'object' || Array.isArray(value)) return value;
-    return Object.fromEntries(
-      Object.keys(value)
-        .sort()
-        .map(key => [key, value[key]])
-    );
-  });
 }
 
 export function importWorkflow(settings = {}) {

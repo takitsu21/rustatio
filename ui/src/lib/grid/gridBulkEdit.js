@@ -1,9 +1,10 @@
-import { normalizePresetSettings } from '../presets/customPreset.js';
+import { activeFlow, comparable, validate } from '../core/workflow.js';
+import { disabledAutomation, normalizePresetSettings } from '../presets/customPreset.js';
 
-export function isMixed(values) {
+export function isMixed(values, serialize = JSON.stringify) {
   if (values.length <= 1) return false;
-  const first = JSON.stringify(values[0]);
-  return values.slice(1).some(value => JSON.stringify(value) !== first);
+  const first = serialize(values[0]);
+  return values.slice(1).some(value => serialize(value) !== first);
 }
 
 function firstValue(values, fallback = null) {
@@ -18,19 +19,26 @@ function getCommonSection(instances, projector, fallback = null) {
   };
 }
 
+function cloneSection(section) {
+  return { ...section, value: { ...section.value } };
+}
+
+export function undoSection(sections, original, key) {
+  return { ...sections, [key]: cloneSection(original[key]) };
+}
+
 function cloneBulkEditState(state) {
   return {
     ...state,
     sections: Object.fromEntries(
-      Object.entries(state.sections || {}).map(([key, section]) => [
-        key,
-        {
-          ...section,
-          value: { ...(section?.value || {}) },
-        },
-      ])
+      Object.entries(state.sections || {}).map(([key, section]) => [key, cloneSection(section)])
     ),
   };
+}
+
+function idleSection(instances, key) {
+  const { mixed, value } = getCommonSection(instances, instance => instance[key] ?? false);
+  return { apply: false, mixed, value: { [key]: mixed ? undefined : value } };
 }
 
 export function createBulkEditState(instances = []) {
@@ -62,23 +70,8 @@ export function createBulkEditState(instances = []) {
     targetDownloadRate: inst.targetDownloadRate,
     progressiveDurationHours: inst.progressiveDurationHours,
   }));
-  const stopConditions = getCommonSection(instances, inst => ({
-    stopAtRatioEnabled: inst.stopAtRatioEnabled,
-    stopAtRatio: inst.stopAtRatio,
-    randomizeRatio: inst.randomizeRatio,
-    randomRatioRangePercent: inst.randomRatioRangePercent,
-    effectiveStopAtRatio: inst.effectiveStopAtRatio ?? null,
-    stopAtUploadedEnabled: inst.stopAtUploadedEnabled,
-    stopAtUploadedGB: inst.stopAtUploadedGB,
-    stopAtDownloadedEnabled: inst.stopAtDownloadedEnabled,
-    stopAtDownloadedGB: inst.stopAtDownloadedGB,
-    stopAtSeedTimeEnabled: inst.stopAtSeedTimeEnabled,
-    stopAtSeedTimeHours: inst.stopAtSeedTimeHours,
-    idleWhenNoLeechers: inst.idleWhenNoLeechers,
-    idleWhenNoSeeders: inst.idleWhenNoSeeders,
-    postStopAction: inst.postStopAction,
-  }));
-  const automation = getCommonSection(instances, inst => inst.workflow ?? null);
+  const workflows = instances.map(activeFlow);
+  const mixed = isMixed(workflows, comparable);
 
   const sections = {
     client: { apply: false, ...client },
@@ -87,8 +80,14 @@ export function createBulkEditState(instances = []) {
     timing: { apply: false, ...timing },
     randomization: { apply: false, ...randomization },
     progressive: { apply: false, ...progressive },
-    stopConditions: { apply: false, ...stopConditions },
-    automation: { apply: false, ...automation },
+    idleWhenNoLeechers: idleSection(instances, 'idleWhenNoLeechers'),
+    idleWhenNoSeeders: idleSection(instances, 'idleWhenNoSeeders'),
+    automation: {
+      apply: false,
+      mixed,
+      // Undefined means no choice yet; null explicitly clears automation.
+      value: { workflow: mixed ? undefined : firstValue(workflows) },
+    },
   };
 
   return {
@@ -110,21 +109,8 @@ const SECTION_KEYS = {
     'targetDownloadRate',
     'progressiveDurationHours',
   ],
-  stopConditions: [
-    'stopAtRatioEnabled',
-    'stopAtRatio',
-    'randomizeRatio',
-    'randomRatioRangePercent',
-    'stopAtUploadedEnabled',
-    'stopAtUploadedGB',
-    'stopAtDownloadedEnabled',
-    'stopAtDownloadedGB',
-    'stopAtSeedTimeEnabled',
-    'stopAtSeedTimeHours',
-    'idleWhenNoLeechers',
-    'idleWhenNoSeeders',
-    'postStopAction',
-  ],
+  idleWhenNoLeechers: ['idleWhenNoLeechers'],
+  idleWhenNoSeeders: ['idleWhenNoSeeders'],
 };
 
 const RATIO_KEYS = [
@@ -132,6 +118,17 @@ const RATIO_KEYS = [
   'stopAtRatio',
   'randomizeRatio',
   'randomRatioRangePercent',
+];
+
+const LEGACY_KEYS = [
+  ...RATIO_KEYS,
+  'stopAtUploadedEnabled',
+  'stopAtUploadedGB',
+  'stopAtDownloadedEnabled',
+  'stopAtDownloadedGB',
+  'stopAtSeedTimeEnabled',
+  'stopAtSeedTimeHours',
+  'postStopAction',
 ];
 
 function pickDefined(settings, keys) {
@@ -144,7 +141,7 @@ function pickDefined(settings, keys) {
   return picked;
 }
 
-export function applyPresetToBulkState(state, preset) {
+export function applyPresetToBulkState(state, preset, clientVersions = {}) {
   if (!preset?.settings) {
     return state;
   }
@@ -158,10 +155,6 @@ export function applyPresetToBulkState(state, preset) {
     if (Object.keys(picked).length === 0) {
       continue;
     }
-    if (sectionName === 'stopConditions' && RATIO_KEYS.some(key => picked[key] !== undefined)) {
-      picked.effectiveStopAtRatio = null;
-    }
-
     const section = next.sections[sectionName];
     section.apply = true;
     section.value = {
@@ -170,63 +163,89 @@ export function applyPresetToBulkState(state, preset) {
     };
   }
 
+  if (next.sections.client.apply) {
+    const client = next.sections.client.value;
+    const versions = clientVersions[client.selectedClient];
+    if (versions?.length && !versions.includes(client.selectedClientVersion)) {
+      client.selectedClientVersion = versions[0];
+    }
+  }
+
   next.sections.automation = {
     apply: true,
-    mixed: false,
-    value: { workflow: settings.workflow ?? null },
+    mixed: state.sections.automation.mixed,
+    value: { ...pickDefined(settings, LEGACY_KEYS), workflow: settings.workflow ?? null },
   };
 
   return next;
+}
+
+export function sectionSummary(key, section, first, clients = []) {
+  if (!section.apply && section.mixed) return 'Mixed';
+  const value = section.apply ? section.value : first;
+  switch (key) {
+    case 'client': {
+      const name = clients.find(client => client.id === value.selectedClient)?.name;
+      const port = value.vpnPortSync ? 'VPN sync' : `Port ${value.port}`;
+      return `${name ?? value.selectedClient} ${value.selectedClientVersion ?? ''} · ${port}`;
+    }
+    case 'rates':
+      return `${value.uploadRate} up · ${value.downloadRate} down KB/s`;
+    case 'initial':
+      return `${value.completionPercent}% complete · ${value.initialUploaded} MB uploaded`;
+    case 'timing':
+      return `Refresh ${value.updateIntervalSeconds}s · Scrape ${value.scrapeInterval}s`;
+    case 'randomization':
+      return value.randomizeRates ? `±${value.randomRangePercent}%` : 'Off';
+    case 'progressive':
+      return value.progressiveRatesEnabled
+        ? `${value.targetUploadRate} up · ${value.targetDownloadRate} down KB/s in ${value.progressiveDurationHours} h`
+        : 'Off';
+    case 'automation': {
+      const flow = section.apply ? value.workflow : activeFlow(first);
+      return flow === undefined ? 'Choose a workflow' : flow?.name || 'No automation';
+    }
+  }
+}
+
+export function automationError(section) {
+  if (!section?.apply) return '';
+  const { workflow } = section.value;
+  if (workflow === undefined) return 'Choose a workflow or select No automation.';
+  return workflow ? validate(workflow) : '';
+}
+
+function ratioChanged(instance, settings) {
+  return RATIO_KEYS.some(key => key in settings && instance[key] !== settings[key]);
+}
+
+export function automationPreview(instances, settings) {
+  const goal = getCommonSection(instances, instance => {
+    if (!(settings.stopAtRatioEnabled ?? instance.stopAtRatioEnabled)) return null;
+    const effective = ratioChanged(instance, settings) ? null : instance.effectiveStopAtRatio;
+    return effective ?? settings.stopAtRatio ?? instance.stopAtRatio;
+  });
+  return {
+    workflow: settings.workflow,
+    mixedTarget: goal.mixed,
+    stopAtRatioEnabled: !goal.mixed && goal.value != null,
+    stopAtRatio: goal.mixed ? null : goal.value,
+  };
 }
 
 export function mergeBulkSectionsIntoInstance(instance, sections) {
   const merged = { ...instance };
 
   if (sections.automation?.apply) {
-    const workflow = sections.automation.value?.workflow ?? null;
-    merged.workflow = workflow;
-    if (!workflow) {
-      merged.stopAtRatioEnabled = false;
-      merged.effectiveStopAtRatio = null;
-      merged.stopAtUploadedEnabled = false;
-      merged.stopAtDownloadedEnabled = false;
-      merged.stopAtSeedTimeEnabled = false;
-    }
+    const { workflow } = sections.automation.value;
+    if (workflow === undefined) throw new Error(automationError(sections.automation));
+    Object.assign(merged, workflow ? sections.automation.value : disabledAutomation);
+    if (ratioChanged(instance, merged)) merged.effectiveStopAtRatio = null;
   }
 
-  for (const sectionName of [
-    'client',
-    'rates',
-    'initial',
-    'timing',
-    'randomization',
-    'progressive',
-  ]) {
+  for (const sectionName of Object.keys(SECTION_KEYS)) {
     if (sections[sectionName]?.apply) {
       Object.assign(merged, sections[sectionName].value);
-    }
-  }
-  if (sections.stopConditions?.apply) {
-    const clearing = sections.automation?.apply && !merged.workflow;
-    const preserving = !sections.automation?.apply && merged.workflow;
-    if (clearing || preserving) {
-      Object.assign(
-        merged,
-        pickDefined(sections.stopConditions.value, ['idleWhenNoLeechers', 'idleWhenNoSeeders'])
-      );
-      return merged;
-    }
-    const { effectiveStopAtRatio, ...stopConditionValues } = sections.stopConditions.value;
-    const ratioChanged =
-      instance.stopAtRatioEnabled !== stopConditionValues.stopAtRatioEnabled ||
-      instance.stopAtRatio !== stopConditionValues.stopAtRatio ||
-      instance.randomizeRatio !== stopConditionValues.randomizeRatio ||
-      instance.randomRatioRangePercent !== stopConditionValues.randomRatioRangePercent;
-
-    Object.assign(merged, stopConditionValues);
-
-    if (ratioChanged) {
-      merged.effectiveStopAtRatio = effectiveStopAtRatio ?? null;
     }
   }
 
@@ -234,13 +253,14 @@ export function mergeBulkSectionsIntoInstance(instance, sections) {
 }
 
 export function buildBulkUpdateEntries(instances, sections, buildConfig) {
-  return instances.map(instance => {
-    const merged = mergeBulkSectionsIntoInstance(instance, sections);
-    return {
-      id: instance.id,
-      config: buildConfig(merged),
-    };
-  });
+  const mergedInstances = instances.map(instance =>
+    mergeBulkSectionsIntoInstance(instance, sections)
+  );
+  const entries = mergedInstances.map(instance => ({
+    id: instance.id,
+    config: buildConfig(instance),
+  }));
+  return { entries, mergedInstances };
 }
 
 export function mapServerInstance(serverInst) {
@@ -262,15 +282,15 @@ export function mapServerInstance(serverInst) {
     randomRangePercent: config.random_range_percent,
     updateIntervalSeconds: config.update_interval_seconds ?? 5,
     scrapeInterval: config.scrape_interval ?? 60,
-    stopAtRatioEnabled: config.stop_at_ratio !== null,
+    stopAtRatioEnabled: config.stop_at_ratio != null,
     stopAtRatio: config.stop_at_ratio || 2.0,
     randomizeRatio: config.randomize_ratio || false,
     randomRatioRangePercent: config.random_ratio_range_percent ?? 10,
-    stopAtUploadedEnabled: config.stop_at_uploaded !== null,
+    stopAtUploadedEnabled: config.stop_at_uploaded != null,
     stopAtUploadedGB: (config.stop_at_uploaded || 0) / (1024 * 1024 * 1024),
-    stopAtDownloadedEnabled: config.stop_at_downloaded !== null,
+    stopAtDownloadedEnabled: config.stop_at_downloaded != null,
     stopAtDownloadedGB: (config.stop_at_downloaded || 0) / (1024 * 1024 * 1024),
-    stopAtSeedTimeEnabled: config.stop_at_seed_time !== null,
+    stopAtSeedTimeEnabled: config.stop_at_seed_time != null,
     stopAtSeedTimeHours: (config.stop_at_seed_time || 0) / 3600,
     idleWhenNoLeechers: config.idle_when_no_leechers || false,
     idleWhenNoSeeders: config.idle_when_no_seeders || false,

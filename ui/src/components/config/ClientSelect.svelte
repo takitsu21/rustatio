@@ -4,6 +4,7 @@
   import { createDropdown } from '../common/dropdown.svelte.js';
 
   let {
+    id,
     clients,
     value = $bindable(),
     disabled = false,
@@ -13,6 +14,7 @@
 
   const selectedClient = $derived(clients.find(c => c.id === value));
   const { state, toggle, select, onButtonKeydown, onOptionKeydown } = createDropdown({
+    preventDefault: true,
     disabled: () => disabled,
     onSelect: clientId => {
       value = clientId;
@@ -24,6 +26,8 @@
 <div class="relative {className}" bind:this={state.container}>
   <!-- Selected value button -->
   <button
+    {id}
+    aria-expanded={state.open}
     type="button"
     {disabled}
     onclick={toggle}
