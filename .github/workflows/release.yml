@@ -659,17 +659,33 @@ jobs:
           echo "Release ${TAG} has been published!"
           echo "Binaries are now available on GitHub Releases"
 
+  prepare-copr:
+    needs: prepare-release
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prepare-copr.yml # zizmor: ignore[self-repository]
+    with:
+      tag: ${{ needs.prepare-release.outputs.tag }}
+
   test-rpm:
     needs: [prepare-release, publish-release]
     permissions:
       contents: read
     # actionlint does not yet support the $/ shorthand.
-    uses: ./.github/workflows/rpm.yml # zizmor: ignore[self-repository]
-    secrets:
-      COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
+    uses: ./.github/workflows/verify-rpm.yml # zizmor: ignore[self-repository]
     with:
       tag: ${{ needs.prepare-release.outputs.tag }}
-      publish: ${{ vars.COPR_PROJECT != '' }}
+
+  submit-copr:
+    needs: [prepare-copr, test-rpm]
+    if: vars.COPR_PROJECT != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/submit-copr.yml # zizmor: ignore[self-repository]
+    with:
+      artifact-id: ${{ needs.prepare-copr.outputs.artifact-id }}
+    secrets:
+      COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
 
   deploy-pages:
     name: Deploy to GitHub Pages

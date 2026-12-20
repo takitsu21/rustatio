@@ -1,0 +1,42 @@
+name: Submit to COPR
+
+on:
+  workflow_call:
+    inputs:
+      artifact-id:
+        required: true
+        type: string
+    secrets:
+      COPR_CONFIG:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  submit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ inputs.artifact-id }}
+          path: ${{ runner.temp }}/srpm
+          merge-multiple: true
+      - name: Queue verified source RPM
+        shell: bash
+        env:
+          COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
+          COPR_PROJECT: ${{ vars.COPR_PROJECT }}
+        run: |
+          printf '%s\n' "${COPR_CONFIG:?Missing COPR_CONFIG}" |
+            docker run --rm -i -e COPR_PROJECT -v "$RUNNER_TEMP/srpm:/srpm:ro" fedora:latest bash -euc '
+              mkdir -p ~/.config
+              umask 077
+              cat > ~/.config/copr
+              dnf -qy install copr-cli
+              copr-cli build --nowait "${COPR_PROJECT:?Missing COPR_PROJECT}" /srpm/*.src.rpm
+            ' | tee "$RUNNER_TEMP/copr.log"
+          {
+            echo 'COPR accepted the build. Its final status is tracked separately.'
+            sed -nE 's|^[[:space:]]*(https://[^[:space:]]+/coprs/build/[0-9]+/?)$|[View COPR build](\1)|p' "$RUNNER_TEMP/copr.log"
+          } >> "$GITHUB_STEP_SUMMARY"
