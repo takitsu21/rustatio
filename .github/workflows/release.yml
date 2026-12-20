@@ -464,6 +464,11 @@ jobs:
             name: "Linux-amd64"
             arch: "amd64"
             os_name: "Linux"
+          - platform: "ubuntu-24.04-arm"
+            args: "--target aarch64-unknown-linux-gnu --bundles deb"
+            name: "Linux-arm64"
+            arch: "arm64"
+            os_name: "Linux"
 
           # Windows builds
           - platform: "windows-latest"
@@ -503,7 +508,7 @@ jobs:
           fi
 
       - name: Install system dependencies (Ubuntu)
-        if: matrix.platform == 'ubuntu-24.04'
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -538,7 +543,7 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Build UI for Desktop (without GitHub Pages base path)
         run: mise run build:web
@@ -561,8 +566,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
-          TAURI_SIGNING_RPM_KEY: ${{ runner.os == 'Linux' && secrets.RPM_PRIVATE_KEY || '' }}
-          TAURI_SIGNING_RPM_KEY_PASSPHRASE: ${{ runner.os == 'Linux' && secrets.RPM_KEY_PASSPHRASE || '' }}
+          TAURI_SIGNING_RPM_KEY: ${{ matrix.name == 'Linux-amd64' && secrets.RPM_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_RPM_KEY_PASSPHRASE: ${{ matrix.name == 'Linux-amd64' && secrets.RPM_KEY_PASSPHRASE || '' }}
         with:
           projectPath: crates/rustatio-desktop
           tagName: ${{ needs.prepare-release.outputs.tag }}
@@ -574,24 +579,113 @@ jobs:
           updaterJsonKeepUniversal: false
 
       - name: Verify RPM signature before publishing
-        if: runner.os == 'Linux'
+        if: matrix.name == 'Linux-amd64'
         env:
           TARGET: ${{ steps.target.outputs.target }}
           VERSION: ${{ needs.prepare-release.outputs.version }}
         run: bash scripts/verify-rpm.sh "target/$TARGET/release/bundle/rpm/Rustatio-$VERSION-1.x86_64.rpm"
 
+      - name: Test native Debian package installation
+        if: runner.os == 'Linux'
+        env:
+          TARGET: ${{ steps.target.outputs.target }}
+          VERSION: ${{ needs.prepare-release.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          deb="$PWD/target/$TARGET/release/bundle/deb/Rustatio_${VERSION}_${ARCH}.deb"
+          docker run --rm -v "$deb:/tmp/rustatio.deb:ro" ubuntu:24.04 bash -eu -c '
+            apt-get update -qq
+            DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends /tmp/rustatio.deb
+            libs=$(ldd /usr/bin/rustatio-desktop)
+            echo "$libs"
+            [[ "$libs" != *"not found"* ]]
+          '
+
+      - name: Stage Debian package for APT
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: deb-${{ matrix.arch }}
+          path: target/${{ steps.target.outputs.target }}/release/bundle/deb/Rustatio_${{ needs.prepare-release.outputs.version }}_${{ matrix.arch }}.deb
+          if-no-files-found: error
+          retention-days: 1
+
   prepare-pages:
     name: Prepare GitHub Pages
-    needs: [prepare-release, build-web-assets]
+    needs: [prepare-release, build-web-assets, build-tauri]
+    environment: release-signing
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Download web dist artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: web-dist-pages
           path: ./ui/dist
+
+      - name: Download Debian packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: deb-*
+          merge-multiple: true
+          path: ./debs
+
+      - name: Install APT repository tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apt-utils gnupg
+
+      - name: Sign APT repository with the release key
+        env:
+          VERSION: ${{ needs.prepare-release.outputs.version }}
+          SIGNING_KEY: ${{ secrets.RPM_PRIVATE_KEY }}
+          PASSPHRASE: ${{ secrets.RPM_KEY_PASSPHRASE }}
+        run: bash scripts/apt.sh "$VERSION" debs ui/dist/apt
+
+      - name: Retain packages for cached APT indexes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare-release.outputs.version }}
+        run: |
+          # Add the previous two releases after indexing so fresh clients see only the latest.
+          gh api --paginate 'repos/{owner}/{repo}/releases?per_page=100' |
+            jq -sr --arg version "$VERSION" '
+              def semver: split(".") | map(tonumber);
+              [ .[][]
+                | select(.draft or .prerelease | not)
+                | select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
+                | .version = (.tag_name | ltrimstr("v"))
+                | select((.version | semver) < ($version | semver)) ]
+              | sort_by(.version | semver) | reverse | .[:2][]
+              | .version as $v
+              | ("amd64", "arm64") as $arch
+              | .assets[]
+              | select(.name == "Rustatio_\($v)_\($arch).deb")
+              | [$v, $arch, .digest] | @tsv
+            ' |
+            while IFS=$'\t' read -r previous arch digest; do
+              [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || {
+                echo "Missing or invalid digest for $previous ($arch)" >&2
+                exit 1
+              }
+              name="Rustatio_${previous}_${arch}.deb"
+              path="ui/dist/apt/pool/$arch/$name"
+              gh release download "v$previous" --pattern "$name" --output "$path"
+              echo "${digest#sha256:}  $path" | sha256sum -c -
+            done
+
+      - name: Verify APT signatures and package downloads
+        env:
+          VERSION: ${{ needs.prepare-release.outputs.version }}
+        run: |
+          docker run --rm -e VERSION -v "$PWD/ui/dist/apt:/repo:ro" \
+            -i ubuntu:24.04 bash -eu < scripts/verify-apt.sh
 
       - name: Setup Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
@@ -603,7 +697,7 @@ jobs:
 
   publish-release:
     name: Publish Release
-    needs: [prepare-release, build-tauri, build-cli, build-server, merge-docker]
+    needs: [prepare-release, prepare-pages, build-tauri, build-cli, build-server, merge-docker]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -689,7 +783,7 @@ jobs:
 
   deploy-pages:
     name: Deploy to GitHub Pages
-    needs: [prepare-release, prepare-pages]
+    needs: [prepare-release, prepare-pages, publish-release]
     runs-on: ubuntu-latest
     permissions:
       pages: write
