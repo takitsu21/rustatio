@@ -110,7 +110,15 @@ Download the latest release for your platform from [Releases](https://github.com
 
 **Linux**
 
-Debian/Ubuntu:
+Debian/Ubuntu (amd64 and arm64, APT 2.4+): Add the Rustatio repository once. Future updates are included in `sudo apt upgrade`.
+
+```bash
+sudo curl -fsSLo /etc/apt/sources.list.d/rustatio.sources https://takitsu21.github.io/rustatio/apt/rustatio.sources
+sudo apt update
+sudo apt install rustatio
+```
+
+For a one-time install from a downloaded `.deb`:
 
 ```bash
 sudo apt install ./Rustatio_*.deb
