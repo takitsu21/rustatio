@@ -6,20 +6,43 @@ import {
   buildPresetExportData,
   normalizePreset,
   normalizePresetSettings,
-  importWorkflow,
+  importAutomation,
 } from './customPreset.js';
 
-test('import keeps custom workflows but rebuilds converted rules after edits', () => {
+test('import uses workflow ratios without legacy targets or variance', () => {
+  const settings = normalizePresetSettings({
+    stopAtRatioEnabled: true,
+    stopAtRatio: 2,
+    randomizeRatio: true,
+    randomRatioRangePercent: 15,
+    stopAtUploadedEnabled: true,
+    stopAtUploadedGB: 5,
+  });
+  const grouped = importAutomation(settings);
+  assert.equal(grouped.workflow.blocks[1].conditions[0].value, 2);
+  assert.equal(grouped.randomRatioRangePercent, undefined);
+  assert.equal(grouped.randomizeRatio, undefined);
+  assert.equal(grouped.effectiveStopAtRatio, null);
+  const single = normalizePresetSettings({ stopAtRatioEnabled: true, stopAtRatio: 3 }).workflow;
+  const edited = importAutomation(settings, null, single);
+  assert.equal(edited.stopAtRatioEnabled, false);
+  assert.equal(edited.stopAtRatio, undefined);
+  assert.equal(edited.workflow.blocks[1].value, 3);
+});
+
+test('import shows converted rules and respects workflow edits and explicit clearing', () => {
   const settings = normalizePresetSettings({
     stopAtDownloadedEnabled: true,
     stopAtDownloadedGB: 5,
   });
-  assert.equal(importWorkflow(settings), null);
-  const edited = normalizePresetSettings({ ...settings, workflow: null, stopAtDownloadedGB: 10 });
-  assert.equal(edited.workflow.blocks[1].value, 10);
+  assert.deepEqual(importAutomation(settings).workflow, settings.workflow);
   const custom = { ...settings.workflow, name: 'Custom' };
-  assert.deepEqual(importWorkflow({ ...settings, workflow: custom }), custom);
-  assert.equal(importWorkflow(), null);
+  const library = { default: custom };
+  assert.equal(importAutomation(settings, library).workflow, custom);
+  assert.equal(importAutomation(settings, { disabled: true }, custom).workflow, custom);
+  const cleared = importAutomation(settings, library, null);
+  assert.equal(normalizePresetSettings(cleared).workflow, null);
+  assert.equal(cleared.stopAtDownloadedEnabled, false);
 });
 
 test('server transfer units normalize before building editable workflow rules', () => {
@@ -29,7 +52,7 @@ test('server transfer units normalize before building editable workflow rules', 
   });
   assert.equal(settings.workflow.blocks[1].value, 5);
   assert.equal(settings.stopAtDownloadedGB, 5);
-  assert.equal(importWorkflow(settings), null);
+  assert.equal(importAutomation(settings).workflow.blocks[1].value, 5);
 });
 
 function makeInstance() {

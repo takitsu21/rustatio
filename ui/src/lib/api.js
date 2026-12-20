@@ -1314,10 +1314,8 @@ const wasmApi = {
       const bytes = new Uint8Array(await file.arrayBuffer());
       fileBytes.push(Array.from(bytes));
     }
-    const library = await wasmApi.getWorkflows();
-    const { automation } = await import('./presets/customPreset.js');
-    const baseConfig = { ...config.baseConfig, ...automation(config.baseConfig ?? {}, library) };
-    return wasm.grid_import(fileBytes, { ...config, baseConfig }, library?.default);
+    const library = config.overrideWorkflow ? null : await wasmApi.getWorkflows();
+    return wasm.grid_import(fileBytes, config, library ?? {});
   },
   gridImportFolder: async () => ({
     imported: [],

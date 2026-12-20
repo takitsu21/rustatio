@@ -1,4 +1,4 @@
-import { comparable, convert, validate } from '../core/workflow.js';
+import { convert, validate } from '../core/workflow.js';
 
 export const disabledAutomation = {
   workflow: null,
@@ -25,12 +25,13 @@ function snapshot(settings) {
   return null;
 }
 
-export function importWorkflow(settings = {}) {
-  if (!settings.workflow) return null;
-  const converted = snapshot({ ...settings, workflow: null });
-  return converted && comparable(converted) === comparable(settings.workflow)
-    ? null
-    : settings.workflow;
+export function importAutomation(
+  settings,
+  library,
+  workflow = automation(settings, library).workflow
+) {
+  // Target rules use their workflow value without a legacy instance override.
+  return { ...disabledAutomation, workflow };
 }
 
 export function automation(settings, library) {

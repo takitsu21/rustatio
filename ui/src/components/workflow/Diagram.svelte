@@ -52,7 +52,7 @@
     bind:edges
     nodeTypes={{ block: Block }}
     fitView
-    fitViewOptions={{ padding: 16, maxZoom: 1.1 }}
+    fitViewOptions={{ padding: { left: 48, right: 16, y: 16 }, maxZoom: 1.1 }}
     minZoom={0.05}
     nodesDraggable={false}
     nodesConnectable={false}

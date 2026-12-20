@@ -85,9 +85,9 @@ where
 pub async fn grid_import(
     torrent_files: JsValue,
     config_json: JsValue,
-    workflow: JsValue,
+    library: JsValue,
 ) -> Result<JsValue, JsValue> {
-    let workflow: Option<rustatio_core::workflow::Workflow> = state::from_js(workflow)?;
+    let library: rustatio_core::workflow::Library = state::from_js(library)?;
     let files: Vec<Vec<u8>> = state::from_js(torrent_files)?;
     let settings: GridImportSettings = state::from_js(config_json)?;
 
@@ -105,13 +105,7 @@ pub async fn grid_import(
             }
         };
 
-        let preset = settings.resolve_for_instance();
-        let mut config: FakerConfig = preset.into();
-        if let Some(flow) = &workflow {
-            config.workflow = Some(std::sync::Arc::new(flow.clone()));
-        }
-        config.initial_uploaded = 0;
-        config.initial_downloaded = 0;
+        let config = settings.faker_config(&library);
 
         let name = torrent.name.clone();
         let torrent_info_hash = torrent.info_hash;

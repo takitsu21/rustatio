@@ -62,6 +62,9 @@ impl GridMode {
 pub struct GridImportSettings {
     #[serde(default)]
     pub base_config: PresetSettings,
+    /// An explicit workflow choice (including none) takes precedence over library defaults.
+    #[serde(default)]
+    pub override_workflow: bool,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
@@ -74,6 +77,15 @@ pub struct GridImportSettings {
 }
 
 impl GridImportSettings {
+    pub fn faker_config(&self, library: &crate::workflow::Library) -> crate::FakerConfig {
+        let config = self.resolve_for_instance().into();
+        if self.override_workflow {
+            config
+        } else {
+            library.apply(config)
+        }
+    }
+
     pub fn resolve_for_instance(&self) -> PresetSettings {
         let mut config = self.base_config.clone();
 
@@ -152,6 +164,35 @@ mod tests {
         assert!(settings.tags.is_empty(), "default grid import settings should have no tags");
         assert!(!settings.auto_start);
         assert!(settings.stagger_start_secs.is_none());
+    }
+
+    #[test]
+    fn explicit_import_can_clear_default_workflow() -> Result<(), serde_json::Error> {
+        let library = serde_json::from_value(serde_json::json!({
+            "default": {"name":"Stop", "blocks":[{"kind":"update","next":1},{"kind":"stop"}]}
+        }))?;
+        assert!(GridImportSettings::default().faker_config(&library).workflow.is_some());
+        let settings: GridImportSettings = serde_json::from_value(serde_json::json!({
+            "overrideWorkflow":true, "baseConfig":{"workflow":null}
+        }))?;
+        assert!(settings.faker_config(&library).workflow.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn previewed_workflow_survives_default_changes() -> Result<(), serde_json::Error> {
+        let settings: GridImportSettings = serde_json::from_value(serde_json::json!({
+            "overrideWorkflow": true,
+            "baseConfig": {"workflow": {"name":"Stop", "blocks":[{"kind":"update","next":1},{"kind":"stop"}]}}
+        }))?;
+        let library = serde_json::from_value(serde_json::json!({
+            "default": {"name":"Delete", "blocks":[{"kind":"update","next":1},{"kind":"delete"}]}
+        }))?;
+        assert_eq!(
+            settings.faker_config(&library).workflow.as_deref(),
+            settings.base_config.workflow.as_ref()
+        );
+        Ok(())
     }
 
     #[test]
