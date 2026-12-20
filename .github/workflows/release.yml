@@ -19,7 +19,7 @@ env:
 jobs:
   prepare-release:
     name: Prepare Release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     outputs:
@@ -96,7 +96,7 @@ jobs:
   build-web-assets:
     name: Build Web Assets
     needs: prepare-release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     steps:
@@ -311,9 +311,9 @@ jobs:
       matrix:
         include:
           - platform: linux/amd64
-            runner: ubuntu-latest
+            runner: ubuntu-26.04
           - platform: linux/arm64
-            runner: ubuntu-24.04-arm
+            runner: ubuntu-26.04-arm
     runs-on: ${{ matrix.runner }}
     permissions:
       packages: write
@@ -385,7 +385,7 @@ jobs:
   merge-docker:
     name: Merge Docker Manifests
     needs: [prepare-release, build-docker]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       packages: write
     steps:
@@ -459,12 +459,12 @@ jobs:
             os_name: "macOS"
 
           # Linux builds
-          - platform: "ubuntu-24.04"
+          - platform: "ubuntu-26.04"
             args: "--target x86_64-unknown-linux-gnu"
             name: "Linux-amd64"
             arch: "amd64"
             os_name: "Linux"
-          - platform: "ubuntu-24.04-arm"
+          - platform: "ubuntu-26.04-arm"
             args: "--target aarch64-unknown-linux-gnu --bundles deb"
             name: "Linux-arm64"
             arch: "arm64"
@@ -525,7 +525,7 @@ jobs:
             clang
 
       - name: Setup mold linker (Ubuntu)
-        if: matrix.platform == 'ubuntu-24.04'
+        if: matrix.name == 'Linux-amd64'
         uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
 
       - name: Install mise
@@ -593,13 +593,16 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           deb="$PWD/target/$TARGET/release/bundle/deb/Rustatio_${VERSION}_${ARCH}.deb"
-          docker run --rm -v "$deb:/tmp/rustatio.deb:ro" ubuntu:24.04 bash -eu -c '
-            apt-get update -qq
-            DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends /tmp/rustatio.deb
-            libs=$(ldd /usr/bin/rustatio-desktop)
-            echo "$libs"
-            [[ "$libs" != *"not found"* ]]
-          '
+          for image in ubuntu:26.04 ubuntu:24.04; do
+            echo "Testing $deb on $image"
+            docker run --rm -v "$deb:/tmp/rustatio.deb:ro" "$image" bash -eu -c '
+              apt-get update -qq
+              DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends /tmp/rustatio.deb
+              libs=$(ldd -r /usr/bin/rustatio-desktop 2>&1)
+              echo "$libs"
+              [[ "$libs" != *"not found"* && "$libs" != *"undefined symbol"* ]]
+            '
+          done
 
       - name: Stage Debian package for APT
         if: runner.os == 'Linux'
@@ -614,7 +617,7 @@ jobs:
     name: Prepare GitHub Pages
     needs: [prepare-release, build-web-assets, build-tauri]
     environment: release-signing
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     steps:
@@ -685,7 +688,7 @@ jobs:
           VERSION: ${{ needs.prepare-release.outputs.version }}
         run: |
           docker run --rm -e VERSION -v "$PWD/ui/dist/apt:/repo:ro" \
-            -i ubuntu:24.04 bash -eu < scripts/verify-apt.sh
+            -i ubuntu:26.04 bash -eu < scripts/verify-apt.sh
 
       - name: Setup Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
@@ -698,7 +701,7 @@ jobs:
   publish-release:
     name: Publish Release
     needs: [prepare-release, prepare-pages, build-tauri, build-cli, build-server, merge-docker]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     steps:
@@ -784,7 +787,7 @@ jobs:
   deploy-pages:
     name: Deploy to GitHub Pages
     needs: [prepare-release, prepare-pages, publish-release]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       pages: write
       id-token: write
