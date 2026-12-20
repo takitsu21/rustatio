@@ -1,17 +1,6 @@
 name: Fedora RPM update
 
 on:
-  workflow_call:
-    secrets:
-      COPR_CONFIG:
-        required: false
-    inputs:
-      publish:
-        type: boolean
-        default: false
-      tag:
-        required: true
-        type: string
   workflow_dispatch:
     inputs:
       publish:
@@ -27,74 +16,21 @@ permissions:
   contents: read
 
 jobs:
-  verify:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Download previous stable and released RPMs
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
-        run: |
-          previous=$(gh api --paginate 'repos/{owner}/{repo}/releases?per_page=100' |
-            jq -s -er --arg tag "$TAG" -f scripts/rpm-baseline.jq)
-          echo "Testing RPM upgrade from $previous to $TAG"
-          digest=$(gh release view "$previous" --json assets \
-            --jq '.assets[] | select(.name | endswith(".x86_64.rpm")) | .digest')
-          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || {
-            echo "Missing or invalid RPM digest for $previous" >&2
-            exit 1
-          }
-          gh release download "$previous" --pattern '*.x86_64.rpm' --output "$RUNNER_TEMP/baseline.rpm"
-          echo "${digest#sha256:}  $RUNNER_TEMP/baseline.rpm" | sha256sum -c -
-          gh release download "$TAG" --pattern '*.x86_64.rpm' --output "$RUNNER_TEMP/update.rpm"
-      - name: Test RPM upgrade on Fedora
-        env:
-          TAG: ${{ inputs.tag }}
-        run: |
-          tar -cf - docs/rustatio-rpm.asc scripts/verify-rpm.sh \
-            -C "$RUNNER_TEMP" baseline.rpm update.rpm |
-            docker run --rm -i -e TAG -w /test fedora:latest bash -euc '
-              tar -xf -
-              bash scripts/verify-rpm.sh update.rpm
-              test "v$(rpm -qp --qf "%{VERSION}" update.rpm)" = "$TAG"
-              rpmkeys --import docs/rustatio-rpm.asc
-              dnf -qy --setopt=install_weak_deps=False install ./baseline.rpm
-              rpm -U update.rpm
-              test "$(rpm -q rustatio)" = "$(rpm -qp update.rpm)"
-            '
-      - name: Prepare COPR source RPM from the release tag
-        env:
-          TAG: ${{ inputs.tag }}
-        run: |
-          mkdir "$RUNNER_TEMP/srpm"
-          docker run --rm -e TAG -v "$PWD:/repo:ro" -w /repo -v "$RUNNER_TEMP/srpm:/out" fedora:latest bash -euc '
-            dnf -qy install cargo npm git-core rpm-build tar gzip
-            git config --global --add safe.directory /repo
-            bash scripts/copr.sh "$TAG" /out
-          '
-      - name: Test offline rebuild before publishing
-        run: |
-          docker run --name copr-test fedora:latest dnf -qy install \
-            rpm-build cargo gcc-c++ cmake make npm webkit2gtk4.1-devel dbus-devel desktop-file-utils
-          docker commit copr-test copr-test
-          docker run --rm --network none -v "$PWD/scripts:/scripts:ro" -v "$RUNNER_TEMP/srpm:/srpm:ro" \
-            copr-test bash -ec 'bash /scripts/test-copr.sh /srpm/*.src.rpm'
-      - name: Submit to COPR
-        if: inputs.publish
-        env:
-          COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
-          COPR_PROJECT: ${{ vars.COPR_PROJECT }}
-        run: |
-          printf '%s\n' "${COPR_CONFIG:?Missing COPR_CONFIG}" |
-            docker run --rm -i -e COPR_PROJECT -v "$RUNNER_TEMP/srpm:/srpm:ro" fedora:latest bash -euc '
-              mkdir -p ~/.config
-              umask 077
-              cat > ~/.config/copr
-              dnf -qy install copr-cli
-              copr-cli build "${COPR_PROJECT:?Missing COPR_PROJECT}" /srpm/*.src.rpm
-            '
+  prepare-copr:
+    uses: ./.github/workflows/prepare-copr.yml # zizmor: ignore[self-repository]
+    with:
+      tag: ${{ inputs.tag }}
+
+  test-rpm:
+    uses: ./.github/workflows/verify-rpm.yml # zizmor: ignore[self-repository]
+    with:
+      tag: ${{ inputs.tag }}
+
+  submit-copr:
+    needs: [prepare-copr, test-rpm]
+    if: inputs.publish
+    uses: ./.github/workflows/submit-copr.yml # zizmor: ignore[self-repository]
+    with:
+      artifact-id: ${{ needs.prepare-copr.outputs.artifact-id }}
+    secrets:
+      COPR_CONFIG: ${{ secrets.COPR_CONFIG }}

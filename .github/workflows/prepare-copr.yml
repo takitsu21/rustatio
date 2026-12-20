@@ -1,0 +1,52 @@
+name: Prepare COPR source RPM
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+    outputs:
+      artifact-id:
+        value: ${{ jobs.rebuild.outputs.artifact-id }}
+
+permissions:
+  contents: read
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-24.04
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Prepare COPR source RPM from the release tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          mkdir "$RUNNER_TEMP/srpm"
+          docker run --rm -e TAG -v "$PWD:/repo:ro" -w /repo -v "$RUNNER_TEMP/srpm:/out" fedora:latest bash -euc '
+            dnf -qy install cargo npm git-core rpm-build tar gzip
+            git config --global --add safe.directory /repo
+            bash scripts/copr.sh "$TAG" /out
+          '
+      - name: Test offline rebuild before publishing
+        run: |
+          docker run --name copr-test fedora:latest dnf -qy install \
+            rpm-build cargo gcc-c++ cmake make npm webkit2gtk4.1-devel dbus-devel desktop-file-utils
+          docker commit copr-test copr-test
+          docker run --rm --network none -v "$PWD/scripts:/scripts:ro" -v "$RUNNER_TEMP/srpm:/srpm:ro" \
+            copr-test bash -ec 'bash /scripts/test-copr.sh /srpm/*.src.rpm'
+      - name: Upload verified source RPM
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: copr-srpm-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/srpm/*.src.rpm
+          if-no-files-found: error
+          compression-level: 0
+          # Keep the verified SRPM available for GitHub's full rerun window.
+          retention-days: 30
