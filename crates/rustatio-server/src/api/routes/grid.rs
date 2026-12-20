@@ -124,8 +124,7 @@ async fn import_grid_torrents(
 ) -> Vec<GridImportedInstance> {
     let mut imported = Vec::new();
     for (id, summary) in torrents {
-        let faker_config =
-            state.app.workflows.read().await.apply(config.resolve_for_instance().into());
+        let faker_config = config.faker_config(&*state.app.workflows.read().await);
         let context = InstanceBuildContext::new(
             id,
             summary.to_info(),

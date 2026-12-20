@@ -64,7 +64,7 @@
     {
       title: "Don't Overdo It",
       description:
-        'Building ratio slowly over time is safer than hitting 10x ratio in a day. Set stop conditions to limit your session ratio.',
+        'Building ratio slowly over time is safer than hitting 10x ratio in a day. Use a workflow to limit your session ratio.',
       importance: 'medium',
       icon: Timer,
     },

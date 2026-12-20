@@ -221,8 +221,7 @@ async fn import_torrent_files(
             continue;
         }
 
-        let preset = config.resolve_for_instance();
-        let faker_config = state.workflows.read().await.apply(preset.into());
+        let faker_config = config.faker_config(&*state.workflows.read().await);
         let torrent_arc = Arc::new(torrent.without_files());
         let summary_arc = Arc::new(torrent_arc.summary());
 

@@ -1,4 +1,7 @@
 <script>
+  import { setContext } from 'svelte';
+  import { library, loadError, loadLibrary } from '$lib/core/library.js';
+  import { impact } from '$lib/core/workflow.js';
   import { cn } from '$lib/core/utils.js';
   import Button from '$lib/components/ui/button.svelte';
   import Input from '$lib/components/ui/input.svelte';
@@ -12,17 +15,16 @@
   import { builtInPresets } from '$lib/presets/index.js';
   import { getDefaultPreset, refreshDefaultPreset } from '$lib/presets/defaultPreset.js';
   import {
-    importWorkflow,
+    importAutomation,
     normalizePreset,
     normalizePresets,
-    normalizePresetSettings,
   } from '$lib/presets/customPreset.js';
   import { Upload, FolderOpen, X, FileText, ChevronDown, Settings } from '@lucide/svelte';
   import PresetIcon from '../config/PresetIcon.svelte';
   import ClientIcon from '../config/ClientIcon.svelte';
   import RandomizationSettings from '../config/RandomizationSettings.svelte';
   import ProgressiveRateSettings from '../config/ProgressiveRateSettings.svelte';
-  import StopConditionSettings from '../config/StopConditionSettings.svelte';
+  import Automation from '../workflow/Automation.svelte';
   import GridClientConfigFields from './GridClientConfigFields.svelte';
   import { createDropdown } from '../common/dropdown.svelte.js';
   import VpnPortSyncMessages from '../common/VpnPortSyncMessages.svelte';
@@ -92,18 +94,17 @@
   let targetUploadRate = $state(500);
   let targetDownloadRate = $state(0);
   let progressiveDurationHours = $state(1);
-  let stopAtRatioEnabled = $state(false);
-  let workflow = $state(null);
-  let postStopAction = $state('idle');
-  let stopAtRatio = $state(2.0);
-  let randomizeRatio = $state(false);
-  let randomRatioRangePercent = $state(10);
-  let stopAtUploadedEnabled = $state(false);
-  let stopAtUploadedGB = $state(10);
-  let stopAtDownloadedEnabled = $state(false);
-  let stopAtDownloadedGB = $state(10);
-  let stopAtSeedTimeEnabled = $state(false);
-  let stopAtSeedTimeHours = $state(24);
+  setContext('bulkAutomation', { mixedTarget: false });
+  let presetSettings = $state({});
+  let workflowChoice = $state();
+  let editing = $state(null);
+  const automation = $derived(importAutomation(presetSettings, $library, workflowChoice));
+  const missingLibrary = $derived(!!$loadError && workflowChoice === undefined);
+
+  async function stage(workflow) {
+    workflowChoice = workflow;
+  }
+
   let idleWhenNoLeechers = $state(false);
   let idleWhenNoSeeders = $state(false);
   let advancedOpen = $state(false);
@@ -134,16 +135,8 @@
   let clientVersions = $derived(clientTypes.find(c => c.id === selectedClient)?.versions || []);
 
   let advancedActiveCount = $derived(
-    [
-      randomizeRates,
-      progressiveRatesEnabled,
-      stopAtRatioEnabled,
-      stopAtUploadedEnabled,
-      stopAtDownloadedEnabled,
-      stopAtSeedTimeEnabled,
-      idleWhenNoLeechers,
-      idleWhenNoSeeders,
-    ].filter(Boolean).length
+    [randomizeRates, progressiveRatesEnabled, idleWhenNoLeechers, idleWhenNoSeeders].filter(Boolean)
+      .length
   );
 
   // Fetch client types and apply default preset on open
@@ -159,7 +152,7 @@
     if (isOpen) {
       loadPresetState().then(() => {
         const defaultPreset = getDefaultPreset();
-        if (defaultPreset && !selectedPresetId) {
+        if (isOpen && defaultPreset && !selectedPresetId && workflowChoice === undefined) {
           applyPreset(defaultPreset);
           selectedPresetId = defaultPreset.id;
         }
@@ -169,8 +162,8 @@
 
   function applyPreset(preset) {
     const s = normalizePreset(preset)?.settings || {};
-    workflow = importWorkflow(s);
-    postStopAction = s.postStopAction ?? 'idle';
+    presetSettings = s;
+    workflowChoice = undefined;
 
     if (s.uploadRate != null) uploadRate = s.uploadRate;
     if (s.downloadRate != null) downloadRate = s.downloadRate;
@@ -194,16 +187,6 @@
     if (s.targetUploadRate != null) targetUploadRate = s.targetUploadRate;
     if (s.targetDownloadRate != null) targetDownloadRate = s.targetDownloadRate;
     if (s.progressiveDurationHours != null) progressiveDurationHours = s.progressiveDurationHours;
-    stopAtRatioEnabled = s.stopAtRatioEnabled ?? false;
-    if (s.stopAtRatio != null) stopAtRatio = s.stopAtRatio;
-    if (s.randomizeRatio != null) randomizeRatio = s.randomizeRatio;
-    if (s.randomRatioRangePercent != null) randomRatioRangePercent = s.randomRatioRangePercent;
-    stopAtUploadedEnabled = s.stopAtUploadedEnabled ?? false;
-    if (s.stopAtUploadedGB != null) stopAtUploadedGB = s.stopAtUploadedGB;
-    stopAtDownloadedEnabled = s.stopAtDownloadedEnabled ?? false;
-    if (s.stopAtDownloadedGB != null) stopAtDownloadedGB = s.stopAtDownloadedGB;
-    stopAtSeedTimeEnabled = s.stopAtSeedTimeEnabled ?? false;
-    if (s.stopAtSeedTimeHours != null) stopAtSeedTimeHours = s.stopAtSeedTimeHours;
     if (s.idleWhenNoLeechers != null) idleWhenNoLeechers = s.idleWhenNoLeechers;
     if (s.idleWhenNoSeeders != null) idleWhenNoSeeders = s.idleWhenNoSeeders;
     if (s.updateIntervalSeconds != null) updateIntervalSeconds = s.updateIntervalSeconds;
@@ -333,6 +316,8 @@
     const resolvedDownloadRate = parseNumber(downloadRate, 0);
 
     const config = {
+      // Import exactly the preview, even if another tab changes the default.
+      overrideWorkflow: true,
       tags,
       autoStart,
       mode:
@@ -354,8 +339,7 @@
     }
 
     config.baseConfig = {
-      workflow,
-      postStopAction,
+      ...$state.snapshot(automation),
       uploadRate: resolvedUploadRate,
       downloadRate: resolvedDownloadRate,
       port: parseInt(port) || 6881,
@@ -365,16 +349,6 @@
       completionPercent,
       randomizeRates,
       randomRangePercent: parseFloat(randomRangePercent),
-      stopAtRatioEnabled,
-      stopAtRatio: stopAtRatioEnabled ? parseFloat(stopAtRatio) : undefined,
-      randomizeRatio,
-      randomRatioRangePercent: parseFloat(randomRatioRangePercent),
-      stopAtUploadedEnabled,
-      stopAtUploadedGB: stopAtUploadedEnabled ? parseFloat(stopAtUploadedGB) : undefined,
-      stopAtDownloadedEnabled,
-      stopAtDownloadedGB: stopAtDownloadedEnabled ? parseFloat(stopAtDownloadedGB) : undefined,
-      stopAtSeedTimeEnabled,
-      stopAtSeedTimeHours: stopAtSeedTimeEnabled ? parseFloat(stopAtSeedTimeHours) : undefined,
       idleWhenNoLeechers,
       idleWhenNoSeeders,
       progressiveRatesEnabled,
@@ -387,9 +361,6 @@
       scrapeInterval: parseInt(scrapeInterval) || 60,
     };
 
-    if (selectedPresetId && !workflow) {
-      config.baseConfig = normalizePresetSettings(config.baseConfig);
-    }
     return config;
   }
 
@@ -452,8 +423,9 @@
     port = 6881;
     vpnPortSync = false;
     selectedPresetId = '';
-    workflow = null;
-    postStopAction = 'idle';
+    presetSettings = {};
+    workflowChoice = undefined;
+    editing = null;
     presetDropdown.close();
     randomizeRates = true;
     randomRangePercent = 20;
@@ -461,16 +433,6 @@
     targetUploadRate = 500;
     targetDownloadRate = 0;
     progressiveDurationHours = 1;
-    stopAtRatioEnabled = false;
-    stopAtRatio = 2.0;
-    randomizeRatio = false;
-    randomRatioRangePercent = 10;
-    stopAtUploadedEnabled = false;
-    stopAtUploadedGB = 10;
-    stopAtDownloadedEnabled = false;
-    stopAtDownloadedGB = 10;
-    stopAtSeedTimeEnabled = false;
-    stopAtSeedTimeHours = 24;
     idleWhenNoLeechers = false;
     idleWhenNoSeeders = false;
     updateIntervalSeconds = 5;
@@ -516,12 +478,16 @@
   <BaseModal
     bind:open={isOpen}
     onClose={close}
+    titleId="grid-import-title"
     maxWidthClass="max-w-2xl"
     panelClass="max-h-[85vh] overflow-y-auto"
   >
     <!-- Header -->
     <div class="flex items-center justify-between p-4 border-b border-border">
-      <h2 class="text-xs font-semibold uppercase tracking-wider text-foreground">
+      <h2
+        id="grid-import-title"
+        class="text-xs font-semibold uppercase tracking-wider text-foreground"
+      >
         Import torrents
       </h2>
       <button
@@ -894,6 +860,7 @@
         <button
           class="flex items-center justify-between w-full p-3 bg-muted/30 hover:bg-muted/50 transition-colors border-0 cursor-pointer"
           onclick={() => (advancedOpen = !advancedOpen)}
+          aria-expanded={advancedOpen}
         >
           <span class="flex items-center gap-2 text-sm font-medium">
             <Settings size={16} class="text-muted-foreground" />
@@ -928,38 +895,45 @@
               downloadRate={parseNumber(downloadRate, 0)}
             />
 
-            <div>
-              <span class="text-sm font-medium mb-2 block">Stop & Idle Conditions</span>
-              {#if workflow}
-                <p class="text-sm mb-2">
-                  Workflow: {workflow.name}. Stop conditions follow this workflow.
-                </p>
-              {/if}
-              <StopConditionSettings
-                idleOnly={!!workflow}
-                bind:postStopAction
-                bind:stopAtRatioEnabled
-                bind:stopAtRatio
-                bind:randomizeRatio
-                bind:randomRatioRangePercent
-                bind:stopAtUploadedEnabled
-                bind:stopAtUploadedGB
-                bind:stopAtDownloadedEnabled
-                bind:stopAtDownloadedGB
-                bind:stopAtSeedTimeEnabled
-                bind:stopAtSeedTimeHours
-                bind:idleWhenNoLeechers
-                bind:idleWhenNoSeeders
-                {completionPercent}
-              />
+            <div class="flex flex-wrap gap-3 text-xs">
+              <Label for="import-idle-leechers" class="flex items-center gap-2">
+                <Checkbox id="import-idle-leechers" bind:checked={idleWhenNoLeechers} />
+                Idle when no leechers
+              </Label>
+              <Label for="import-idle-seeders" class="flex items-center gap-2">
+                <Checkbox id="import-idle-seeders" bind:checked={idleWhenNoSeeders} />
+                Idle when no seeders
+              </Label>
             </div>
           </div>
         {/if}
       </div>
 
+      <section class="rounded-lg border border-border p-2" aria-labelledby="import-automation">
+        <h3 id="import-automation" class="px-2 pt-1 text-sm font-medium">Automation</h3>
+        {#if missingLibrary}
+          <p role="alert" class="p-2 text-xs text-destructive">
+            {$loadError} <button onclick={loadLibrary}>Retry</button>
+          </p>
+        {/if}
+        <Automation
+          instance={automation}
+          save={(_, workflow) => stage(workflow)}
+          edit={instance => (editing = instance)}
+        />
+        <div role="status" class="px-2 text-xs text-warning">
+          {#if automation.workflow}
+            {@const risk = impact(automation.workflow)}
+            {#if risk.instance}<p>This workflow deletes instances.</p>{/if}
+            {#if risk.file}<p>This workflow deletes watch-folder .torrent files.</p>{/if}
+          {/if}
+        </div>
+      </section>
+
       <!-- Import Result -->
       {#if importResult}
         <div
+          role={importResult.error ? 'alert' : 'status'}
           class={cn(
             'p-3 rounded-lg text-sm',
             importResult.error
@@ -1009,6 +983,7 @@
         onclick={handleImport}
         size="sm"
         disabled={importing ||
+          missingLibrary ||
           (importMode === 'files' && selectedFiles.length === 0) ||
           (importMode === 'folder' && useLocalFolderPicker && localFolderFiles.length === 0) ||
           (importMode === 'folder' && !useLocalFolderPicker && !folderPath.trim())}
@@ -1029,4 +1004,16 @@
   </BaseModal>
 
   <FolderBrowser bind:isOpen={folderBrowserOpen} onSelect={handleFolderSelected} />
+  {#if editing}
+    {#await import('../workflow/Workflow.svelte')}
+      <p role="status" class="fixed inset-x-0 top-0 z-[90] bg-card p-4">Loading workflow editor…</p>
+    {:then module}
+      <module.default instance={editing} count={0} save={stage} close={() => (editing = null)} />
+    {:catch error}
+      <p role="alert" class="fixed inset-x-0 top-0 z-[90] bg-card p-4">
+        Could not load workflow editor: {String(error)}
+        <button onclick={() => (editing = null)}>Dismiss</button>
+      </p>
+    {/await}
+  {/if}
 {/if}
