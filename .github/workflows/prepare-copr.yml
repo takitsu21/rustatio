@@ -8,13 +8,13 @@ on:
         type: string
     outputs:
       artifact-id:
-        value: ${{ jobs.rebuild.outputs.artifact-id }}
+        value: ${{ jobs.prepare.outputs.artifact-id }}
 
 permissions:
   contents: read
 
 jobs:
-  rebuild:
+  prepare:
     runs-on: ubuntu-24.04
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
@@ -33,14 +33,7 @@ jobs:
             git config --global --add safe.directory /repo
             bash scripts/copr.sh "$TAG" /out
           '
-      - name: Test offline rebuild before publishing
-        run: |
-          docker run --name copr-test fedora:latest dnf -qy install \
-            rpm-build cargo gcc-c++ cmake make npm webkit2gtk4.1-devel dbus-devel desktop-file-utils
-          docker commit copr-test copr-test
-          docker run --rm --network none -v "$PWD/scripts:/scripts:ro" -v "$RUNNER_TEMP/srpm:/srpm:ro" \
-            copr-test bash -ec 'bash /scripts/test-copr.sh /srpm/*.src.rpm'
-      - name: Upload verified source RPM
+      - name: Upload shared source RPM
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -48,5 +41,29 @@ jobs:
           path: ${{ runner.temp }}/srpm/*.src.rpm
           if-no-files-found: error
           compression-level: 0
-          # Keep the verified SRPM available for GitHub's full rerun window.
+          # Keep the SRPM available for GitHub's full rerun window.
           retention-days: 30
+
+  rebuild:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact-id }}
+          path: ${{ runner.temp }}/srpm
+          merge-multiple: true
+      - name: Test offline rebuild before publishing
+        run: |
+          docker run --name copr-test fedora:latest dnf -qy install \
+            rpm-build cargo gcc-c++ cmake make npm webkit2gtk4.1-devel dbus-devel desktop-file-utils
+          docker commit copr-test copr-test
+          docker run --rm --network none -v "$PWD/scripts:/scripts:ro" -v "$RUNNER_TEMP/srpm:/srpm:ro" \
+            copr-test bash -ec 'bash /scripts/test-copr.sh /srpm/*.src.rpm'
