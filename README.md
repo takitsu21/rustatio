@@ -116,7 +116,7 @@ Debian/Ubuntu:
 sudo apt install ./Rustatio_*.deb
 ```
 
-Fedora (x86_64): Enable the [Rustatio COPR repository](https://copr.fedorainfracloud.org/coprs/takitsu21/rustatio/) once, then install the desktop app. Future updates are included in `sudo dnf upgrade`.
+Fedora (x86_64 and ARM64/aarch64): Enable the [Rustatio COPR repository](https://copr.fedorainfracloud.org/coprs/takitsu21/rustatio/) once, then install the desktop app. Future updates are included in `sudo dnf upgrade`.
 
 ```bash
 sudo dnf copr enable takitsu21/rustatio

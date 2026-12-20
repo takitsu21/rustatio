@@ -22,7 +22,10 @@ git archive "refs/tags/$tag" Cargo.toml Cargo.lock LICENSE crates ui scripts/set
   bash scripts/set-version.sh "$version"
   # Refresh only the workspace versions using the vendored crates.
   cargo metadata --offline --format-version 1 > /dev/null
-  npm ci --prefix ui --cache "$PWD/npm-cache" --ignore-scripts --no-audit --no-fund
+  # npm selects native optional dependencies by CPU. Both builders share this cache.
+  for cpu in x64 arm64; do
+    npm ci --prefix ui --cpu="$cpu" --cache "$PWD/npm-cache" --ignore-scripts --no-audit --no-fund
+  done
   rm -rf ui/node_modules npm-cache/_logs
 )
 tar -C "$root" -czf "$root/SOURCES/rustatio-$version.tar.gz" "rustatio-$version"
@@ -35,7 +38,7 @@ Summary:        Modern BitTorrent ratio faker
 License:        MIT
 URL:            https://github.com/takitsu21/rustatio
 Source0:        %{name}-%{version}.tar.gz
-ExclusiveArch:  x86_64
+ExclusiveArch:  x86_64 aarch64
 BuildRequires:  cargo gcc-c++ cmake make npm
 BuildRequires:  pkgconfig(webkit2gtk-4.1) pkgconfig(dbus-1)
 BuildRequires:  desktop-file-utils
