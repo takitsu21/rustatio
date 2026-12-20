@@ -16,15 +16,16 @@ fn installation_requires_a_linkable_executable() -> anyhow::Result<()> {
 fn development_builds_never_offer_releases() -> anyhow::Result<()> {
     let release = Release { tag_name: "v3.0.0".into(), assets: vec![] };
     for current in ["0.1.0", "2.9.0-dev", "2.9.0+local"] {
-        assert!(release::select(&release, current)?.is_none());
+        assert!(release::select(&release, current, "x86_64")?.is_none());
     }
     Ok(())
 }
 
 #[test]
 fn only_newer_stable_versions_are_offered() -> Result<(), Box<dyn Error>> {
-    let select =
-        |tag: &str| release::select(&Release { tag_name: tag.into(), assets: vec![] }, "2.9.0");
+    let select = |tag: &str| {
+        release::select(&Release { tag_name: tag.into(), assets: vec![] }, "2.9.0", "x86_64")
+    };
     assert!(select("v2.10.0")?.is_some());
     for tag in ["v2.8.0", "v2.9.0", "v2.10.0+build", "v3.0.0-beta.1", "v2.9.0+build"] {
         assert!(select(tag)?.is_none());
@@ -35,15 +36,20 @@ fn only_newer_stable_versions_are_offered() -> Result<(), Box<dyn Error>> {
 
 #[test]
 fn only_the_official_musl_archive_can_supply_the_digest() -> anyhow::Result<()> {
-    let digest = "a".repeat(64);
+    let amd64 = "a".repeat(64);
+    let arm64 = "b".repeat(64);
     let release = serde_json::from_value(serde_json::json!({
         "tag_name":"v2.10.0",
         "assets":[
-            {"name":"other.tar.gz","digest": format!("sha256:{}", "b".repeat(64))},
-            {"name":"rustatio-server-x86_64-unknown-linux-musl.tar.gz","digest":format!("sha256:{digest}")}
+            {"name":"other.tar.gz","digest": format!("sha256:{}", "c".repeat(64))},
+            {"name":"rustatio-server-x86_64-unknown-linux-musl.tar.gz","digest":format!("sha256:{amd64}")},
+            {"name":"rustatio-server-aarch64-unknown-linux-musl.tar.gz","digest":format!("sha256:{arm64}")}
         ]
     }))?;
-    assert_eq!(release::select(&release, "2.9.0")?.and_then(|u| u.digest), Some(digest));
+    for (arch, expected) in [("x86_64", Some(amd64)), ("aarch64", Some(arm64)), ("arm", None)] {
+        let digest = release::select(&release, "2.9.0", arch)?.and_then(|u| u.digest);
+        assert_eq!(digest, expected, "architecture: {arch}");
+    }
     Ok(())
 }
 

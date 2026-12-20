@@ -206,9 +206,21 @@ jobs:
           gh release upload "$TAG" target/x86_64-unknown-linux-gnu/release/rustatio --clobber
 
   build-server:
-    name: Build Server
+    name: Build Server (${{ matrix.target }})
     needs: [prepare-release, build-web-assets]
-    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-26.04
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      TARGET: ${{ matrix.target }}
+      SERVER_BIN: target/${{ matrix.target }}/release/rustatio-server
+      ARCHIVE: dist/rustatio-server-${{ matrix.target }}.tar.gz
     permissions:
       contents: write
     steps:
@@ -244,7 +256,7 @@ jobs:
           cache: true
 
       - name: Install musl target
-        run: rustup target add x86_64-unknown-linux-musl
+        run: rustup target add "$TARGET"
 
       - name: Cache cargo
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -255,21 +267,20 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: ${{ runner.os }}-x86_64-unknown-linux-musl-cargo-server-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ matrix.target }}-cargo-server-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-x86_64-unknown-linux-musl-cargo-server-
+            ${{ runner.os }}-${{ matrix.target }}-cargo-server-
 
       - name: Build Server
         env:
-          CC_x86_64_unknown_linux_musl: musl-gcc
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: "-C target-feature=+crt-static"
-        run: cargo build --release --target x86_64-unknown-linux-musl -p rustatio-server
+          TARGET_CC: musl-gcc
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: cargo build --release --target "$TARGET" -p rustatio-server
 
       - name: Verify static binary
         run: |
-          bin=target/x86_64-unknown-linux-musl/release/rustatio-server
-          file "$bin"
-          info=$(file -b "$bin")
+          file "$SERVER_BIN"
+          info=$(file -b "$SERVER_BIN")
           case "$info" in
             *"dynamically linked"* | *"interpreter"*)
               echo "rustatio-server is not static: $info" >&2
@@ -284,16 +295,15 @@ jobs:
 
       - name: Smoke test server binary
         run: |
-          bin=target/x86_64-unknown-linux-musl/release/rustatio-server
-          "$bin" --version
-          "$bin" --help > /dev/null
+          "$SERVER_BIN" --version
+          "$SERVER_BIN" --help > /dev/null
 
       - name: Package server binary
         run: |
           mkdir -p dist
-          cp target/x86_64-unknown-linux-musl/release/rustatio-server dist/rustatio-server
+          cp "$SERVER_BIN" dist/rustatio-server
           cp LICENSE dist/LICENSE
-          tar -czf dist/rustatio-server-x86_64-unknown-linux-musl.tar.gz -C dist rustatio-server LICENSE
+          tar -czf "$ARCHIVE" -C dist rustatio-server LICENSE
           rm dist/rustatio-server dist/LICENSE
 
       - name: Upload server package to release
@@ -301,7 +311,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.prepare-release.outputs.tag }}
         run: |
-          gh release upload "$TAG" dist/rustatio-server-x86_64-unknown-linux-musl.tar.gz --clobber
+          gh release upload "$TAG" "$ARCHIVE" --clobber
 
   build-docker:
     name: Build Docker Image (${{ matrix.platform }})

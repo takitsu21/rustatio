@@ -167,13 +167,14 @@ chmod +x Rustatio_*.AppImage && ./Rustatio_*.AppImage
 
 ### Standalone Binary (Self-Hosted)
 
-Each release includes a statically linked Linux x86_64 build (`rustatio-server-x86_64-unknown-linux-musl.tar.gz`) with the web UI embedded. It runs on any Linux distribution without a glibc version requirement. It needs a writable data directory; `DATA_DIR` defaults to `/data`.
+Linux releases include statically linked server builds for AMD64 (`x86_64`) and ARM64 (`aarch64`). Both embed the web UI and run without a glibc version requirement. The server needs a writable data directory; `DATA_DIR` defaults to `/data`.
 
 ```bash
-curl -fL -O https://github.com/takitsu21/rustatio/releases/latest/download/rustatio-server-x86_64-unknown-linux-musl.tar.gz
+archive="rustatio-server-$(uname -m)-unknown-linux-musl.tar.gz"
+curl -fL -O "https://github.com/takitsu21/rustatio/releases/latest/download/$archive"
 curl -fL -O https://github.com/takitsu21/rustatio/releases/latest/download/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
-tar -xzf rustatio-server-x86_64-unknown-linux-musl.tar.gz
+tar -xzf "$archive"
 mkdir -p data
 PORT=8080 DATA_DIR=./data ./rustatio-server
 # http://localhost:8080 (or http://<server-ip>:8080)
