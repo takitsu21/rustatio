@@ -19,7 +19,7 @@ async-trait = "0.1"
 
 [dev-dependencies]
 tempfile = "=3.27.0"
-tokio = { version = "1.48", features = ["macros", "rt", "sync"] }
+tokio = { version = "=1.55.0", features = ["macros", "rt", "sync"] }
 
 [lints]
 workspace = true
