@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "revision": 4,
-  "generated_at": "2026-12-18T10:35:53.876Z",
+  "revision": 5,
+  "generated_at": "2026-12-21T11:52:47.620Z",
   "clients": [
     {
       "id": "utorrent",
@@ -92,8 +92,9 @@
     {
       "id": "rtorrent",
       "name": "rTorrent",
-      "default_version": "0.16.30",
+      "default_version": "0.16.31",
       "versions": [
+        "0.16.31",
         "0.16.30",
         "0.16.29",
         "0.16.28",
