@@ -22,7 +22,7 @@
     onchange={kind => edit({ kind })}
   />
   {#each data.conditions as rule, i (i)}
-    {#if i}<div class="text-center text-[#e9bb68]">{data.kind.toUpperCase()}</div>{/if}
+    {#if i}<div class="text-center text-stat-ratio">{data.kind.toUpperCase()}</div>{/if}
     <div class="grid min-w-0 grid-cols-[1fr_auto] items-center gap-1">
       <Dropdown
         label={`Measure ${i + 1}`}

@@ -1,4 +1,6 @@
 <script>
+  import { getHue } from '$lib/core/hue.js';
+
   let { tracker, iconUrl = '', initial = '', class: className = '' } = $props();
 
   let failed = $state(false);
@@ -18,7 +20,8 @@
   />
 {:else}
   <span
-    class={`inline-flex h-4 w-4 items-center justify-center rounded-sm bg-muted text-[0.5625rem] font-semibold uppercase text-muted-foreground shrink-0 ${className}`}
+    style:--hue={getHue(tracker)}
+    class={`tint-hue inline-flex h-4 w-4 items-center justify-center rounded-sm text-[0.6875rem] font-semibold uppercase shrink-0 ${className}`}
     aria-hidden="true"
   >
     {initial || tracker?.charAt(0)?.toUpperCase() || '?'}

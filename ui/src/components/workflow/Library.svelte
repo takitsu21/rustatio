@@ -174,7 +174,7 @@
     <div class="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted p-2.5">
       <Star class="gold" size={16} aria-hidden="true" />
       <div class="min-w-0 flex-1">
-        <p class="text-[0.6875rem] text-muted-foreground">New instances and imports</p>
+        <p class="text-xs text-muted-foreground">New instances and imports</p>
         <strong class="break-words">
           {$library.disabled ? 'No automation' : ($library.default?.name ?? 'Use preset workflow')}
         </strong>
@@ -238,7 +238,7 @@
               {#if chosen}<span class="gold flex items-center gap-1">
                   <Star size={13} aria-hidden="true" />Default
                 </span>{/if}
-              <span class="ml-auto shrink-0 text-[0.6875rem] text-muted-foreground">
+              <span class="ml-auto shrink-0 text-xs text-muted-foreground">
                 {flow.blocks.length} blocks
               </span>
               <Actions

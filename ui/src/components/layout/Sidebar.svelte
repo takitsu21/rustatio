@@ -3,7 +3,7 @@
   import { api, getRunMode } from '$lib/api.js';
   import { getTrackerIssue, getInstanceState } from '$lib/core/status.js';
   import { instances, activeInstanceId, instanceActions } from '$lib/core/instanceStore.js';
-  import { viewMode } from '$lib/grid/gridStore.js';
+  import { gridInstances, viewMode } from '$lib/grid/gridStore.js';
   import { getStateMeta, getTone } from '$lib/core/statusMeta.js';
   import { getWindow, getScrollTopForIndex } from '$lib/core/virtual.js';
   import { getZoom } from '$lib/core/zoomStore.svelte.js';
@@ -16,6 +16,7 @@
   import {
     PanelLeftClose,
     Play,
+    StepForward,
     Square,
     Plus,
     Pause,
@@ -47,6 +48,10 @@
   let forceDeleteTarget = $state(null);
   let forceDeleteBusy = $state(false);
   let isGridMode = $derived($viewMode === 'grid');
+  // The grid shows starting/stopping before the backend confirms, so follow it while it is open
+  let gridStates = $derived(
+    new Map(isGridMode ? $gridInstances.map(row => [String(row.id), row.state]) : [])
+  );
   // When opened via mobile overlay (isOpen=true), always treat as expanded
   let isCompact = $derived(isOpen ? false : isCollapsed);
   let isWatchMode = $derived($viewMode === 'watch');
@@ -297,13 +302,14 @@
   )}
 >
   <!-- Header -->
-  <div class="flex h-9 shrink-0 items-center gap-1 border-b border-border px-1.5">
+  <div class="flex h-11 shrink-0 items-center gap-1 border-b border-border px-1.5">
     <span
       class={cn(
-        'flex-1 px-1 text-[0.625rem] font-semibold uppercase tracking-[0.16em] text-muted-foreground',
+        'flex flex-1 items-center gap-2 px-2 text-sm font-semibold text-foreground',
         isCompact && 'lg:hidden'
       )}
     >
+      <img src="favicon-32x32.png" alt="" width="18" height="18" />
       Rustatio
     </span>
     <button
@@ -322,27 +328,24 @@
   <nav class="shrink-0 space-y-0.5 border-b border-border p-1.5">
     <button
       class={cn(
-        'relative flex w-full items-center gap-2 px-2 py-1.5 text-xs transition-colors cursor-pointer',
+        'flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors cursor-pointer',
         isGridMode
-          ? 'bg-muted text-foreground'
+          ? 'bg-selected text-foreground'
           : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
         isCompact && 'lg:justify-center lg:px-0'
       )}
       onclick={() => viewMode.set('grid')}
       title="Instances"
+      aria-current={isGridMode ? 'page' : undefined}
     >
-      <span
-        class={cn(
-          'absolute bottom-1 left-0 top-1 w-0.5',
-          isGridMode ? 'bg-primary' : 'bg-transparent'
-        )}
-        aria-hidden="true"
-      ></span>
-      <LayoutGrid size={14} class="flex-shrink-0" />
+      <LayoutGrid size={14} class={cn('flex-shrink-0', isGridMode && 'text-primary')} />
       <span class={cn('flex-1 text-left', isCompact && 'lg:hidden')}>Instances</span>
       {#if $instances.length > 0}
         <span
-          class={cn('tabular-nums text-[0.625rem] text-muted-foreground', isCompact && 'lg:hidden')}
+          class={cn(
+            'tabular-nums text-[0.6875rem] text-muted-foreground',
+            isCompact && 'lg:hidden'
+          )}
         >
           {$instances.length}
         </span>
@@ -351,31 +354,25 @@
 
     <button
       class={cn(
-        'relative flex w-full items-center gap-2 px-2 py-1.5 text-xs transition-colors cursor-pointer',
+        'flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors cursor-pointer',
         isWatchMode
-          ? 'bg-muted text-foreground'
+          ? 'bg-selected text-foreground'
           : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
         !isWatchRuntime && 'cursor-not-allowed opacity-50',
         isCompact && 'lg:justify-center lg:px-0'
       )}
       onclick={() => (isWatchRuntime ? viewMode.set('watch') : null)}
       title="Watch folder"
+      aria-current={isWatchMode ? 'page' : undefined}
       disabled={!isWatchRuntime}
       aria-disabled={!isWatchRuntime}
     >
-      <span
-        class={cn(
-          'absolute bottom-1 left-0 top-1 w-0.5',
-          isWatchMode ? 'bg-primary' : 'bg-transparent'
-        )}
-        aria-hidden="true"
-      ></span>
-      <FolderSearch size={14} class="flex-shrink-0" />
+      <FolderSearch size={14} class={cn('flex-shrink-0', isWatchMode && 'text-primary')} />
       <span class={cn('flex-1 text-left', isCompact && 'lg:hidden')}>Watch</span>
       {#if isWatchRuntime && watchCount !== null && watchCount > 0}
         <span
           class={cn(
-            'inline-flex h-4 min-w-4 items-center justify-center px-1 text-[0.625rem] font-semibold leading-none',
+            'inline-flex h-4 min-w-4 items-center justify-center rounded-sm px-1 text-[0.6875rem] font-semibold leading-none',
             (watchLoadedCount ?? 0) > 0
               ? 'bg-primary text-primary-foreground'
               : 'border border-stat-ratio/40 text-stat-ratio',
@@ -390,7 +387,7 @@
 
     <button
       class={cn(
-        'flex w-full items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground cursor-pointer',
+        'flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground cursor-pointer',
         isCompact && 'lg:justify-center lg:px-0'
       )}
       onclick={onOpenSettings}
@@ -410,13 +407,9 @@
       )}
     >
       <span class={cn('flex items-center gap-2', isCompact && 'lg:hidden')}>
-        <span
-          class="text-[0.625rem] font-semibold uppercase tracking-[0.16em] text-muted-foreground"
-        >
-          Instances
-        </span>
+        <span class="text-[0.6875rem] font-semibold text-muted-foreground"> Instances </span>
         {#if search.trim()}
-          <span class="tabular-nums text-[0.625rem] text-muted-foreground">
+          <span class="tabular-nums text-[0.6875rem] text-muted-foreground">
             {filteredInstances.length} / {$instances.length}
           </span>
         {/if}
@@ -442,7 +435,8 @@
             value={search}
             oninput={e => (search = e.target.value)}
             placeholder="Search instances…"
-            class="h-7 w-full border border-input bg-background pl-6.5 pr-6 text-[0.6875rem] text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none"
+            aria-label="Search sidebar instances"
+            class="h-7 w-full border border-input bg-background pl-6.5 pr-6 text-xs text-foreground placeholder:text-muted-foreground transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/35 focus-visible:outline-none"
           />
           {#if search}
             <button
@@ -467,7 +461,7 @@
     onscroll={handleListScroll}
   >
     {#if filteredInstances.length === 0}
-      <div class={cn('px-3 py-4 text-[0.6875rem] text-muted-foreground', isCompact && 'lg:hidden')}>
+      <div class={cn('px-3 py-4 text-xs text-muted-foreground', isCompact && 'lg:hidden')}>
         {search.trim()
           ? 'No instances match your search.'
           : 'No instances yet. Import torrents in the Instances view.'}
@@ -479,7 +473,7 @@
     {/if}
 
     {#each visibleInstances as instance (instance.id)}
-      {@const state = getInstanceState(instance)}
+      {@const state = gridStates.get(String(instance.id)) ?? getInstanceState(instance)}
       {@const meta = getStateMeta(state)}
       {@const tone = getTone(meta.tone)}
       {@const isActive = sameId($activeInstanceId, instance.id)}
@@ -487,12 +481,16 @@
 
       <div
         class={cn(
-          'group flex h-7 w-full items-center gap-2 border-l-2 px-2 py-1.5 text-left transition-colors cursor-pointer',
-          isActive ? 'border-l-primary bg-muted' : 'border-l-transparent hover:bg-muted/60',
+          'group flex h-7 w-full -outline-offset-2 items-center gap-2 border-l-2 px-2 py-1.5 text-left transition-colors cursor-pointer',
+          isActive ? 'border-l-primary bg-selected' : 'border-l-transparent hover:bg-muted/60',
           isCompact && 'lg:justify-center lg:px-0'
         )}
         onclick={() => handleSelectInstance(instance.id)}
-        onkeydown={e => e.key === 'Enter' && handleSelectInstance(instance.id)}
+        onkeydown={e => {
+          if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+          e.preventDefault();
+          handleSelectInstance(instance.id);
+        }}
         role="button"
         tabindex="0"
         title="{getInstanceLabel(instance)} · {meta.label}"
@@ -522,8 +520,8 @@
 
         {#if !isCompact && instance.stats && instance.stats.ratio > 0}
           <span
-            class="flex-shrink-0 tabular-nums text-[0.625rem] font-semibold {instance.stats.ratio >=
-            1
+            class="flex-shrink-0 tabular-nums text-[0.6875rem] font-semibold {instance.stats
+              .ratio >= 1
               ? 'text-stat-upload'
               : 'text-stat-ratio'}"
             title="Current ratio"
@@ -544,7 +542,7 @@
             </button>
           {:else}
             <button
-              class="flex-shrink-0 p-0.5 text-muted-foreground opacity-0 transition-colors hover:text-stat-danger group-hover:opacity-100 cursor-pointer"
+              class="flex-shrink-0 p-0.5 text-muted-foreground opacity-0 transition-colors hover:text-stat-danger group-hover:opacity-100 focus-visible:opacity-100 cursor-pointer"
               onclick={e =>
                 handleForceRemoveInstance(e, instance.id, instance.torrent?.name || instance.name)}
               title="Force delete (file may be missing)"
@@ -604,7 +602,7 @@
           aria-label="Resume all paused instances"
         >
           {#snippet children()}
-            <Play size={11} fill="currentColor" strokeWidth={2.5} />
+            <StepForward size={12} fill="currentColor" />
           {/snippet}
         </Button>
 
@@ -638,8 +636,8 @@
       title="View Rustatio on GitHub · v{appVersion}"
     >
       <Github size={13} class="flex-shrink-0" />
-      <span class={cn('text-[0.625rem]', isCompact && 'lg:hidden')}>
-        v<span class="italic">{appVersion}</span>
+      <span class={cn('text-[0.6875rem]', isCompact && 'lg:hidden')}>
+        v{appVersion}
       </span>
     </a>
   </div>
@@ -660,7 +658,7 @@
 
 <ConfirmDialog
   bind:open={forceDeleteConfirmVisible}
-  title="Force Delete Instance"
+  title="Force delete instance"
   message={`Force delete "${forceDeleteTarget?.name || 'this instance'}"? This instance was created from the watch folder but the torrent file may no longer exist.`}
   cancelLabel="Cancel"
   confirmLabel={forceDeleteBusy ? 'Deleting...' : 'Force Delete'}

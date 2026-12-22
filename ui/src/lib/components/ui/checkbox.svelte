@@ -25,7 +25,7 @@
   onchange={handleChange}
   {disabled}
   class={cn(
-    'peer h-3.5 w-3.5 shrink-0 cursor-pointer rounded-none border border-input accent-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
+    'peer h-3.5 w-3.5 shrink-0 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50',
     className
   )}
   {...props}

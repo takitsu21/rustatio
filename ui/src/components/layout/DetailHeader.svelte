@@ -1,5 +1,13 @@
 <script>
-  import { ArrowLeft, Play, Pause, RefreshCw, Square } from '@lucide/svelte';
+  import {
+    AlertTriangle,
+    ArrowLeft,
+    CircleX,
+    Play,
+    Pause,
+    RefreshCw,
+    Square,
+  } from '@lucide/svelte';
   import Button from '$lib/components/ui/button.svelte';
   import StatusBadge from '../common/StatusBadge.svelte';
   import { getInstanceState } from '$lib/core/status.js';
@@ -21,6 +29,11 @@
   let isPaused = $derived(Boolean(instance?.isPaused));
   let name = $derived(instance?.torrent?.name || instance?.torrentPath || 'No torrent selected');
   let statusMessage = $derived(instance?.statusMessage || 'Select a torrent file to begin');
+  // Without a torrent, 'warning' only means the setup is not finished
+  let issue = $derived(
+    hasTorrent && ['warning', 'error'].includes(instance?.statusType) ? instance.statusType : null
+  );
+  let IssueIcon = $derived(issue === 'error' ? CircleX : AlertTriangle);
 </script>
 
 <header class="flex h-9 shrink-0 items-center gap-2 border-b border-border bg-card px-2">
@@ -43,12 +56,26 @@
     {name}
   </span>
 
-  <span
-    class="hidden min-w-0 truncate text-[0.625rem] text-muted-foreground md:inline"
-    title={statusMessage}
-  >
-    {statusMessage}
-  </span>
+  {#if issue}
+    <span
+      class="flex h-5 min-w-0 items-center gap-1.5 rounded-sm px-1.5 text-[0.6875rem] font-medium {issue ===
+      'error'
+        ? 'bg-red-500/20 text-[light-dark(#991b1b,#fca5a5)]'
+        : 'bg-amber-500/20 text-[light-dark(#854d0e,#fcd34d)]'}"
+      title={statusMessage}
+    >
+      <IssueIcon size={12} class="shrink-0" aria-hidden="true" />
+      <span class="sr-only">{issue === 'error' ? 'Error' : 'Warning'}:</span>
+      <span class="truncate">{statusMessage}</span>
+    </span>
+  {:else}
+    <span
+      class="hidden min-w-0 truncate text-[0.6875rem] text-muted-foreground md:inline"
+      title={statusMessage}
+    >
+      {statusMessage}
+    </span>
+  {/if}
 
   <div class="ml-auto flex shrink-0 items-center gap-1">
     <Button

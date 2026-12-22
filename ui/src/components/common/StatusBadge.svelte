@@ -34,9 +34,8 @@
 
 <span
   class={cn(
-    'inline-flex items-center gap-1 border px-1.5 font-semibold uppercase tracking-[0.08em] whitespace-nowrap',
-    size === 'xs' ? 'h-4 text-[0.5625rem]' : 'h-5 text-[0.625rem]',
-    tone.border,
+    'inline-flex items-center gap-1.5 rounded-sm px-1.5 font-medium whitespace-nowrap',
+    size === 'xs' ? 'h-[1.125rem] text-[0.6875rem]' : 'h-5 text-xs',
     tone.bg,
     tone.text,
     className

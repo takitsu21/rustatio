@@ -33,9 +33,9 @@
 
 <button
   type="button"
-  class="inline-flex h-4 max-w-[65%] shrink-0 cursor-help items-center gap-1 border px-1.5 text-[0.625rem] font-semibold focus-visible:outline-2 {error
-    ? 'border-red-500/60 bg-red-500/10 text-[light-dark(#991b1b,#fca5a5)]'
-    : 'border-amber-500/60 bg-amber-500/10 text-[light-dark(#854d0e,#fcd34d)]'}"
+  class="inline-flex h-5 w-5 shrink-0 cursor-help items-center justify-center rounded-sm focus-visible:outline-2 {error
+    ? 'bg-red-500/20 text-[light-dark(#991b1b,#fca5a5)]'
+    : 'bg-amber-500/20 text-[light-dark(#854d0e,#fcd34d)]'}"
   aria-label="{error ? 'Error' : 'Warning'}: {issue.statusMessage}"
   onmouseenter={show}
   onmouseleave={hide}
@@ -47,14 +47,13 @@
   }}
   ondblclick={e => e.stopPropagation()}
 >
-  <Icon size={11} class="shrink-0" aria-hidden="true" />
-  <span class="truncate">{issue.label}</span>
+  <Icon size={12} aria-hidden="true" />
 </button>
 <span
   bind:this={tip}
   popover="manual"
   aria-hidden="true"
-  class="pointer-events-none fixed inset-auto m-0 max-w-[min(24rem,95vw)] border border-border bg-popover px-2 py-1 text-xs whitespace-normal text-popover-foreground [overflow-wrap:anywhere]"
+  class="pointer-events-none fixed inset-auto m-0 max-w-[min(24rem,95vw)] rounded-lg border border-border bg-popover shadow-lg animate-pop px-2 py-1 text-xs whitespace-normal text-popover-foreground [overflow-wrap:anywhere]"
 >
   {issue.statusMessage}
 </span>

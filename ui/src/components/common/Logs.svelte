@@ -96,16 +96,13 @@
         }
       }}
     />
-    <Label
-      for="show-logs"
-      class="flex cursor-pointer items-center gap-1.5 text-[0.625rem] font-semibold uppercase tracking-[0.16em] text-muted-foreground"
-    >
-      <Terminal size={12} />
+    <Label for="show-logs" class="flex cursor-pointer items-center gap-1.5 text-xs font-semibold">
+      <Terminal size={13} class="text-muted-foreground" />
       Logs
     </Label>
 
     {#if logs.length > 0}
-      <span class="tabular-nums text-[0.625rem] text-muted-foreground">{logs.length}</span>
+      <span class="tabular-nums text-[0.6875rem] text-muted-foreground">{logs.length}</span>
     {/if}
 
     <div class="ml-auto flex items-center gap-1.5">
@@ -113,13 +110,13 @@
         <!-- Log level counts -->
         <div class="mr-1 hidden items-center gap-1.5 sm:flex">
           {#if logCounts.error > 0}
-            <span class="flex items-center gap-1 text-[0.625rem] text-stat-leecher">
+            <span class="flex items-center gap-1 text-[0.6875rem] text-stat-leecher">
               <AlertCircle size={10} />
               <span class="tabular-nums">{logCounts.error}</span>
             </span>
           {/if}
           {#if logCounts.warn > 0}
-            <span class="flex items-center gap-1 text-[0.625rem] text-stat-ratio">
+            <span class="flex items-center gap-1 text-[0.6875rem] text-stat-ratio">
               <AlertTriangle size={10} />
               <span class="tabular-nums">{logCounts.warn}</span>
             </span>
@@ -128,7 +125,7 @@
 
         <button
           onclick={clearLogs}
-          class="flex cursor-pointer items-center gap-1 border border-stat-danger/40 px-1.5 py-0.5 text-[0.625rem] text-stat-danger transition-colors hover:bg-stat-danger/10"
+          class="flex cursor-pointer items-center gap-1 border border-stat-danger/40 px-1.5 py-0.5 text-[0.6875rem] text-stat-danger transition-colors hover:bg-stat-danger/10"
         >
           <Trash2 size={11} />
           Clear
@@ -161,8 +158,8 @@
       {#if logs.length === 0}
         <div class="p-6 text-center">
           <Terminal size={20} class="mx-auto mb-1.5 text-muted-foreground opacity-30" />
-          <p class="text-[0.6875rem] text-muted-foreground">No logs yet</p>
-          <p class="mt-0.5 text-[0.625rem] text-muted-foreground/60">
+          <p class="text-xs text-muted-foreground">No logs yet</p>
+          <p class="mt-0.5 text-[0.6875rem] text-muted-foreground/60">
             Application events will appear here
           </p>
         </div>
@@ -170,14 +167,14 @@
         <div
           bind:this={scrollContainer}
           onscroll={handleScroll}
-          class="max-h-[15.625rem] space-y-px overflow-y-auto p-1.5 text-[0.6875rem]"
+          class="max-h-[15.625rem] space-y-px overflow-y-auto p-1.5 font-mono text-[0.6875rem]"
         >
           {#each logs as log, index (index)}
             {@const colors = getLogColors(log.level)}
             <div class="flex items-start gap-2 border-l-2 {colors.border} bg-muted/30 px-1.5 py-1">
               <!-- Level badge -->
               <span
-                class="flex flex-shrink-0 items-center gap-1 text-[0.5625rem] font-bold uppercase {colors.text}"
+                class="flex flex-shrink-0 items-center gap-1 text-[0.6875rem] font-bold {colors.text}"
               >
                 {#if log.level === 'error'}
                   <AlertCircle size={10} />

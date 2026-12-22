@@ -65,7 +65,7 @@
   let pendingFocusQuery = $state('');
   let focusAppliedAt = 0;
   let actionConfirmVisible = $state(false);
-  let actionConfirmTitle = $state('Confirm Action');
+  let actionConfirmTitle = $state('Confirm action');
   let actionConfirmMessage = $state('');
   let actionConfirmOkLabel = $state('Confirm');
   let actionConfirmCancelLabel = $state('Cancel');
@@ -83,13 +83,13 @@
   function getStatusBadge(status) {
     switch (status) {
       case 'loaded':
-        return 'bg-stat-upload/20 text-stat-upload border-stat-upload/30';
+        return 'bg-stat-upload/15 text-stat-upload';
       case 'pending':
-        return 'bg-stat-ratio/20 text-stat-ratio border-stat-ratio/30';
+        return 'bg-stat-ratio/15 text-stat-ratio';
       case 'invalid':
-        return 'bg-stat-leecher/20 text-stat-leecher border-stat-leecher/30';
+        return 'bg-stat-leecher/15 text-stat-leecher';
       default:
-        return 'bg-muted/70 text-muted-foreground border-border';
+        return 'bg-muted-foreground/10 text-muted-foreground';
     }
   }
 
@@ -159,7 +159,7 @@
 
   async function confirmFolderDelete(folderPath, count) {
     return askActionConfirm({
-      title: 'Delete Folder Files',
+      title: 'Delete folder files',
       message: `Delete ${count} torrent file(s) in "${folderPath || 'Root'}"?`,
       okLabel: 'Delete All',
       cancelLabel: 'Cancel',
@@ -169,7 +169,7 @@
 
   async function confirmSelectedDelete(count) {
     return askActionConfirm({
-      title: 'Delete Selected Files',
+      title: 'Delete selected files',
       message: `Delete ${count} selected torrent file(s)?`,
       okLabel: 'Delete Selected',
       cancelLabel: 'Cancel',
@@ -312,7 +312,7 @@
     if (next) {
       if (targets.length > 0) {
         const ask = await askActionConfirm({
-          title: 'Start Watch Torrents Now',
+          title: 'Start watch torrents now',
           message: `Auto-start is enabled. Start ${targets.length} watch-folder torrent(s) now?`,
           okLabel: 'Start Now',
           cancelLabel: 'Later',
@@ -342,7 +342,7 @@
     }
 
     const askStop = await askActionConfirm({
-      title: 'Stop Watch Torrents Now',
+      title: 'Stop watch torrents now',
       message: `Auto-start is disabled. Stop ${runningTargets.length} watch-folder torrent(s) now?`,
       okLabel: 'Stop Now',
       cancelLabel: 'Keep Running',
@@ -624,9 +624,9 @@
   let selectedCount = $derived.by(() => selectedPaths.size);
   let statusTabs = $derived([
     { key: 'all', label: 'All', count: totalOnDiskCount },
-    { key: 'pending', label: 'Pending', count: pendingCount },
-    { key: 'loaded', label: 'Loaded', count: loadedCount },
-    { key: 'invalid', label: 'Invalid', count: invalidCount },
+    { key: 'pending', label: 'Pending', count: pendingCount, dot: 'bg-stat-ratio' },
+    { key: 'loaded', label: 'Loaded', count: loadedCount, dot: 'bg-stat-upload' },
+    { key: 'invalid', label: 'Invalid', count: invalidCount, dot: 'bg-stat-leecher' },
   ]);
   let isBusy = $derived(
     isLoading ||
@@ -775,33 +775,36 @@
 </script>
 
 <div class="flex h-full w-full max-w-none flex-col gap-2.5">
-  <div class="rounded-md border border-border bg-card px-3 py-2.5">
-    <div class="flex flex-wrap items-start justify-between gap-2">
-      <div class="flex min-w-0 items-start gap-2.5">
-        <span
-          class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground"
-          aria-hidden="true"
-        >
-          <HardDrive size={16} />
-        </span>
-        <div class="min-w-0">
-          <h2 class="text-sm font-semibold text-foreground">Watch folder</h2>
-          <div
-            class="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[0.6875rem] text-muted-foreground"
+  <div class="rounded-md border border-border bg-card px-2.5 py-1.5">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div
+        class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground"
+      >
+        <span class="flex min-w-0 items-center gap-2">
+          <HardDrive size={13} class="shrink-0" aria-hidden="true" />
+          <span
+            class="truncate font-medium text-foreground"
+            title={watchStatus?.watch_dir || watchConfig.watch_dir}
           >
-            <span
-              class="max-w-full truncate"
-              title={watchStatus?.watch_dir || watchConfig.watch_dir}
-            >
-              {watchStatus?.watch_dir || watchConfig.watch_dir || 'Not configured'}
-            </span>
-            <span>
-              {watchStatus?.loaded_count ?? 0}
-              {(watchStatus?.loaded_count ?? 0) === 1 ? 'instance' : 'instances'}
-            </span>
-            <span>{watchConfig.auto_start ? 'Auto-start on' : 'Auto-start off'}</span>
-          </div>
-        </div>
+            {watchStatus?.watch_dir || watchConfig.watch_dir || 'Not configured'}
+          </span>
+        </span>
+        <span>
+          <span class="font-semibold tabular-nums text-foreground">
+            {watchStatus?.loaded_count ?? 0}
+          </span>
+          {(watchStatus?.loaded_count ?? 0) === 1 ? 'instance' : 'instances'}
+        </span>
+        <span class="flex items-center gap-1.5">
+          <span
+            class={cn(
+              'h-1.5 w-1.5 rounded-full',
+              watchConfig.auto_start ? 'bg-stat-upload' : 'bg-muted-foreground'
+            )}
+            aria-hidden="true"
+          ></span>
+          {watchConfig.auto_start ? 'Auto-start on' : 'Auto-start off'}
+        </span>
       </div>
       <div class="flex flex-wrap items-center gap-1.5">
         <Button
@@ -842,12 +845,12 @@
         <div class="rounded-md border border-border bg-card">
           <button
             type="button"
-            class="flex w-full cursor-pointer items-center gap-2 p-3 text-left xl:hidden"
+            class="flex w-full cursor-pointer items-center gap-2 px-2.5 py-2 text-left xl:hidden"
             aria-expanded={settingsOpen}
             aria-controls="watch-settings-panel"
             onclick={() => (settingsOpen = !settingsOpen)}
           >
-            <Settings2 size={15} class="text-muted-foreground" aria-hidden="true" />
+            <Settings2 size={13} class="text-muted-foreground" aria-hidden="true" />
             <span class="text-xs font-semibold">Watch settings</span>
             <ChevronRight
               size={15}
@@ -858,20 +861,17 @@
               aria-hidden="true"
             />
           </button>
-          <div class="hidden items-center gap-2 p-3 pb-1 xl:flex">
-            <Settings2 size={15} class="text-muted-foreground" aria-hidden="true" />
-            <h3 class="text-xs font-semibold">Watch settings</h3>
+          <div class="hidden h-8 items-center gap-2 border-b border-border px-2.5 xl:flex">
+            <Settings2 size={13} class="text-muted-foreground" aria-hidden="true" />
+            <h2 class="text-xs font-semibold text-foreground">Watch settings</h2>
           </div>
           <div
             id="watch-settings-panel"
-            class="watch-settings-panel space-y-3 p-3 xl:pt-1"
+            class="watch-settings-panel space-y-3 border-t border-border px-2.5 py-3 xl:border-t-0"
             class:open={settingsOpen}
           >
             <div>
-              <label
-                for="watchDir"
-                class="mb-1 block text-[0.6875rem] font-medium text-muted-foreground"
-              >
+              <label for="watchDir" class="mb-1 block text-[0.6875rem] text-muted-foreground">
                 Directory
               </label>
               <div class="flex items-start gap-1.5">
@@ -882,7 +882,7 @@
                   onkeydown={event => event.key === 'Enter' && event.currentTarget.blur()}
                   class="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                   placeholder="/path/to/watch"
-                  aria-describedby={watchStatus ? 'watchDirHelp' : undefined}
+                  aria-describedby={watchStatus?.watch_dir ? 'watchDirHelp' : undefined}
                   disabled={saveConfigBusy}
                 />
                 {#if isTauri}
@@ -902,10 +902,10 @@
                   </button>
                 {/if}
               </div>
-              {#if watchStatus}
+              {#if watchStatus?.watch_dir}
                 <p
                   id="watchDirHelp"
-                  class="mt-1 break-all text-[0.625rem] leading-snug text-muted-foreground"
+                  class="mt-1 break-all text-[0.6875rem] leading-snug text-muted-foreground"
                 >
                   Active: <span class="text-foreground">{watchStatus.watch_dir}</span>
                 </p>
@@ -913,10 +913,7 @@
             </div>
 
             <div>
-              <label
-                for="watchDepth"
-                class="mb-1 block text-[0.6875rem] font-medium text-muted-foreground"
-              >
+              <label for="watchDepth" class="mb-1 block text-[0.6875rem] text-muted-foreground">
                 Max depth
               </label>
               <input
@@ -932,7 +929,7 @@
               />
               <p
                 id="watchDepthHelp"
-                class="mt-1 text-[0.625rem] leading-snug text-muted-foreground"
+                class="mt-1 text-[0.6875rem] leading-snug text-muted-foreground"
               >
                 Use 0 for unlimited depth.
               </p>
@@ -940,12 +937,12 @@
 
             <label
               for="watchAutoStart"
-              class="flex cursor-pointer items-start gap-2 text-[0.6875rem] leading-snug"
+              class="flex cursor-pointer items-start gap-2 text-xs leading-snug"
             >
               <input
                 id="watchAutoStart"
                 type="checkbox"
-                class="mt-0.5 h-3.5 w-3.5 rounded-sm border border-primary/50 bg-background accent-primary"
+                class="mt-0.5 h-3.5 w-3.5 cursor-pointer"
                 checked={watchConfig.auto_start}
                 onchange={handleAutoStartChange}
                 disabled={saveConfigBusy}
@@ -954,13 +951,13 @@
                 <span class="font-medium text-foreground">
                   Auto-start on startup and torrent load
                 </span>
-                <span class="block text-[0.625rem] text-muted-foreground">
+                <span class="block text-[0.6875rem] text-muted-foreground">
                   Watch-folder torrents start automatically when Rustatio starts.
                 </span>
               </span>
             </label>
 
-            <div class="border-t border-border pt-2.5 text-[0.6875rem]">
+            <div class="border-t border-border pt-2.5 text-xs">
               <span class="block text-muted-foreground">Default preset</span>
               <span class="mt-0.5 block break-words font-medium text-foreground">
                 {watchDefaultPresetName}
@@ -971,27 +968,36 @@
       </section>
 
       <section class="min-w-0 overflow-hidden rounded-md border border-border bg-card">
-        <div class="space-y-2.5 border-b border-border p-3">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-baseline gap-2">
-              <h3 class="text-xs font-semibold text-foreground">
-                Files <span class="ml-1 text-muted-foreground">{filteredFiles.length}</span>
-              </h3>
-              <span class="text-[0.6875rem] text-muted-foreground">
-                {folderCount}
-                {folderCount === 1 ? 'folder' : 'folders'}
-              </span>
-            </div>
-            <div class="flex items-center gap-1.5">
-              <button type="button" class="secondary-btn" onclick={expandAll}>Expand</button>
-              <button type="button" class="secondary-btn" onclick={collapseAll}>Collapse</button>
-            </div>
-          </div>
-
+        <div class="flex min-h-8 flex-wrap items-center gap-2 border-b border-border px-2.5">
+          <Folder size={13} class="text-muted-foreground" aria-hidden="true" />
+          <h2 class="text-xs font-semibold text-foreground">Files</h2>
+          <span class="flex-1 text-[0.6875rem] tabular-nums text-muted-foreground">
+            {filteredFiles.length}
+            {filteredFiles.length === 1 ? 'file' : 'files'} in {folderCount}
+            {folderCount === 1 ? 'folder' : 'folders'}
+          </span>
+          <button
+            type="button"
+            class="secondary-btn"
+            disabled={folderCount === 0}
+            onclick={expandAll}
+          >
+            Expand
+          </button>
+          <button
+            type="button"
+            class="secondary-btn"
+            disabled={folderCount === 0}
+            onclick={collapseAll}
+          >
+            Collapse
+          </button>
+        </div>
+        <div class="space-y-2.5 border-b border-border p-2.5">
           <div role="search">
             <label
               for="watchSearch"
-              class="flex items-center gap-2 rounded-md border border-border bg-background px-2.5 focus-within:ring-2 focus-within:ring-ring"
+              class="flex h-8 items-center gap-2 rounded-md border border-input bg-background px-2.5 focus-within:ring-2 focus-within:ring-ring"
             >
               <Search size={14} class="shrink-0 text-muted-foreground" aria-hidden="true" />
               <input
@@ -1013,6 +1019,9 @@
                 aria-pressed={statusFilter === tab.key}
                 onclick={() => (statusFilter = tab.key)}
               >
+                {#if tab.dot}
+                  <span class={cn('h-1.5 w-1.5 rounded-full', tab.dot)} aria-hidden="true"></span>
+                {/if}
                 {tab.label}
                 <span class="count">{tab.count}</span>
               </button>
@@ -1021,7 +1030,7 @@
 
           {#if selectedCount > 0}
             <div class="selection-bar">
-              <p role="status" class="flex min-w-0 flex-1 items-center gap-2 text-[0.6875rem]">
+              <p role="status" class="flex min-w-0 flex-1 items-center gap-2 text-xs">
                 <CheckCircle2 size={14} class="shrink-0 text-primary" aria-hidden="true" />
                 <span>
                   <strong>{selectedCount}</strong>
@@ -1090,12 +1099,12 @@
         {#if filteredFiles.length === 0 && !isLoading}
           <div class="flex flex-col items-center gap-2 px-4 py-10 text-center">
             <span class="empty-icon" aria-hidden="true"><FolderOpen size={24} /></span>
-            <h4 class="text-xs font-semibold text-foreground">
+            <h3 class="text-xs font-semibold text-foreground">
               {watchFiles.length === 0
                 ? 'No files in the watch folder'
                 : 'No files match these filters'}
-            </h4>
-            <p class="max-w-sm text-[0.6875rem] leading-relaxed text-muted-foreground">
+            </h3>
+            <p class="max-w-sm text-xs leading-relaxed text-muted-foreground">
               {watchFiles.length === 0
                 ? `Drop .torrent files into ${watchStatus?.watch_dir || watchConfig.watch_dir || 'the watch folder'} and Rustatio imports them automatically.`
                 : 'Try a different search or status filter.'}
@@ -1140,7 +1149,7 @@
                         deletingSelected ||
                         reloadingSelected}
                       onchange={event => toggleVisibleSelection(event.currentTarget.checked)}
-                      class="h-3.5 w-3.5 rounded-sm border border-primary/50 bg-background accent-primary disabled:opacity-50"
+                      class="h-3.5 w-3.5 cursor-pointer disabled:opacity-50"
                       aria-label="Select all visible files"
                     />
                     <span>Select visible</span>
@@ -1198,7 +1207,7 @@
                             reloadingSelected}
                           onchange={event =>
                             toggleFolderSelection(folderPath, event.currentTarget.checked)}
-                          class="h-3.5 w-3.5 rounded-sm border border-primary/50 bg-background accent-primary disabled:opacity-50"
+                          class="h-3.5 w-3.5 cursor-pointer disabled:opacity-50"
                           aria-label={`Select files in ${row.path || 'root'}`}
                           title="Select files in this folder (visible only)"
                         />
@@ -1210,12 +1219,10 @@
                         <span class="truncate text-xs font-medium">{row.name}</span>
                         <span class="count">{count}</span>
                       </div>
-                      <div role="cell" class="status-cell text-[0.6875rem] text-muted-foreground">
+                      <div role="cell" class="status-cell text-xs text-muted-foreground">
                         Folder
                       </div>
-                      <div role="cell" class="size-cell text-[0.6875rem] text-muted-foreground">
-                        —
-                      </div>
+                      <div role="cell" class="size-cell text-xs text-muted-foreground">—</div>
                       <div role="cell" class="actions-cell">
                         <button
                           type="button"
@@ -1255,7 +1262,7 @@
                           disabled={deletingSelected ||
                             reloadingSelected ||
                             deletingFile === row.path}
-                          class="h-3.5 w-3.5 shrink-0 rounded-sm border border-primary/50 bg-background accent-primary disabled:opacity-50"
+                          class="h-3.5 w-3.5 shrink-0 cursor-pointer disabled:opacity-50"
                           aria-label={`Select ${row.path}`}
                           title="Select file"
                         />
@@ -1271,7 +1278,7 @@
                           <div class="min-w-0">
                             <div class="truncate text-xs font-medium">{fileLabel}</div>
                             <div
-                              class="truncate text-[0.625rem] leading-tight text-muted-foreground"
+                              class="truncate text-[0.6875rem] leading-tight text-muted-foreground"
                               title={row.path}
                             >
                               {row.path}
@@ -1282,7 +1289,7 @@
                       <div role="cell" class="status-cell">
                         {#if duplicateFiles.has(row.path)}
                           <span
-                            class="badge"
+                            class="badge bg-muted-foreground/10 text-muted-foreground"
                             title="Same torrent as {duplicateFiles.get(
                               row.path
                             )} — shares its instance"
@@ -1295,7 +1302,7 @@
                           <span class="capitalize">{file?.status || 'unknown'}</span>
                         </span>
                       </div>
-                      <div role="cell" class="size-cell text-[0.6875rem] text-muted-foreground">
+                      <div role="cell" class="size-cell text-xs text-muted-foreground">
                         {formatBytes(file?.size || 0)}
                       </div>
                       <div role="cell" class="actions-cell">
@@ -1372,29 +1379,29 @@
     top: 0;
     z-index: 10;
     border-bottom: 1px solid var(--color-border);
-    background: var(--color-muted);
+    background: var(--color-card);
   }
   .watch-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 104px 82px 88px;
+    grid-template-columns: minmax(0, 1fr) 176px 82px 88px;
     align-items: center;
     gap: 8px;
-    padding: 7px 12px;
-    border-bottom: 1px solid var(--color-border);
+    padding: 5px 10px;
+    border-bottom: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
     background: var(--color-card);
   }
   .watch-head .watch-row {
-    padding-block: 8px;
+    padding-block: 6px;
     border-bottom: 0;
   }
   .folder-row {
-    background: var(--color-muted);
+    background: color-mix(in srgb, var(--color-muted) 40%, var(--color-card));
   }
   .file-row:hover {
     background: var(--color-muted);
   }
   .file-row.selected {
-    background: color-mix(in srgb, var(--color-primary) 12%, var(--color-card));
+    background: color-mix(in srgb, var(--color-primary) 14%, var(--color-card));
   }
   .file-cell {
     display: flex;
@@ -1421,22 +1428,16 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 2px 6px;
-    border: 1px solid var(--color-border);
+    height: 1.25rem;
+    padding: 0 6px;
     border-radius: 4px;
-    background: var(--color-muted);
-    color: var(--color-muted-foreground);
-    font-size: 0.625rem;
-    font-weight: 600;
+    font-size: 0.75rem;
+    font-weight: 500;
     white-space: nowrap;
   }
   .count {
-    padding: 1px 5px;
-    border: 1px solid var(--color-border);
-    border-radius: 3px;
-    background: var(--color-muted);
     color: var(--color-muted-foreground);
-    font-size: 0.625rem;
+    font-size: 0.6875rem;
     font-variant-numeric: tabular-nums;
   }
   .chevron-btn,
@@ -1447,7 +1448,7 @@
     justify-content: center;
     width: 26px;
     height: 26px;
-    border: 1px solid var(--color-border);
+    border: 0;
     border-radius: 4px;
     background: transparent;
     color: var(--color-muted-foreground);
@@ -1456,7 +1457,6 @@
   }
   .chevron-btn {
     width: 20px;
-    border-color: transparent;
   }
   .chevron-btn:hover,
   .icon-btn:hover,
@@ -1474,7 +1474,6 @@
   }
   .icon-btn.danger {
     color: var(--color-stat-leecher);
-    border-color: color-mix(in srgb, var(--color-stat-leecher) 35%, var(--color-border));
   }
   .icon-btn.danger:hover,
   .icon-btn.danger:focus-visible {
@@ -1491,10 +1490,10 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    min-height: 28px;
+    min-height: 24px;
     padding: 4px 8px;
-    border: 1px solid var(--color-border);
-    border-radius: 4px;
+    border: 0;
+    border-radius: 6px;
     background: transparent;
     color: var(--color-muted-foreground);
     font-size: 0.6875rem;
@@ -1509,14 +1508,16 @@
     background: var(--color-muted);
     color: var(--color-foreground);
   }
+  .secondary-btn:disabled {
+    opacity: 0.4;
+    pointer-events: none;
+  }
   .filter-tab.active {
-    border-color: color-mix(in srgb, var(--color-primary) 40%, var(--color-border));
-    background: color-mix(in srgb, var(--color-primary) 12%, var(--color-card));
-    color: var(--color-primary);
+    background: color-mix(in srgb, var(--color-primary) 14%, var(--color-card));
+    color: var(--color-foreground);
   }
   .filter-tab.active .count {
-    border-color: color-mix(in srgb, var(--color-primary) 30%, var(--color-border));
-    color: var(--color-primary);
+    color: var(--color-foreground);
   }
   .selection-bar {
     display: flex;

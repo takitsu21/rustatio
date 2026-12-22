@@ -145,18 +145,18 @@
 </script>
 
 <div class="relative">
-  <Button onclick={handleDownload} variant="default" size="sm">
+  <Button onclick={handleDownload} variant="outline" size="sm">
     {#snippet children()}
       <!-- OS Icon -->
-      <OSIcon os={getCurrentDownloadOS()} size={16} />
-      <Download size={16} />
+      <OSIcon os={getCurrentDownloadOS()} size={14} />
+      <Download size={13} />
       <span>({getDownloadFormat(os, downloadType)})</span>
       <button
         onclick={e => {
           e.stopPropagation();
           toggleDropdown();
         }}
-        class="ml-1 hover:bg-white/20 rounded px-1 transition-colors"
+        class="ml-1 hover:bg-foreground/10 rounded px-1 transition-colors"
         aria-label="Show download options"
       >
         <ChevronDown size={12} />
@@ -166,7 +166,7 @@
 
   {#if showDropdown}
     <div
-      class="absolute right-0 top-[calc(100%+0.25rem)] z-50 max-h-[26.25rem] min-w-[13.75rem] overflow-y-auto border border-border bg-popover p-1 text-popover-foreground"
+      class="absolute right-0 top-[calc(100%+0.25rem)] z-50 max-h-[26.25rem] min-w-[13.75rem] overflow-y-auto rounded-lg border border-border bg-popover shadow-lg animate-pop p-1 text-popover-foreground"
     >
       {#each downloadOptions.filter(opt => opt.url !== downloadUrl) as option (option.url)}
         <a

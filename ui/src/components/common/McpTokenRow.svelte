@@ -12,12 +12,12 @@
 
 <div class="flex flex-wrap items-center gap-2 text-xs {className}">
   <span class="font-medium text-foreground">Token</span>
-  <code class="max-w-full overflow-x-auto bg-muted px-1.5 py-0.5 text-[0.625rem]">
+  <code class="rounded-sm max-w-full overflow-x-auto bg-muted px-1.5 py-0.5 text-[0.6875rem]">
     {tokenPreview(token, visible)}
   </code>
   <button
     type="button"
-    class="cursor-pointer border border-border px-2 py-0.5 text-[0.625rem] transition-colors hover:bg-muted disabled:cursor-default disabled:opacity-50"
+    class="h-7 shrink-0 cursor-pointer whitespace-nowrap border border-border px-2 text-xs font-medium transition-colors hover:bg-muted disabled:cursor-default disabled:opacity-50"
     aria-pressed={visible}
     disabled={!token}
     onclick={() => (visible = !visible)}
@@ -26,7 +26,7 @@
   </button>
   <button
     type="button"
-    class="cursor-pointer border border-border px-2 py-0.5 text-[0.625rem] transition-colors hover:bg-muted disabled:cursor-default disabled:opacity-50"
+    class="h-7 shrink-0 cursor-pointer whitespace-nowrap border border-border px-2 text-xs font-medium transition-colors hover:bg-muted disabled:cursor-default disabled:opacity-50"
     disabled={!token}
     onclick={() => copy(token, label)}
   >

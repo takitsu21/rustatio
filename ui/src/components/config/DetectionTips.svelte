@@ -75,7 +75,7 @@
 <div class="tips space-y-4 text-xs">
   <header class="space-y-1">
     <h3 class="font-semibold text-foreground">Detection tips</h3>
-    <p class="text-[0.6875rem] leading-relaxed text-muted-foreground">
+    <p class="text-xs leading-relaxed text-muted-foreground">
       Practical habits for reducing detection risk on private trackers.
     </p>
   </header>
@@ -93,7 +93,7 @@
             <span class="icon" aria-hidden="true"><Icon size={16} /></span>
             <div class="min-w-0">
               <h5 class="font-semibold text-foreground">{tip.title}</h5>
-              <p class="mt-1 text-[0.6875rem] leading-relaxed text-muted-foreground">
+              <p class="mt-1 text-xs leading-relaxed text-muted-foreground">
                 {tip.description}
               </p>
             </div>
@@ -121,12 +121,8 @@
     color: var(--tone);
   }
   .count {
-    padding: 1px 5px;
-    border: 1px solid var(--color-border);
-    border-radius: 3px;
-    background: var(--color-muted);
     color: var(--color-muted-foreground);
-    font-size: 0.625rem;
+    font-size: 0.6875rem;
     font-weight: 600;
   }
   .tip {

@@ -23,13 +23,9 @@
 <Card>
   <div class="flex h-8 items-center gap-2 border-b border-border px-2.5">
     <Timer size={13} class="text-muted-foreground" />
-    <span
-      class="flex-1 text-[0.625rem] font-semibold uppercase tracking-[0.16em] text-muted-foreground"
-    >
-      Session
-    </span>
+    <span class="flex-1 text-xs font-semibold text-foreground"> Session </span>
     {#if stats.elapsed_time}
-      <span class="tabular-nums text-[0.625rem] text-muted-foreground">
+      <span class="tabular-nums text-[0.6875rem] text-muted-foreground">
         {formatDuration(stats.elapsed_time?.secs || 0)}
       </span>
     {/if}
@@ -38,9 +34,7 @@
   <!-- Transfer Stats -->
   <div class="grid grid-cols-2 border-b border-border">
     <div class="border-r border-border p-2">
-      <div
-        class="mb-0.5 flex items-center gap-1.5 text-[0.5625rem] uppercase tracking-wider text-muted-foreground"
-      >
+      <div class="mb-0.5 flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
         <Upload size={10} class="text-stat-upload" />
         Uploaded
       </div>
@@ -49,9 +43,7 @@
       </div>
     </div>
     <div class="p-2">
-      <div
-        class="mb-0.5 flex items-center gap-1.5 text-[0.5625rem] uppercase tracking-wider text-muted-foreground"
-      >
+      <div class="mb-0.5 flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
         <Download size={10} class="text-stat-download" />
         Downloaded
       </div>
@@ -64,27 +56,23 @@
   <!-- Average Rates -->
   <div class="grid grid-cols-2 border-b border-border">
     <div class="border-r border-border p-2">
-      <div
-        class="mb-0.5 flex items-center gap-1.5 text-[0.5625rem] uppercase tracking-wider text-muted-foreground"
-      >
+      <div class="mb-0.5 flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
         <TrendingUp size={10} class="text-stat-upload" />
         Avg upload
       </div>
-      <div class="text-[0.6875rem] tabular-nums text-foreground">
+      <div class="text-xs tabular-nums text-foreground">
         {(stats.average_upload_rate ?? 0).toFixed(1)}
-        <span class="text-[0.5625rem] text-muted-foreground">KB/s</span>
+        <span class="text-[0.6875rem] text-muted-foreground">KB/s</span>
       </div>
     </div>
     <div class="p-2">
-      <div
-        class="mb-0.5 flex items-center gap-1.5 text-[0.5625rem] uppercase tracking-wider text-muted-foreground"
-      >
+      <div class="mb-0.5 flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
         <TrendingDown size={10} class="text-stat-download" />
         Avg download
       </div>
-      <div class="text-[0.6875rem] tabular-nums text-foreground">
+      <div class="text-xs tabular-nums text-foreground">
         {(stats.average_download_rate ?? 0).toFixed(1)}
-        <span class="text-[0.5625rem] text-muted-foreground">KB/s</span>
+        <span class="text-[0.6875rem] text-muted-foreground">KB/s</span>
       </div>
     </div>
   </div>
@@ -92,9 +80,7 @@
   <!-- Session Ratio -->
   <div class="p-2">
     <div class="flex items-center justify-between">
-      <span
-        class="flex items-center gap-1.5 text-[0.5625rem] uppercase tracking-wider text-muted-foreground"
-      >
+      <span class="flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
         <Percent size={10} class="text-stat-ratio" />
         Session ratio
       </span>
@@ -110,9 +96,9 @@
         ></div>
       </div>
       <div class="mt-0.5 flex justify-between">
-        <span class="text-[0.5625rem] tabular-nums text-muted-foreground">0</span>
-        <span class="text-[0.5625rem] tabular-nums text-muted-foreground">1.0</span>
-        <span class="text-[0.5625rem] tabular-nums text-muted-foreground">2.0+</span>
+        <span class="text-[0.6875rem] tabular-nums text-muted-foreground">0</span>
+        <span class="text-[0.6875rem] tabular-nums text-muted-foreground">1.0</span>
+        <span class="text-[0.6875rem] tabular-nums text-muted-foreground">2.0+</span>
       </div>
     </div>
   </div>

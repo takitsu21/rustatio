@@ -4,7 +4,7 @@
   let { settings } = $props();
 </script>
 
-<div class="flex flex-wrap gap-1.5 text-[0.6875rem]">
+<div class="flex flex-wrap gap-1.5 text-xs">
   <span class="chip upload">
     <ArrowUp size={12} aria-hidden="true" />
     {settings.uploadRate} KB/s<span class="sr-only"> upload rate</span>

@@ -26,7 +26,7 @@
 </script>
 
 <footer
-  class="flex h-7 shrink-0 items-center gap-4 border-t border-border bg-card px-3 text-[0.625rem] text-muted-foreground"
+  class="flex h-8 shrink-0 items-center gap-4 border-t border-border bg-card px-3 text-[0.6875rem] text-muted-foreground"
   aria-label="Global transfer status"
 >
   <!-- Instance states -->
@@ -65,8 +65,8 @@
       <span class="tabular-nums text-stat-upload">{formatRate(totals?.uploadRate ?? 0)}</span>
     </span>
     <span class="flex items-center gap-1" title="Total download rate">
-      <span class="text-stat-leecher">↓</span>
-      <span class="tabular-nums text-stat-leecher">{formatRate(totals?.downloadRate ?? 0)}</span>
+      <span class="text-stat-download">↓</span>
+      <span class="tabular-nums text-stat-download">{formatRate(totals?.downloadRate ?? 0)}</span>
     </span>
     <span class="hidden items-center gap-1 md:flex" title="Cumulative ratio">
       <span>ratio</span>
@@ -81,7 +81,7 @@
     <span class="hidden items-center gap-1 lg:flex" title="Cumulative transfer">
       <span class="text-stat-upload">{formatBytes(totals?.uploaded ?? 0)}</span>
       <span>/</span>
-      <span class="text-stat-leecher">{formatBytes(totals?.downloaded ?? 0)}</span>
+      <span class="text-stat-download">{formatBytes(totals?.downloaded ?? 0)}</span>
     </span>
   </div>
 

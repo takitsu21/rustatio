@@ -27,40 +27,26 @@
     return 0;
   });
 
-  // Determine ratio status color (theme-aware with better contrast)
-  let ratioColor = $derived(() => {
-    const ratio = cumulativeRatio();
-    if (ratio >= 2) return 'text-stat-upload';
-    if (ratio >= 1) return 'text-stat-ratio';
-    return 'text-stat-danger';
-  });
+  // Same threshold as the grid and sidebar: green once the ratio reaches 1
+  let ratioColor = $derived(() =>
+    cumulativeRatio() >= 1 ? 'text-stat-upload' : 'text-stat-ratio'
+  );
 
-  let ratioBgColor = $derived(() => {
-    const ratio = cumulativeRatio();
-    if (ratio >= 2) return 'bg-stat-upload';
-    if (ratio >= 1) return 'bg-stat-ratio';
-    return 'bg-stat-danger';
-  });
+  let ratioBgColor = $derived(() => (cumulativeRatio() >= 1 ? 'bg-stat-upload' : 'bg-stat-ratio'));
 </script>
 
 <Card>
   <div class="flex h-8 items-center gap-2 border-b border-border px-2.5">
     <Trophy size={13} class="text-muted-foreground" />
-    <span
-      class="flex-1 text-[0.625rem] font-semibold uppercase tracking-[0.16em] text-muted-foreground"
-    >
-      Total
-    </span>
-    <span class="tabular-nums text-[0.625rem] font-semibold {ratioColor()}">
+    <span class="flex-1 text-xs font-semibold text-foreground"> Total </span>
+    <span class="tabular-nums text-[0.6875rem] font-semibold {ratioColor()}">
       {cumulativeRatio().toFixed(2)}x
     </span>
   </div>
 
   <!-- Main Ratio Display -->
   <div class="border-b border-border p-2.5 text-center">
-    <div class="text-[0.5625rem] uppercase tracking-wider text-muted-foreground">
-      Cumulative ratio
-    </div>
+    <div class="text-[0.6875rem] text-muted-foreground">Cumulative ratio</div>
     <div class="mt-0.5 text-2xl font-bold tabular-nums {ratioColor()}">
       {cumulativeRatio().toFixed(2)}
     </div>
@@ -73,9 +59,9 @@
         ></div>
       </div>
       <div class="mt-0.5 flex justify-between">
-        <span class="text-[0.5625rem] tabular-nums text-muted-foreground">0</span>
-        <span class="text-[0.5625rem] tabular-nums text-muted-foreground">1.0</span>
-        <span class="text-[0.5625rem] tabular-nums text-muted-foreground">2.0+</span>
+        <span class="text-[0.6875rem] tabular-nums text-muted-foreground">0</span>
+        <span class="text-[0.6875rem] tabular-nums text-muted-foreground">1.0</span>
+        <span class="text-[0.6875rem] tabular-nums text-muted-foreground">2.0+</span>
       </div>
     </div>
   </div>
@@ -83,9 +69,7 @@
   <!-- Transfer Stats -->
   <div class="grid grid-cols-2 border-b border-border">
     <div class="border-r border-border p-2">
-      <div
-        class="mb-0.5 flex items-center gap-1.5 text-[0.5625rem] uppercase tracking-wider text-muted-foreground"
-      >
+      <div class="mb-0.5 flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
         <Upload size={10} class="text-stat-upload" />
         Uploaded
       </div>
@@ -94,9 +78,7 @@
       </div>
     </div>
     <div class="p-2">
-      <div
-        class="mb-0.5 flex items-center gap-1.5 text-[0.5625rem] uppercase tracking-wider text-muted-foreground"
-      >
+      <div class="mb-0.5 flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
         <Download size={10} class="text-stat-download" />
         Downloaded
       </div>
@@ -108,9 +90,7 @@
 
   <!-- Peers -->
   <div class="p-2">
-    <div
-      class="mb-1.5 flex items-center gap-1.5 text-[0.5625rem] uppercase tracking-wider text-muted-foreground"
-    >
+    <div class="mb-1.5 flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
       <Users size={10} />
       Connected peers
     </div>
@@ -123,7 +103,7 @@
         </span>
         <div>
           <div class="text-sm font-semibold tabular-nums text-foreground">{stats.seeders ?? 0}</div>
-          <div class="text-[0.5625rem] text-muted-foreground">Seeders</div>
+          <div class="text-[0.6875rem] text-muted-foreground">Seeders</div>
         </div>
       </div>
       <div class="flex items-center gap-2">
@@ -136,7 +116,7 @@
           <div class="text-sm font-semibold tabular-nums text-foreground">
             {stats.leechers ?? 0}
           </div>
-          <div class="text-[0.5625rem] text-muted-foreground">Leechers</div>
+          <div class="text-[0.6875rem] text-muted-foreground">Leechers</div>
         </div>
       </div>
     </div>

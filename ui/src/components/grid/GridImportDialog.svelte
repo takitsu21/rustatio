@@ -19,14 +19,23 @@
     normalizePreset,
     normalizePresets,
   } from '$lib/presets/customPreset.js';
-  import { Upload, FolderOpen, X, FileText, ChevronDown, Settings } from '@lucide/svelte';
+  import {
+    ChevronDown,
+    FileText,
+    FolderOpen,
+    Gauge,
+    Settings,
+    Timer,
+    Upload,
+    Workflow,
+    X,
+  } from '@lucide/svelte';
   import PresetIcon from '../config/PresetIcon.svelte';
   import ClientIcon from '../config/ClientIcon.svelte';
   import RandomizationSettings from '../config/RandomizationSettings.svelte';
   import ProgressiveRateSettings from '../config/ProgressiveRateSettings.svelte';
   import Automation from '../workflow/Automation.svelte';
   import GridClientConfigFields from './GridClientConfigFields.svelte';
-  import { createDropdown } from '../common/dropdown.svelte.js';
   import VpnPortSyncMessages from '../common/VpnPortSyncMessages.svelte';
   import VpnPortSyncToggle from '../common/VpnPortSyncToggle.svelte';
   import {
@@ -44,6 +53,10 @@
     networkStatusError = null,
     onRefreshNetworkStatus = () => {},
   } = $props();
+
+  const FIELD_LABEL = 'mb-1 flex h-4 items-center text-[0.6875rem] text-muted-foreground';
+  const SECTION_TITLE =
+    'mb-2 flex items-center gap-2 text-[0.6875rem] font-semibold text-muted-foreground';
 
   const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
   const isServer = getRunMode() === 'server';
@@ -113,6 +126,8 @@
   let importing = $state(false);
   let importResult = $state(null);
 
+  // Set once the default preset was considered, so reopening a kept draft does not overwrite it
+  let defaultPresetHandled = false;
   let customPresets = $state([]);
   let allPresets = $derived([...builtInPresets, ...normalizePresets(customPresets)]);
 
@@ -134,6 +149,8 @@
 
   let clientVersions = $derived(clientTypes.find(c => c.id === selectedClient)?.versions || []);
 
+  let showVersion = $derived(!!selectedClient && clientVersions.length > 0);
+
   let advancedActiveCount = $derived(
     [randomizeRates, progressiveRatesEnabled, idleWhenNoLeechers, idleWhenNoSeeders].filter(Boolean)
       .length
@@ -151,8 +168,10 @@
     }
     if (isOpen) {
       loadPresetState().then(() => {
+        if (!isOpen || defaultPresetHandled) return;
+        defaultPresetHandled = true;
         const defaultPreset = getDefaultPreset();
-        if (isOpen && defaultPreset && !selectedPresetId && workflowChoice === undefined) {
+        if (defaultPreset && !selectedPresetId && workflowChoice === undefined) {
           applyPreset(defaultPreset);
           selectedPresetId = defaultPreset.id;
         }
@@ -194,17 +213,14 @@
   }
 
   function handlePresetChange() {
-    const preset = allPresets.find(p => p.id === selectedPresetId);
-    applyPreset(preset);
+    applyPreset(selectedPreset);
   }
 
-  const presetDropdown = createDropdown({
-    keyboard: false,
-    onSelect: presetId => {
-      selectedPresetId = presetId;
-      handlePresetChange();
-    },
-  });
+  const presetOptions = $derived([
+    { value: '', label: 'None (manual config)' },
+    ...allPresets.map(preset => ({ value: preset.id, label: preset.name, icon: preset.icon })),
+  ]);
+  const selectedPreset = $derived(allPresets.find(p => p.id === selectedPresetId));
 
   async function handleFileSelect(e) {
     if (isTauri) {
@@ -406,6 +422,7 @@
   }
 
   function resetForm() {
+    defaultPresetHandled = false;
     selectedFiles = [];
     localFolderFiles = [];
     folderPath = '';
@@ -426,7 +443,6 @@
     presetSettings = {};
     workflowChoice = undefined;
     editing = null;
-    presetDropdown.close();
     randomizeRates = true;
     randomRangePercent = 20;
     progressiveRatesEnabled = false;
@@ -467,331 +483,289 @@
     }
   }
 
+  // Only Cancel and the X discard the form. Escape and backdrop clicks keep it for reopening.
   function close() {
     isOpen = false;
     resetForm();
   }
 </script>
 
+{#snippet segment(label, active, select, Icon)}
+  <button
+    type="button"
+    class={cn(
+      'flex h-7 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors',
+      active
+        ? 'bg-selected text-foreground'
+        : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+    )}
+    aria-pressed={active}
+    onclick={select}
+  >
+    {#if Icon}<Icon size={13} aria-hidden="true" />{/if}
+    {label}
+  </button>
+{/snippet}
+
+{#snippet presetIcon(option)}
+  {#if option.icon}<PresetIcon icon={option.icon} size={14} class="shrink-0 text-primary" />{/if}
+{/snippet}
+
 {#if isOpen}
   <!-- Dialog -->
   <BaseModal
     bind:open={isOpen}
-    onClose={close}
     titleId="grid-import-title"
     maxWidthClass="max-w-2xl"
-    panelClass="max-h-[85vh] overflow-y-auto"
+    panelClass="max-h-[85vh] flex flex-col"
   >
     <!-- Header -->
-    <div class="flex items-center justify-between p-4 border-b border-border">
-      <h2
-        id="grid-import-title"
-        class="text-xs font-semibold uppercase tracking-wider text-foreground"
-      >
-        Import torrents
-      </h2>
+    <div class="flex flex-shrink-0 items-center justify-between border-b border-border px-3 py-2">
+      <div class="flex items-center gap-2">
+        <Upload size={14} class="text-muted-foreground" aria-hidden="true" />
+        <h2 id="grid-import-title" class="text-sm font-semibold text-foreground">
+          Import torrents
+        </h2>
+      </div>
       <button
         onclick={close}
-        class="p-1 rounded hover:bg-muted bg-transparent border-0 cursor-pointer"
-        aria-label="Close"
+        class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        aria-label="Close dialog"
       >
-        <X size={18} class="text-muted-foreground" />
+        <X size={14} />
       </button>
     </div>
 
     <!-- Body -->
-    <div class="p-4 space-y-4">
-      <!-- Import Mode Tabs -->
-      <div class="flex gap-1 bg-muted/50 rounded-lg p-1">
-        <button
-          class={cn(
-            'flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-md text-sm font-medium transition-colors border-0 cursor-pointer',
-            importMode === 'files'
-              ? 'bg-background text-foreground shadow-sm'
-              : 'text-muted-foreground hover:text-foreground bg-transparent'
+    <div class="min-h-0 flex-1 divide-y divide-border overflow-y-auto px-3 [&>*]:py-3">
+      <div class="space-y-2">
+        <!-- Import Mode Tabs -->
+        <div class="flex gap-1" role="group" aria-label="Import from">
+          {@render segment('Files', importMode === 'files', () => (importMode = 'files'), Upload)}
+          {@render segment(
+            'Folder',
+            importMode === 'folder',
+            () => (importMode = 'folder'),
+            FolderOpen
           )}
-          onclick={() => (importMode = 'files')}
-        >
-          <Upload size={14} />
-          Files
-        </button>
-        <button
-          class={cn(
-            'flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-md text-sm font-medium transition-colors border-0 cursor-pointer',
-            importMode === 'folder'
-              ? 'bg-background text-foreground shadow-sm'
-              : 'text-muted-foreground hover:text-foreground bg-transparent'
-          )}
-          onclick={() => (importMode = 'folder')}
-        >
-          <FolderOpen size={14} />
-          Folder
-        </button>
-      </div>
-
-      <!-- File Upload Area -->
-      {#if importMode === 'files'}
-        <div
-          role="region"
-          aria-label="Drop zone for torrent files"
-          class="border border-dashed border-border p-4 text-center transition-colors hover:border-primary/40"
-          ondrop={handleDrop}
-          ondragover={handleDragOver}
-        >
-          <Upload size={24} class="mx-auto mb-2 text-muted-foreground" />
-          <p class="text-sm text-muted-foreground mb-2">
-            {isTauri
-              ? 'Click to browse for .torrent files'
-              : 'Drag & drop .torrent files here, or click to browse'}
-          </p>
-          {#if !isTauri}
-            <input
-              type="file"
-              accept=".torrent"
-              multiple
-              onchange={handleFileSelect}
-              class="hidden"
-              id="grid-file-input"
-            />
-          {/if}
-          <Button
-            size="sm"
-            variant="secondary"
-            class="cursor-pointer"
-            onclick={isTauri
-              ? handleFileSelect
-              : () => document.getElementById('grid-file-input')?.click()}
-          >
-            {#snippet children()}
-              Browse Files
-            {/snippet}
-          </Button>
         </div>
 
-        {#if selectedFiles.length > 0}
-          <div class="max-h-32 overflow-y-auto space-y-1">
-            {#each selectedFiles as file, i (file.name + i)}
-              <div class="flex items-center justify-between px-2 py-1 bg-muted/50 rounded text-xs">
-                <span class="flex items-center gap-1.5 truncate">
-                  <FileText size={12} class="text-muted-foreground flex-shrink-0" />
-                  {file.name}
-                </span>
-                <button
-                  onclick={() => removeFile(i)}
-                  class="p-0.5 rounded hover:bg-destructive/20 bg-transparent border-0 cursor-pointer"
-                >
-                  <X size={12} class="text-muted-foreground" />
-                </button>
-              </div>
-            {/each}
-            <p class="text-xs text-muted-foreground">{selectedFiles.length} file(s) selected</p>
-          </div>
-        {/if}
-      {:else}
-        <!-- Folder source toggle (server mode only) -->
-        {#if isServer}
-          <div class="flex gap-1 bg-muted/50 rounded-lg p-1">
-            <button
-              class={cn(
-                'flex-1 px-3 py-1.5 rounded-md text-xs font-medium transition-colors border-0 cursor-pointer',
-                folderSource === 'local'
-                  ? 'bg-background text-foreground shadow-sm'
-                  : 'text-muted-foreground hover:text-foreground bg-transparent'
-              )}
-              onclick={() => (folderSource = 'local')}
-            >
-              Local Computer
-            </button>
-            <button
-              class={cn(
-                'flex-1 px-3 py-1.5 rounded-md text-xs font-medium transition-colors border-0 cursor-pointer',
-                folderSource === 'server'
-                  ? 'bg-background text-foreground shadow-sm'
-                  : 'text-muted-foreground hover:text-foreground bg-transparent'
-              )}
-              onclick={() => (folderSource = 'server')}
-            >
-              Server Folder
-            </button>
-          </div>
-        {/if}
-
-        {#if useLocalFolderPicker}
-          <!-- Local folder: use webkitdirectory to select from the user's machine -->
+        <!-- File Upload Area -->
+        {#if importMode === 'files'}
           <div
             role="region"
-            aria-label="Select a folder from your computer"
-            class="border border-dashed border-border p-4 text-center transition-colors hover:border-primary/40"
+            aria-label="Drop zone for torrent files"
+            class="rounded-md border border-dashed border-input p-4 text-center transition-colors hover:border-primary/40"
+            ondrop={handleDrop}
+            ondragover={handleDragOver}
           >
-            <FolderOpen size={24} class="mx-auto mb-2 text-muted-foreground" />
-            <p class="text-sm text-muted-foreground mb-2">Select a folder from your computer</p>
-            <input
-              type="file"
-              webkitdirectory
-              multiple
-              onchange={handleLocalFolderSelect}
-              class="hidden"
-              id="grid-local-folder-input"
-            />
+            <Upload size={18} class="mx-auto mb-2 text-muted-foreground" aria-hidden="true" />
+            <p class="mb-2 text-xs text-muted-foreground">
+              {isTauri
+                ? 'Choose the .torrent files to import'
+                : 'Drop .torrent files here, or browse for them'}
+            </p>
+            {#if !isTauri}
+              <input
+                type="file"
+                accept=".torrent"
+                multiple
+                onchange={handleFileSelect}
+                class="hidden"
+                id="grid-file-input"
+              />
+            {/if}
             <Button
               size="sm"
               variant="secondary"
               class="cursor-pointer"
-              onclick={() => document.getElementById('grid-local-folder-input')?.click()}
+              onclick={isTauri
+                ? handleFileSelect
+                : () => document.getElementById('grid-file-input')?.click()}
             >
               {#snippet children()}
-                Browse Folder
+                Browse files
               {/snippet}
             </Button>
           </div>
 
-          {#if localFolderFiles.length > 0}
+          {#if selectedFiles.length > 0}
             <div class="max-h-32 overflow-y-auto space-y-1">
-              {#each localFolderFiles as file, i (file.name + i)}
-                <div class="flex items-center gap-1.5 px-2 py-1 bg-muted/50 rounded text-xs">
-                  <FileText size={12} class="text-muted-foreground flex-shrink-0" />
-                  <span class="truncate">{file.name}</span>
+              {#each selectedFiles as file, i (file.name + i)}
+                <div
+                  class="flex items-center justify-between px-2 py-1 bg-muted/50 rounded text-xs"
+                >
+                  <span class="flex items-center gap-1.5 truncate">
+                    <FileText size={12} class="text-muted-foreground flex-shrink-0" />
+                    {file.name}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${file.name}`}
+                    onclick={() => removeFile(i)}
+                    class="p-0.5 rounded hover:bg-destructive/20 bg-transparent border-0 cursor-pointer"
+                  >
+                    <X size={12} class="text-muted-foreground" />
+                  </button>
                 </div>
               {/each}
-              <p class="text-xs text-muted-foreground">
-                {localFolderFiles.length} .torrent file(s) found
-              </p>
+              <p class="text-xs text-muted-foreground">{selectedFiles.length} file(s) selected</p>
             </div>
           {/if}
         {:else}
-          <!-- Server folder or Tauri: path-based folder import -->
-          <div>
-            <Label>Folder Path</Label>
-            <div class="flex gap-2 mt-1">
-              <Input bind:value={folderPath} placeholder="/path/to/torrents" class="flex-1" />
-              {#if isTauri || isServer}
-                <Button size="sm" variant="secondary" onclick={handleBrowseFolder}>
-                  {#snippet children()}
-                    Browse
-                  {/snippet}
-                </Button>
-              {/if}
+          <!-- Folder source toggle (server mode only) -->
+          {#if isServer}
+            <div class="flex gap-1" role="group" aria-label="Folder location">
+              {@render segment(
+                'This computer',
+                folderSource === 'local',
+                () => (folderSource = 'local')
+              )}
+              {@render segment(
+                'Server folder',
+                folderSource === 'server',
+                () => (folderSource = 'server')
+              )}
             </div>
-            <p class="text-xs text-muted-foreground mt-1">
-              All .torrent files in this {isServer ? 'server ' : ''}directory will be imported
-            </p>
-          </div>
-        {/if}
-      {/if}
+          {/if}
 
-      <!-- Preset Selection -->
-      {#if allPresets.length > 0}
-        <div>
-          <Label>Preset</Label>
-          <div class="relative mt-1" bind:this={presetDropdown.state.container}>
-            <button
-              type="button"
-              onclick={presetDropdown.toggle}
-              class="flex h-10 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
+          {#if useLocalFolderPicker}
+            <!-- Local folder: use webkitdirectory to select from the user's machine -->
+            <div
+              role="region"
+              aria-label="Select a folder from your computer"
+              class="rounded-md border border-dashed border-input p-4 text-center transition-colors hover:border-primary/40"
             >
-              <span class="flex items-center gap-2">
-                {#if selectedPresetId}
-                  {@const preset = allPresets.find(p => p.id === selectedPresetId)}
-                  {#if preset}
-                    <PresetIcon icon={preset.icon} size={16} class="text-primary" />
-                    <span>{preset.name}</span>
-                  {/if}
-                {:else}
-                  <span class="text-muted-foreground">None (manual config)</span>
-                {/if}
-              </span>
-              <ChevronDown
-                size={16}
-                class="text-muted-foreground transition-transform {presetDropdown.state.open
-                  ? 'rotate-180'
-                  : ''}"
+              <FolderOpen size={18} class="mx-auto mb-2 text-muted-foreground" aria-hidden="true" />
+              <p class="mb-2 text-xs text-muted-foreground">Select a folder from your computer</p>
+              <input
+                type="file"
+                webkitdirectory
+                multiple
+                onchange={handleLocalFolderSelect}
+                class="hidden"
+                id="grid-local-folder-input"
               />
-            </button>
-
-            {#if presetDropdown.state.open}
-              <div
-                class="absolute z-50 mt-1 max-h-48 w-full overflow-y-auto border border-border bg-popover"
+              <Button
+                size="sm"
+                variant="secondary"
+                class="cursor-pointer"
+                onclick={() => document.getElementById('grid-local-folder-input')?.click()}
               >
-                <button
-                  type="button"
-                  onclick={() => presetDropdown.select('')}
-                  class="flex w-full items-center gap-2 px-3 py-2 text-sm hover:bg-muted transition-colors first:rounded-t-md {!selectedPresetId
-                    ? 'bg-muted'
-                    : ''}"
-                >
-                  <span class="text-muted-foreground">None (manual config)</span>
-                </button>
-                {#each allPresets as preset (preset.id)}
-                  <button
-                    type="button"
-                    onclick={() => presetDropdown.select(preset.id)}
-                    class="flex w-full items-center gap-2 px-3 py-2 text-sm hover:bg-muted transition-colors last:rounded-b-md {preset.id ===
-                    selectedPresetId
-                      ? 'bg-muted'
-                      : ''}"
-                  >
-                    <PresetIcon icon={preset.icon} size={16} class="text-primary flex-shrink-0" />
-                    <span>{preset.name}</span>
-                  </button>
+                {#snippet children()}
+                  Browse folder
+                {/snippet}
+              </Button>
+            </div>
+
+            {#if localFolderFiles.length > 0}
+              <div class="max-h-32 overflow-y-auto space-y-1">
+                {#each localFolderFiles as file, i (file.name + i)}
+                  <div class="flex items-center gap-1.5 px-2 py-1 bg-muted/50 rounded text-xs">
+                    <FileText size={12} class="text-muted-foreground flex-shrink-0" />
+                    <span class="truncate">{file.name}</span>
+                  </div>
                 {/each}
+                <p class="text-xs text-muted-foreground">
+                  {localFolderFiles.length} .torrent file(s) found
+                </p>
               </div>
             {/if}
-          </div>
-          {#if selectedPresetId}
-            {@const preset = allPresets.find(p => p.id === selectedPresetId)}
-            {#if preset?.description}
-              <p class="text-xs text-muted-foreground mt-1">{preset.description}</p>
-            {/if}
+          {:else}
+            <!-- Server folder or Tauri: path-based folder import -->
+            <div>
+              <Label for="import-folder-path" class={FIELD_LABEL}>Folder path</Label>
+              <div class="flex gap-2">
+                <Input
+                  id="import-folder-path"
+                  bind:value={folderPath}
+                  placeholder="/path/to/torrents"
+                  class="flex-1"
+                />
+                {#if isTauri || isServer}
+                  <Button variant="secondary" onclick={handleBrowseFolder}>
+                    {#snippet children()}
+                      Browse
+                    {/snippet}
+                  </Button>
+                {/if}
+              </div>
+              <p class="text-xs text-muted-foreground mt-1">
+                All .torrent files in this {isServer ? 'server ' : ''}directory will be imported
+              </p>
+            </div>
           {/if}
-        </div>
-      {/if}
-
-      <!-- Mode Selection -->
-      <div>
-        <Label>Mode</Label>
-        <Select bind:value={mode} class="mt-1" label="Mode" options={MODE_OPTIONS} />
-        {#if mode === 'custom'}
-          <div class="mt-2">
-            <Label>Completion %</Label>
-            <Input type="number" bind:value={customPercent} min="0" max="100" class="mt-1" />
-          </div>
         {/if}
       </div>
 
+      <!-- Preset and mode -->
+      <div class="grid gap-3 sm:grid-cols-2">
+        <div>
+          <Label for="import-preset" class={FIELD_LABEL}>Preset</Label>
+          <Select
+            id="import-preset"
+            label="Preset"
+            bind:value={selectedPresetId}
+            options={presetOptions}
+            leading={presetIcon}
+            onchange={handlePresetChange}
+          />
+          {#if selectedPreset?.description}
+            <p class="mt-1 text-[0.6875rem] text-muted-foreground">{selectedPreset.description}</p>
+          {/if}
+        </div>
+        <div>
+          <Label for="import-mode" class={FIELD_LABEL}>Mode</Label>
+          <Select id="import-mode" bind:value={mode} label="Mode" options={MODE_OPTIONS} />
+          {#if mode === 'custom'}
+            <Label for="import-completion" class="mt-2 {FIELD_LABEL}">Completion</Label>
+            <div class="flex items-center gap-2">
+              <Input
+                id="import-completion"
+                type="number"
+                bind:value={customPercent}
+                min="0"
+                max="100"
+              />
+              <span class="text-[0.6875rem] text-muted-foreground">%</span>
+            </div>
+          {/if}
+        </div>
+      </div>
+
       <!-- Rates -->
-      <GridClientConfigFields
-        mode="rates"
-        class="grid-cols-2"
-        bind:uploadRate
-        bind:downloadRate
-        uploadLabel="Upload Rate (KB/s)"
-        downloadLabel="Download Rate (KB/s)"
-        labelClass=""
-        inputClass="mt-1 text-xs"
-        inputStep="1"
-      />
+      <div>
+        <h3 class={SECTION_TITLE}><Gauge size={14} aria-hidden="true" />Transfer rates</h3>
+        <GridClientConfigFields
+          mode="rates"
+          class="grid-cols-2"
+          bind:uploadRate
+          bind:downloadRate
+          inputStep="1"
+          showUnit
+        />
+      </div>
 
       <!-- Timing -->
-      <GridClientConfigFields
-        mode="timing"
-        class="grid-cols-2"
-        bind:updateIntervalSeconds
-        bind:scrapeInterval
-        refreshLabel="Refresh Interval (sec)"
-        scrapeLabel="Scrape Interval (sec)"
-        labelClass=""
-        inputClass="mt-1 text-xs"
-        onRefreshBlur={handleRefreshIntervalBlur}
-        onScrapeBlur={handleScrapeIntervalBlur}
-      />
+      <div>
+        <h3 class={SECTION_TITLE}><Timer size={14} aria-hidden="true" />Timing</h3>
+        <GridClientConfigFields
+          mode="timing"
+          class="grid-cols-2"
+          bind:updateIntervalSeconds
+          bind:scrapeInterval
+          showUnit
+          onRefreshBlur={handleRefreshIntervalBlur}
+          onScrapeBlur={handleScrapeIntervalBlur}
+        />
+      </div>
 
       <!-- Client Selection -->
       <div>
         <div class="mb-2 flex items-center justify-between gap-3">
-          <div class="flex items-center gap-2">
-            <ClientIcon clientId={selectedClient} size={16} />
-            <Label>Client</Label>
-          </div>
+          <h3 class="flex items-center gap-2 text-[0.6875rem] font-semibold text-muted-foreground">
+            <ClientIcon clientId={selectedClient} size={14} />Client
+          </h3>
           {#if vpnPortSyncVisible}
             <VpnPortSyncToggle
               id="grid-vpn-port-sync"
@@ -803,15 +777,14 @@
           {/if}
         </div>
         <GridClientConfigFields
-          class="grid-cols-3"
+          class={showVersion ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2 md:grid-cols-2'}
           clients={clientTypes}
           versions={clientVersions}
           bind:selectedClient
           bind:selectedVersion
           bind:port
-          showVersion={selectedClient && clientVersions.length > 0}
+          {showVersion}
           portDisabled={vpnFlags.useSyncedPort}
-          portInputClass="h-9"
         >
           {#snippet portFooter()}
             <VpnPortSyncMessages
@@ -829,56 +802,60 @@
         </GridClientConfigFields>
       </div>
 
-      <!-- Tags -->
-      <div>
-        <Label>Tags (comma-separated)</Label>
-        <Input bind:value={tagsInput} placeholder="tag1, tag2, tag3" class="mt-1" />
-      </div>
-
-      <!-- Auto Start -->
-      <div class="flex items-center gap-3">
-        <div class="flex items-center gap-2">
-          <Checkbox bind:checked={autoStart} id="grid-auto-start" />
-          <Label for="grid-auto-start" class="cursor-pointer">Auto-start after import</Label>
+      <!-- Tags and auto start -->
+      <div class="space-y-3">
+        <div>
+          <Label for="import-tags" class={FIELD_LABEL}>Tags (comma-separated)</Label>
+          <Input id="import-tags" bind:value={tagsInput} placeholder="tag1, tag2, tag3" />
         </div>
-        {#if autoStart}
+        <div class="flex min-h-8 flex-wrap items-center gap-3">
           <div class="flex items-center gap-2">
-            <Label>Stagger (sec)</Label>
-            <Input
-              type="number"
-              bind:value={staggerSecs}
-              min="0"
-              max="300"
-              class="h-8 w-20 text-xs"
-            />
+            <Checkbox bind:checked={autoStart} id="grid-auto-start" />
+            <Label for="grid-auto-start" class="cursor-pointer">Start after import</Label>
           </div>
-        {/if}
+          {#if autoStart}
+            <div class="flex items-center gap-2">
+              <Label for="import-stagger" class="text-[0.6875rem] text-muted-foreground">
+                Delay between starts
+              </Label>
+              <Input
+                id="import-stagger"
+                type="number"
+                bind:value={staggerSecs}
+                min="0"
+                max="300"
+                class="w-20"
+              />
+              <span class="text-[0.6875rem] text-muted-foreground">sec</span>
+            </div>
+          {/if}
+        </div>
       </div>
 
       <!-- Advanced Settings (Collapsible) -->
-      <div class="border border-border rounded-lg overflow-hidden">
+      <div>
         <button
-          class="flex items-center justify-between w-full p-3 bg-muted/30 hover:bg-muted/50 transition-colors border-0 cursor-pointer"
+          type="button"
+          class="flex h-7 w-full cursor-pointer items-center gap-2 rounded-md text-[0.6875rem] font-semibold text-muted-foreground transition-colors hover:text-foreground"
           onclick={() => (advancedOpen = !advancedOpen)}
           aria-expanded={advancedOpen}
         >
-          <span class="flex items-center gap-2 text-sm font-medium">
-            <Settings size={16} class="text-muted-foreground" />
-            Advanced Settings
-            {#if advancedActiveCount > 0}
-              <span class="text-xs bg-primary/10 text-primary px-2 py-0.5 rounded-full">
-                {advancedActiveCount} active
-              </span>
-            {/if}
-          </span>
+          <Settings size={14} aria-hidden="true" />
+          Advanced settings
+          {#if advancedActiveCount > 0}
+            <span class="rounded-sm bg-selected px-1.5 py-0.5 font-medium text-foreground">
+              {advancedActiveCount} active
+            </span>
+          {/if}
           <ChevronDown
-            size={16}
-            class="text-muted-foreground transition-transform {advancedOpen ? 'rotate-180' : ''}"
+            size={14}
+            class="ml-auto transition-transform {advancedOpen ? 'rotate-180' : ''}"
+            aria-hidden="true"
           />
         </button>
 
         {#if advancedOpen}
-          <div class="p-4 space-y-4 border-t border-border">
+          <div class="space-y-3 pt-2">
             <RandomizationSettings
               bind:enabled={randomizeRates}
               bind:rangePercent={randomRangePercent}
@@ -909,19 +886,27 @@
         {/if}
       </div>
 
-      <section class="rounded-lg border border-border p-2" aria-labelledby="import-automation">
-        <h3 id="import-automation" class="px-2 pt-1 text-sm font-medium">Automation</h3>
+      <section aria-labelledby="import-automation">
+        <h3
+          id="import-automation"
+          class="flex items-center gap-2 text-[0.6875rem] font-semibold text-muted-foreground"
+        >
+          <Workflow size={14} aria-hidden="true" />Automation
+        </h3>
         {#if missingLibrary}
-          <p role="alert" class="p-2 text-xs text-destructive">
-            {$loadError} <button onclick={loadLibrary}>Retry</button>
+          <p role="alert" class="py-2 text-xs text-destructive">
+            {$loadError}
+            <button type="button" class="underline" onclick={loadLibrary}>Retry</button>
           </p>
         {/if}
-        <Automation
-          instance={automation}
-          save={(_, workflow) => stage(workflow)}
-          edit={instance => (editing = instance)}
-        />
-        <div role="status" class="px-2 text-xs text-warning">
+        <div class="-mx-2">
+          <Automation
+            instance={automation}
+            save={(_, workflow) => stage(workflow)}
+            edit={instance => (editing = instance)}
+          />
+        </div>
+        <div role="status" class="text-xs text-stat-ratio">
           {#if automation.workflow}
             {@const risk = impact(automation.workflow)}
             {#if risk.instance}<p>This workflow deletes instances.</p>{/if}
@@ -929,51 +914,50 @@
           {/if}
         </div>
       </section>
-
-      <!-- Import Result -->
-      {#if importResult}
-        <div
-          role={importResult.error ? 'alert' : 'status'}
-          class={cn(
-            'p-3 rounded-lg text-sm',
-            importResult.error
-              ? 'bg-destructive/10 text-destructive'
-              : 'bg-stat-upload/10 text-stat-upload'
-          )}
-        >
-          {#if importResult.error}
-            {importResult.error}
-          {:else}
-            {importResult.imported?.length || 0} torrent(s) imported successfully
-            {#if importResult.duplicates?.length > 0}
-              <div class="mt-1 text-xs text-warning">
-                {importResult.duplicates.length} duplicate(s) skipped:
-                {#each importResult.duplicates.slice(0, 3) as duplicate, idx (idx)}
-                  <div>{duplicate}</div>
-                {/each}
-                {#if importResult.duplicates.length > 3}
-                  <div>...and {importResult.duplicates.length - 3} more</div>
-                {/if}
-              </div>
-            {/if}
-            {#if importResult.errors?.length > 0}
-              <div class="mt-1 text-xs text-stat-ratio">
-                {importResult.errors.length} error(s):
-                {#each importResult.errors.slice(0, 3) as err, idx (idx)}
-                  <div>{err}</div>
-                {/each}
-                {#if importResult.errors.length > 3}
-                  <div>...and {importResult.errors.length - 3} more</div>
-                {/if}
-              </div>
-            {/if}
-          {/if}
-        </div>
-      {/if}
     </div>
 
+    <!-- Import Result -->
+    {#if importResult}
+      <div
+        role={importResult.error ? 'alert' : 'status'}
+        class={cn(
+          'max-h-40 flex-shrink-0 overflow-y-auto border-t border-border px-3 py-2 text-xs',
+          importResult.error
+            ? 'bg-destructive/10 text-destructive'
+            : 'bg-stat-upload/10 text-stat-upload'
+        )}
+      >
+        {#if importResult.error}
+          {importResult.error}
+        {:else}
+          {importResult.imported?.length || 0} torrent(s) imported successfully
+          {#if importResult.duplicates?.length > 0}
+            <div class="mt-1 text-xs text-stat-ratio">
+              {importResult.duplicates.length} duplicate(s) skipped:
+              {#each importResult.duplicates.slice(0, 3) as duplicate, idx (idx)}
+                <div>{duplicate}</div>
+              {/each}
+              {#if importResult.duplicates.length > 3}
+                <div>...and {importResult.duplicates.length - 3} more</div>
+              {/if}
+            </div>
+          {/if}
+          {#if importResult.errors?.length > 0}
+            <div class="mt-1 text-xs text-stat-ratio">
+              {importResult.errors.length} error(s):
+              {#each importResult.errors.slice(0, 3) as err, idx (idx)}
+                <div>{err}</div>
+              {/each}
+              {#if importResult.errors.length > 3}
+                <div>...and {importResult.errors.length - 3} more</div>
+              {/if}
+            </div>
+          {/if}
+        {/if}
+      </div>
+    {/if}
     <!-- Footer -->
-    <div class="flex items-center justify-end gap-2 p-4 border-t border-border">
+    <div class="flex flex-shrink-0 items-center justify-end gap-2 border-t border-border px-3 py-2">
       <Button onclick={close} size="sm" variant="secondary">
         {#snippet children()}
           Cancel
@@ -990,13 +974,13 @@
       >
         {#snippet children()}
           {#if importing}
-            Importing...
+            Importing…
           {:else if importMode === 'files'}
-            Import {selectedFiles.length} File(s)
+            Import {selectedFiles.length} file(s)
           {:else if useLocalFolderPicker}
-            Import {localFolderFiles.length} File(s)
+            Import {localFolderFiles.length} file(s)
           {:else}
-            Import from Folder
+            Import from folder
           {/if}
         {/snippet}
       </Button>

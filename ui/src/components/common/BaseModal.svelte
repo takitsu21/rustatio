@@ -1,5 +1,6 @@
 <script>
   import { cn } from '$lib/core/utils.js';
+  import { fromNestedDialog, trapFocus } from '$lib/core/focus.js';
 
   let {
     open = $bindable(false),
@@ -25,7 +26,11 @@
   }
 
   function handleOverlayKeydown(event) {
-    if (event.key !== 'Escape' || !closeOnEscape) return;
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    // The workflow editor is a native dialog inside this one and handles its own Escape
+    if (fromNestedDialog(event)) return;
+    event.stopPropagation();
+    if (!closeOnEscape) return;
     event.preventDefault();
     requestClose();
   }
@@ -33,8 +38,9 @@
 
 {#if open}
   <div
+    use:trapFocus
     class={cn(
-      'fixed inset-0 bg-black/50 flex items-center justify-center p-4',
+      'fixed inset-0 bg-black/50 outline-none flex items-center justify-center p-4',
       zIndexClass,
       overlayClass
     )}
@@ -47,12 +53,11 @@
   >
     <div
       class={cn(
-        'w-full border border-border bg-card text-card-foreground',
+        'w-full animate-pop rounded-xl border border-border bg-card shadow-lg text-card-foreground',
         maxWidthClass,
         panelClass
       )}
       onclick={event => event.stopPropagation()}
-      onkeydown={event => event.stopPropagation()}
       role="presentation"
     >
       {@render children?.()}

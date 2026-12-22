@@ -37,7 +37,7 @@
     {disabled}
     onclick={toggle}
     onkeydown={onButtonKeydown}
-    class="flex h-9 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+    class="flex h-8 w-full items-center justify-between rounded-md border border-input bg-background px-2.5 py-1 text-xs ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
   >
     <span class="truncate">
       {#if value}
@@ -47,7 +47,7 @@
       {/if}
     </span>
     <ChevronDown
-      size={16}
+      size={14}
       class="ml-2 flex-shrink-0 text-muted-foreground transition-transform {state.open
         ? 'rotate-180'
         : ''}"
@@ -56,13 +56,15 @@
 
   <!-- Dropdown menu -->
   {#if state.open}
-    <div class="absolute z-50 mt-1 max-h-48 w-full overflow-y-auto border border-border bg-popover">
+    <div
+      class="absolute z-50 mt-1 max-h-48 w-full overflow-y-auto rounded-lg border border-border bg-popover shadow-lg animate-pop"
+    >
       {#each versions as version (version)}
         <button
           type="button"
           onclick={() => select(version)}
           onkeydown={e => onOptionKeydown(e, version)}
-          class="flex w-full items-center px-3 py-2 text-sm hover:bg-muted transition-colors first:rounded-t-md last:rounded-b-md {version ===
+          class="flex w-full items-center px-2.5 py-1.5 text-xs hover:bg-muted transition-colors first:rounded-t-md last:rounded-b-md {version ===
           value
             ? 'bg-muted'
             : ''}"

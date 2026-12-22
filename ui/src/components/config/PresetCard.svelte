@@ -56,12 +56,12 @@
           </span>
         {/if}
         {#if isDefault}
-          <span class="gold flex items-center gap-1 text-[0.6875rem]">
+          <span class="gold flex items-center gap-1 text-xs">
             <Star size={13} fill="currentColor" aria-hidden="true" />Default
           </span>
         {/if}
       </div>
-      <p class="mt-1 text-[0.6875rem] text-muted-foreground">{preset.description}</p>
+      <p class="mt-1 text-xs text-muted-foreground">{preset.description}</p>
     </div>
     {#if more.length}
       <Actions label={`More actions for ${preset.name}`} options={more} disabled={pending} />
@@ -113,7 +113,7 @@
   {/if}
 
   {#if !custom && preset.tips?.length}
-    <details class="text-[0.6875rem]">
+    <details class="text-xs">
       <summary class="cursor-pointer text-muted-foreground transition-colors hover:text-foreground">
         Why these settings?
       </summary>

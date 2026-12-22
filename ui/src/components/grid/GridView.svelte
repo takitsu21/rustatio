@@ -193,7 +193,7 @@
     {#if $filteredGridInstances.length === 0}
       <div class="flex flex-1 flex-col items-center justify-center gap-2 text-muted-foreground">
         <p class="text-xs">No instances found</p>
-        <p class="text-[0.6875rem]">Import torrents or adjust filters to see instances here.</p>
+        <p class="text-xs">Import torrents or adjust filters to see instances here.</p>
       </div>
     {:else}
       <GridTable data={$filteredGridInstances} oncontextaction={handleContextAction} />
@@ -227,7 +227,7 @@
             onclick={clearAllMobileFilters}
             variant="ghost"
             size="sm"
-            class="h-7 px-2 text-[0.6875rem]"
+            class="h-7 px-2 text-xs"
           >
             {#snippet children()}Clear{/snippet}
           </Button>
@@ -256,7 +256,7 @@
   <div class="border border-border bg-card p-1">
     <div class="grid grid-cols-3 gap-1">
       <button
-        class="flex w-full flex-col items-center justify-center gap-1 rounded-sm px-3 py-2 text-[0.625rem] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer"
+        class="flex w-full flex-col items-center justify-center gap-1 rounded-sm px-3 py-2 text-[0.6875rem] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer"
         onclick={() => (importDialogOpen = true)}
       >
         <Upload size={15} />
@@ -264,7 +264,7 @@
       </button>
 
       <button
-        class="flex w-full flex-col items-center justify-center gap-1 rounded-sm px-3 py-2 text-[0.625rem] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer disabled:pointer-events-none disabled:opacity-50"
+        class="flex w-full flex-col items-center justify-center gap-1 rounded-sm px-3 py-2 text-[0.6875rem] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer disabled:pointer-events-none disabled:opacity-50"
         onclick={openBulkEdit}
         disabled={$selectedIds.size === 0}
       >
@@ -273,7 +273,7 @@
       </button>
 
       <button
-        class="relative flex w-full flex-col items-center justify-center gap-1 rounded-sm px-3 py-2 text-[0.625rem] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer"
+        class="relative flex w-full flex-col items-center justify-center gap-1 rounded-sm px-3 py-2 text-[0.6875rem] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer"
         onclick={() => {
           mobileFiltersOpen = !mobileFiltersOpen;
         }}
@@ -282,7 +282,7 @@
         <span>Filters</span>
         {#if activeFiltersCount > 0}
           <span
-            class="absolute right-3 top-1 inline-flex h-4 min-w-4 items-center justify-center bg-primary px-1 text-[0.5625rem] font-semibold text-primary-foreground"
+            class="absolute right-3 top-1 inline-flex h-4 min-w-4 items-center justify-center bg-primary px-1 text-[0.6875rem] font-semibold text-primary-foreground"
           >
             {activeFiltersCount}
           </span>
