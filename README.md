@@ -13,9 +13,9 @@ Accurately simulate seeding behavior by emulating **uTorrent**, **qBittorrent**,
 
 ## 🎥 Demo
 
-A quick walkthrough of the instance grid, torrent details, performance charts, Watch folder, and theme switching.
+A quick walkthrough of the instance grid, torrent import, live performance charts, visual workflows, Watch folder, and theme switching.
 
-[https://github.com/user-attachments/assets/fb4feeb9-b08e-4326-856b-2c3b4fd745de](https://github.com/user-attachments/assets/fb4feeb9-b08e-4326-856b-2c3b4fd745de)
+[https://github.com/user-attachments/assets/2780589e-c9cc-4e8a-83fd-2d221be30a1b](https://github.com/user-attachments/assets/2780589e-c9cc-4e8a-83fd-2d221be30a1b)
 
 ## 📸 Screenshots
 
