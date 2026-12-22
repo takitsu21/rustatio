@@ -78,7 +78,7 @@
       role="menu"
       aria-label={label}
       tabindex="-1"
-      class="absolute right-0 z-10 w-max rounded-md border border-border bg-popover p-1 text-popover-foreground {above
+      class="absolute right-0 z-10 w-max rounded-lg border border-border bg-popover shadow-lg animate-pop p-1 text-popover-foreground {above
         ? 'bottom-full mb-1'
         : 'top-full mt-1'}"
       onkeydown={navigate}

@@ -66,7 +66,7 @@
 </script>
 
 <div class="space-y-3">
-  <p class="text-[0.6875rem] text-muted-foreground">
+  <p class="text-xs text-muted-foreground">
     MCP is configured by the Docker server, not by this browser. Set the environment variables below
     and restart the container to enable it.
   </p>
@@ -74,15 +74,13 @@
   <div class="border border-border p-3">
     <div class="flex items-start justify-between gap-3">
       <div>
-        <h3 class="text-[0.625rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-          MCP server
-        </h3>
-        <p class="mt-1 text-[0.6875rem] text-muted-foreground">
+        <h3 class="text-xs font-semibold text-foreground">MCP server</h3>
+        <p class="mt-1 text-xs text-muted-foreground">
           Clients connect to the endpoint below with the server's AUTH_TOKEN.
         </p>
       </div>
       <span
-        class="text-[0.625rem] font-medium {status?.running
+        class="text-[0.6875rem] font-medium {status?.running
           ? 'text-stat-upload'
           : 'text-muted-foreground'}"
       >
@@ -102,7 +100,7 @@
         {clients}
         {now}
         emptyMessage="No MCP clients have connected since the server started."
-        emptyClass="mt-1 text-[0.6875rem] text-muted-foreground"
+        emptyClass="mt-1 text-xs text-muted-foreground"
       />
     {:else}
       <p class="mt-3 border-t border-border pt-3 text-xs text-muted-foreground">
@@ -112,17 +110,16 @@
   </div>
 
   <div class="border border-border p-3">
-    <h3 class="text-[0.625rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-      Server configuration
-    </h3>
-    <p class="mt-1 text-[0.6875rem] text-muted-foreground">
-      The endpoint is <code class="bg-muted px-1 py-0.5">{endpoint}</code>.
-      <code class="bg-muted px-1 py-0.5">AUTH_TOKEN</code> is required; MCP stays disabled without it.
+    <h3 class="text-xs font-semibold text-foreground">Server configuration</h3>
+    <p class="mt-1 text-xs text-muted-foreground">
+      The endpoint is <code class="rounded-sm bg-muted px-1 py-0.5">{endpoint}</code>.
+      <code class="rounded-sm bg-muted px-1 py-0.5">AUTH_TOKEN</code> is required; MCP stays disabled
+      without it.
     </p>
-    <pre class="mt-2 overflow-x-auto bg-muted p-2 text-[0.625rem]">{dockerConfig}</pre>
+    <pre class="rounded-sm mt-2 overflow-x-auto bg-muted p-2 text-[0.6875rem]">{dockerConfig}</pre>
     <button
       type="button"
-      class="mt-2 cursor-pointer border border-border px-2 py-0.5 text-[0.625rem] transition-colors hover:bg-muted"
+      class="mt-2 h-7 shrink-0 cursor-pointer whitespace-nowrap border border-border px-2 text-xs font-medium transition-colors hover:bg-muted"
       onclick={() => copy(dockerConfig, 'Docker configuration')}
     >
       Copy configuration
@@ -130,29 +127,27 @@
   </div>
 
   <div class="border border-border p-3">
-    <h3 class="text-[0.625rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-      Client configuration
-    </h3>
-    <p class="mt-1 text-[0.6875rem] text-muted-foreground">
-      Use the same <code class="bg-muted px-1 py-0.5">AUTH_TOKEN</code> you configured on the
-      server.
+    <h3 class="text-xs font-semibold text-foreground">Client configuration</h3>
+    <p class="mt-1 text-xs text-muted-foreground">
+      Use the same <code class="rounded-sm bg-muted px-1 py-0.5">AUTH_TOKEN</code> you configured on
+      the server.
       {#if token}
         The token from this browser session is filled in and masked by default. Use Show to reveal
         it; copying a snippet copies the real token.
       {:else}
         No token is stored in this browser, so replace
-        <code class="bg-muted px-1 py-0.5">YOUR_AUTH_TOKEN</code> after copying.
+        <code class="rounded-sm bg-muted px-1 py-0.5">YOUR_AUTH_TOKEN</code> after copying.
       {/if}
     </p>
 
     <div class="mt-2 flex flex-wrap items-center gap-2 text-xs">
       <span class="font-medium text-foreground">Endpoint</span>
-      <code class="max-w-full overflow-x-auto bg-muted px-1.5 py-0.5 text-[0.625rem]">
+      <code class="rounded-sm max-w-full overflow-x-auto bg-muted px-1.5 py-0.5 text-[0.6875rem]">
         {endpoint}
       </code>
       <button
         type="button"
-        class="cursor-pointer border border-border px-2 py-0.5 text-[0.625rem] transition-colors hover:bg-muted"
+        class="h-7 shrink-0 cursor-pointer whitespace-nowrap border border-border px-2 text-xs font-medium transition-colors hover:bg-muted"
         onclick={() => copy(endpoint, 'endpoint')}
       >
         Copy
@@ -221,7 +216,7 @@
     />
 
     <a
-      class="mt-2 inline-block text-[0.625rem] text-primary underline underline-offset-2"
+      class="mt-2 inline-block text-[0.6875rem] text-primary underline underline-offset-2"
       href="https://github.com/takitsu21/rustatio/blob/main/docs/MCP.md"
       target="_blank"
       rel="noopener noreferrer"
@@ -231,8 +226,8 @@
   </div>
 
   {#if error}
-    <p class="text-xs text-stat-leecher">{error}</p>
+    <p role="alert" class="text-xs text-stat-leecher">{error}</p>
   {:else if message}
-    <p class="text-xs text-stat-upload">{message}</p>
+    <p role="status" class="text-xs text-stat-upload">{message}</p>
   {/if}
 </div>

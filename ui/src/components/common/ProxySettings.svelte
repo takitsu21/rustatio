@@ -28,13 +28,9 @@
   <Card class="mb-2">
     <div class="flex h-8 items-center gap-2 border-b border-border px-2.5">
       <Globe size={12} class="text-muted-foreground" />
-      <span
-        class="flex-1 text-[0.625rem] font-semibold uppercase tracking-[0.16em] text-muted-foreground"
-      >
-        CORS proxy (optional)
-      </span>
+      <span class="flex-1 text-xs font-semibold text-foreground"> CORS proxy (optional) </span>
       <button
-        class="cursor-pointer text-[0.625rem] text-muted-foreground transition-colors hover:text-foreground"
+        class="cursor-pointer text-[0.6875rem] text-muted-foreground transition-colors hover:text-foreground"
         onclick={() => (showHelp = !showHelp)}
       >
         {showHelp ? 'Hide help' : 'Show help'}
@@ -43,7 +39,7 @@
 
     <div class="p-2.5">
       {#if showHelp}
-        <div class="mb-2.5 border border-border bg-muted/30 p-2.5 text-[0.6875rem] leading-5">
+        <div class="mb-2.5 border border-border bg-muted/30 p-2.5 text-xs leading-5">
           <p class="mb-1.5">
             <strong>Why do I need this?</strong> Most BitTorrent trackers don't support CORS, which prevents
             the web browser from making requests to them.
@@ -72,7 +68,7 @@
           </p>
           <p class="mb-1.5">
             <strong>Example worker URL:</strong>
-            <code class="border border-border bg-background px-1.5 py-0.5 text-[0.625rem]">
+            <code class="border border-border bg-background px-1.5 py-0.5 text-[0.6875rem]">
               https://rustatio-cors-proxy.yourname.workers.dev
             </code>
           </p>
@@ -84,10 +80,7 @@
       {/if}
 
       <div class="flex flex-col gap-1.5">
-        <label
-          for="proxy-url"
-          class="text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-        >
+        <label for="proxy-url" class="text-[0.6875rem] text-muted-foreground">
           Proxy URL (leave empty to disable)
         </label>
         <input
@@ -117,12 +110,12 @@
           {/if}
         </div>
         {#if proxyUrl}
-          <p class="flex items-center gap-1.5 text-[0.625rem] text-stat-upload">
+          <p class="flex items-center gap-1.5 text-[0.6875rem] text-stat-upload">
             <CheckCircle size={11} class="flex-shrink-0" /> Proxy configured: all tracker requests will
             be routed through this proxy
           </p>
         {:else}
-          <p class="flex items-center gap-1.5 text-[0.625rem] text-stat-ratio">
+          <p class="flex items-center gap-1.5 text-[0.6875rem] text-stat-ratio">
             <AlertTriangle size={11} class="flex-shrink-0" /> No proxy configured: only CORS-enabled trackers
             will work
           </p>

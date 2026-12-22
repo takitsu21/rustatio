@@ -95,17 +95,13 @@
 <Card>
   <div class="flex h-8 items-center gap-2 border-b border-border px-2.5">
     <FileText size={13} class="text-muted-foreground" />
-    <span
-      class="flex-1 text-[0.625rem] font-semibold uppercase tracking-[0.16em] text-muted-foreground"
-    >
-      Torrent
-    </span>
+    <span class="flex-1 text-xs font-semibold text-foreground"> Torrent </span>
     {#if torrent}
       <Button
         onclick={handleFileSelect}
         variant="outline"
         size="sm"
-        class="h-6 px-2 text-[0.625rem]"
+        class="h-6 px-2 text-[0.6875rem]"
       >
         {#snippet children()}
           <FolderOpen size={11} /> Change
@@ -135,7 +131,7 @@
           <div class="truncate text-xs font-medium text-foreground" title={torrent.name}>
             {torrent.name}
           </div>
-          <div class="mt-0.5 flex items-center gap-2 text-[0.625rem] text-muted-foreground">
+          <div class="mt-0.5 flex items-center gap-2 text-[0.6875rem] text-muted-foreground">
             <span class="tabular-nums">{formatBytes(torrent.total_size)}</span>
             <span>·</span>
             <span>
@@ -154,28 +150,26 @@
       <!-- Quick stats -->
       <div class="mt-2.5 grid grid-cols-4 border border-border">
         <div class="border-r border-border p-1.5">
-          <div class="text-[0.5625rem] uppercase tracking-wider text-muted-foreground">Size</div>
-          <div class="mt-0.5 text-[0.6875rem] tabular-nums text-foreground">
+          <div class="text-[0.6875rem] text-muted-foreground">Size</div>
+          <div class="mt-0.5 text-xs tabular-nums text-foreground">
             {formatBytes(torrent.total_size)}
           </div>
         </div>
         <div class="border-r border-border p-1.5">
-          <div class="text-[0.5625rem] uppercase tracking-wider text-muted-foreground">Pieces</div>
-          <div class="mt-0.5 text-[0.6875rem] tabular-nums text-foreground">
+          <div class="text-[0.6875rem] text-muted-foreground">Pieces</div>
+          <div class="mt-0.5 text-xs tabular-nums text-foreground">
             {torrent.num_pieces?.toLocaleString() || 'N/A'}
           </div>
         </div>
         <div class="border-r border-border p-1.5">
-          <div class="text-[0.5625rem] uppercase tracking-wider text-muted-foreground">
-            Piece size
-          </div>
-          <div class="mt-0.5 text-[0.6875rem] tabular-nums text-foreground">
+          <div class="text-[0.6875rem] text-muted-foreground">Piece size</div>
+          <div class="mt-0.5 text-xs tabular-nums text-foreground">
             {torrent.piece_length ? formatBytes(torrent.piece_length) : 'N/A'}
           </div>
         </div>
         <div class="p-1.5">
-          <div class="text-[0.5625rem] uppercase tracking-wider text-muted-foreground">Files</div>
-          <div class="mt-0.5 text-[0.6875rem] tabular-nums text-foreground">
+          <div class="text-[0.6875rem] text-muted-foreground">Files</div>
+          <div class="mt-0.5 text-xs tabular-nums text-foreground">
             {torrent.file_count || torrent.files?.length || 1}
           </div>
         </div>
@@ -183,7 +177,7 @@
 
       <!-- Details toggle -->
       <button
-        class="mt-2 flex w-full items-center justify-center gap-1.5 border border-border py-1 text-[0.625rem] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer"
+        class="mt-2 flex w-full items-center justify-center gap-1.5 border border-border py-1 text-[0.6875rem] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer"
         onclick={() => (showDetails = !showDetails)}
       >
         {#if showDetails}
@@ -199,13 +193,11 @@
         <div class="mt-2 flex flex-col gap-2.5 border border-border p-2">
           <!-- Info Hash -->
           <div>
-            <div
-              class="mb-1 flex items-center gap-1.5 text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-            >
+            <div class="mb-1 flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
               <Key size={11} /> Info hash
             </div>
             <code
-              class="block break-all border border-border bg-muted px-1.5 py-1 text-[0.625rem] text-foreground"
+              class="block break-all border border-border bg-muted px-1.5 py-1 text-[0.6875rem] text-foreground"
             >
               {torrent.info_hash
                 ? Array.from(torrent.info_hash)
@@ -218,17 +210,15 @@
           <!-- Trackers -->
           {#if trackers.length > 0}
             <div>
-              <div
-                class="mb-1 flex items-center gap-1.5 text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-              >
+              <div class="mb-1 flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
                 <Globe size={11} /> Trackers ({trackers.length})
               </div>
               <div class="flex max-h-[6.875rem] flex-col gap-1 overflow-y-auto">
                 {#each trackers as tracker, index (tracker)}
-                  <div class="flex items-center gap-2 text-[0.625rem]">
+                  <div class="flex items-center gap-2 text-[0.6875rem]">
                     {#if index === 0}
                       <span
-                        class="flex-shrink-0 border border-primary/40 bg-primary/10 px-1 py-px text-[0.5625rem] font-semibold uppercase text-primary"
+                        class="flex-shrink-0 border border-primary/40 bg-primary/10 px-1 py-px text-[0.6875rem] font-semibold text-primary"
                       >
                         Primary
                       </span>
@@ -249,16 +239,14 @@
           <!-- File List -->
           {#if torrent.files && torrent.files.length > 0}
             <div>
-              <div
-                class="mb-1 flex items-center gap-1.5 text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-              >
+              <div class="mb-1 flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
                 <Files size={11} /> Files ({torrent.files.length})
               </div>
               {#if torrent.files.length <= 10}
                 <div class="flex max-h-[9.375rem] flex-col gap-1 overflow-y-auto">
                   {#each torrent.files as file (file.path)}
                     <div
-                      class="flex items-center justify-between gap-2 bg-muted p-1 text-[0.625rem]"
+                      class="flex items-center justify-between gap-2 bg-muted p-1 text-[0.6875rem]"
                     >
                       <span class="min-w-0 flex-1 truncate">
                         {file.path?.join('/') || 'Unknown'}
@@ -270,7 +258,7 @@
                   {/each}
                 </div>
               {:else}
-                <div class="text-[0.625rem] italic text-muted-foreground">
+                <div class="text-[0.6875rem] italic text-muted-foreground">
                   {torrent.files.length} files (too many to display)
                 </div>
               {/if}
@@ -294,7 +282,7 @@
         <span class="text-xs font-medium">
           {isDragging ? 'Drop torrent file here' : 'Select torrent file'}
         </span>
-        <span class="text-[0.625rem] text-muted-foreground">
+        <span class="text-[0.6875rem] text-muted-foreground">
           {isDragging ? 'Release to load' : 'Click to browse or drag and drop'}
         </span>
       </button>

@@ -1,7 +1,9 @@
 @import 'tailwindcss';
-@import url('https://cdn.jsdelivr.net/npm/@fontsource/jetbrains-mono@5.0.0/index.css');
-@import url('https://cdn.jsdelivr.net/npm/@fontsource/maple-mono@latest/index.css');
-@import url('https://cdn.jsdelivr.net/npm/@fontsource/maple-mono@latest/700.css');
+/* Bundled, so the interface looks the same offline and never calls a font CDN */
+@import '@fontsource/maple-mono/400.css';
+@import '@fontsource/maple-mono/500.css';
+@import '@fontsource/maple-mono/600.css';
+@import '@fontsource/maple-mono/700.css';
 
 /* Color themes */
 @import './lib/themes/catppuccin.css';
@@ -15,7 +17,7 @@ body {
   padding: 0;
   background: var(--color-background);
   color: var(--color-foreground);
-  font-family: 'Maple Mono', 'JetBrains Mono', monospace;
+  font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
   min-height: 100vh;
 }
@@ -29,6 +31,12 @@ html {
 /* Lucide icons are sized in fixed px attributes, so they need their own scale */
 svg.lucide {
   zoom: var(--ui-zoom, 1.1);
+}
+
+/* Set --hue. Fixed lightness per color scheme keeps every hue readable on light and dark themes */
+@utility tint-hue {
+  color: light-dark(oklch(0.42 0.12 var(--hue)), oklch(0.83 0.09 var(--hue)));
+  background-color: oklch(0.65 0.13 var(--hue) / 0.16);
 }
 
 /* Opaque selected-row surface: tints primary into the card color, so it stays
@@ -48,112 +56,186 @@ svg.lucide {
 }
 
 @theme {
-  /* Instrument-panel palette. Dark values live here; light overrides are in @layer base. */
-  --color-background: light-dark(#f4f5f4, #0c0e0d);
-  --color-foreground: light-dark(#161a17, #e4e8e5);
-  --color-card: light-dark(#ffffff, #111412);
-  --color-card-foreground: light-dark(#161a17, #e4e8e5);
-  --color-popover: light-dark(#ffffff, #141715);
-  --color-popover-foreground: light-dark(#161a17, #e4e8e5);
-  --color-primary: light-dark(hsl(235 74% 56%), hsl(235 86% 68%));
-  --color-primary-foreground: light-dark(#ffffff, #0c0e0d);
-  --color-secondary: light-dark(#e9ebe9, #1a1e1b);
-  --color-secondary-foreground: light-dark(#161a17, #e4e8e5);
-  --color-muted: light-dark(#eef0ee, #171a18);
-  --color-muted-foreground: light-dark(#5c6360, #8b938d);
-  --color-accent: light-dark(#e7ebe8, #1d221f);
-  --color-accent-foreground: light-dark(#161a17, #e4e8e5);
-  --color-destructive: light-dark(#b3261e, #f85149);
-  --color-destructive-foreground: #ffffff;
-  --color-border: light-dark(#d6dad7, #272c29);
-  --color-input: light-dark(#d6dad7, #2b312d);
-  --color-ring: light-dark(hsl(235 74% 56%), hsl(235 86% 68%));
+  /* Graphite palette. Dark values live here; light overrides are in @layer base. */
+  --color-background: light-dark(#f3f5f8, #101318);
+  --color-foreground: light-dark(#1a1f29, #f0f3f8);
+  --color-card: light-dark(#ffffff, #161a20);
+  --color-card-foreground: light-dark(#1a1f29, #f0f3f8);
+  --color-popover: light-dark(#ffffff, #1c2129);
+  --color-popover-foreground: light-dark(#1a1f29, #f0f3f8);
+  --color-primary: light-dark(#4353d9, #7f8fff);
+  --color-primary-foreground: light-dark(#ffffff, #0f1220);
+  --color-secondary: light-dark(#e8ebf1, #222832);
+  --color-secondary-foreground: light-dark(#1a1f29, #f0f3f8);
+  --color-muted: light-dark(#eef1f5, #1f242d);
+  --color-muted-foreground: light-dark(#586174, #a6b0c1);
+  --color-accent: light-dark(#e4e8ef, #262d38);
+  --color-accent-foreground: light-dark(#1a1f29, #f0f3f8);
+  --color-destructive: light-dark(#b92c33, #ff6b70);
+  --color-destructive-foreground: light-dark(#ffffff, #1d0c0d);
+  --color-border: light-dark(#dbe0e8, #2a303b);
+  --color-input: light-dark(#bcc4d1, #363e4b);
+  --color-ring: light-dark(#4353d9, #7f8fff);
 
   /* Semantic stat colors: green = up, blue = down, amber = ratio, red = leecher/error */
-  --color-stat-upload: light-dark(#1f7a38, #39d353);
-  --color-stat-download: light-dark(#0b6e99, #58a6ff);
-  --color-stat-ratio: light-dark(#9a6700, #e3b341);
-  --color-stat-leecher: light-dark(#cf222e, #f85149);
-  --color-stat-danger: light-dark(#a40e26, #da3633);
+  --color-stat-upload: light-dark(#19724c, #34d98f);
+  --color-stat-download: light-dark(#1c64b4, #4fa5ff);
+  --color-stat-ratio: light-dark(#8a5b00, #ffc043);
+  --color-stat-leecher: light-dark(#b92c33, #ff6b70);
+  --color-stat-danger: light-dark(#b92c33, #ff6b70);
 
-  /* Square system: the panel language has no soft geometry */
-  --radius-xs: 2px;
-  --radius-sm: 2px;
-  --radius-md: 2px;
-  --radius-lg: 2px;
-  --radius-xl: 2px;
-  --radius-2xl: 2px;
-  --radius-3xl: 2px;
-  --radius-4xl: 2px;
+  --font-sans: 'Maple Mono', ui-monospace, monospace;
+  --font-mono: var(--font-sans);
 
-  /* No soft elevation: separation comes from 1px borders, not shadows */
-  --shadow-2xs: 0 0 0 0 rgb(0 0 0 / 0);
-  --shadow-xs: 0 0 0 0 rgb(0 0 0 / 0);
-  --shadow-sm: 0 0 0 0 rgb(0 0 0 / 0);
-  --shadow-md: 0 0 0 0 rgb(0 0 0 / 0);
-  --shadow-lg: 0 0 0 0 rgb(0 0 0 / 0);
-  --shadow-xl: 0 0 0 0 rgb(0 0 0 / 0);
-  --shadow-2xl: 0 0 0 0 rgb(0 0 0 / 0);
+  /* Radius follows size: small controls stay crisp, floating panels are softer */
+  --radius-xs: 3px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 9px;
+  --radius-xl: 12px;
+
+  /* Elevation is reserved for layers that float above the workspace */
+  --shadow-lg: 0 2px 6px rgb(0 0 0 / 0.12), 0 12px 32px rgb(0 0 0 / 0.24);
+
+  --animate-pop: pop 140ms cubic-bezier(0.2, 0, 0, 1);
+  @keyframes pop {
+    from {
+      opacity: 0;
+      /* Not `translate`: that would override the -translate-x-1/2 centering */
+      transform: translateY(-4px);
+    }
+  }
 }
 
 @layer base {
+  /* Fully bordered boxes share one corner; rounded-* utilities still override it */
+  .border {
+    border-radius: var(--radius-md);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 1px;
+  }
+
+  /* Native inputs keep their semantics and keyboard behavior; only the box is drawn here */
+  input[type='checkbox'] {
+    appearance: none;
+    display: inline-grid;
+    place-content: center;
+    flex-shrink: 0;
+    vertical-align: middle;
+    border: 1px solid color-mix(in srgb, var(--color-muted-foreground) 75%, transparent);
+    border-radius: var(--radius-xs);
+    background: var(--color-background);
+    transition:
+      background-color 120ms,
+      border-color 120ms;
+  }
+
+  input[type='checkbox']::before {
+    content: '';
+    width: 0.625rem;
+    height: 0.625rem;
+    background: var(--color-primary-foreground);
+    clip-path: polygon(14% 47%, 5% 57%, 39% 88%, 95% 22%, 85% 13%, 38% 69%);
+    opacity: 0;
+  }
+
+  input[type='checkbox']:indeterminate::before {
+    clip-path: inset(42% 10%);
+  }
+
+  input[type='checkbox']:hover:not(:disabled) {
+    border-color: var(--color-primary);
+  }
+
+  input[type='checkbox']:is(:checked, :indeterminate) {
+    border-color: var(--color-primary);
+    background: var(--color-primary);
+  }
+
+  input[type='checkbox']:is(:checked, :indeterminate)::before {
+    opacity: 1;
+  }
+
+  @media (forced-colors: active) {
+    input[type='checkbox'] {
+      appearance: auto;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+    }
+
+    /* Spinners report progress, so they slow down instead of stopping */
+    .animate-spin {
+      animation-duration: 3s !important;
+    }
+  }
+
   :root,
   :root.light,
   .light {
     color-scheme: light;
-    --color-background: #f4f5f4;
-    --color-foreground: #161a17;
+    --color-background: #f3f5f8;
+    --color-foreground: #1a1f29;
     --color-card: #ffffff;
-    --color-card-foreground: #161a17;
+    --color-card-foreground: #1a1f29;
     --color-popover: #ffffff;
-    --color-popover-foreground: #161a17;
-    --color-primary: hsl(235 74% 56%);
+    --color-popover-foreground: #1a1f29;
+    --color-primary: #4353d9;
     --color-primary-foreground: #ffffff;
-    --color-secondary: #e9ebe9;
-    --color-secondary-foreground: #161a17;
-    --color-muted: #eef0ee;
-    --color-muted-foreground: #5c6360;
-    --color-accent: #e7ebe8;
-    --color-accent-foreground: #161a17;
-    --color-destructive: #b3261e;
+    --color-secondary: #e8ebf1;
+    --color-secondary-foreground: #1a1f29;
+    --color-muted: #eef1f5;
+    --color-muted-foreground: #586174;
+    --color-accent: #e4e8ef;
+    --color-accent-foreground: #1a1f29;
+    --color-destructive: #b92c33;
     --color-destructive-foreground: #ffffff;
-    --color-border: #d6dad7;
-    --color-input: #d6dad7;
-    --color-ring: hsl(235 74% 56%);
-    --color-stat-upload: #1f7a38;
-    --color-stat-download: #0b6e99;
-    --color-stat-ratio: #9a6700;
-    --color-stat-leecher: #cf222e;
-    --color-stat-danger: #a40e26;
+    --color-border: #dbe0e8;
+    --color-input: #bcc4d1;
+    --color-ring: #4353d9;
+    --color-stat-upload: #19724c;
+    --color-stat-download: #1c64b4;
+    --color-stat-ratio: #8a5b00;
+    --color-stat-leecher: #b92c33;
+    --color-stat-danger: #b92c33;
   }
 
   :root.dark,
   .dark {
     color-scheme: dark;
-    --color-background: #0c0e0d;
-    --color-foreground: #e4e8e5;
-    --color-card: #111412;
-    --color-card-foreground: #e4e8e5;
-    --color-popover: #141715;
-    --color-popover-foreground: #e4e8e5;
-    --color-primary: hsl(235 86% 68%);
-    --color-primary-foreground: #0c0e0d;
-    --color-secondary: #1a1e1b;
-    --color-secondary-foreground: #e4e8e5;
-    --color-muted: #171a18;
-    --color-muted-foreground: #8b938d;
-    --color-accent: #1d221f;
-    --color-accent-foreground: #e4e8e5;
-    --color-destructive: #f85149;
-    --color-destructive-foreground: #ffffff;
-    --color-border: #272c29;
-    --color-input: #2b312d;
-    --color-ring: hsl(235 86% 68%);
-    --color-stat-upload: #39d353;
-    --color-stat-download: #58a6ff;
-    --color-stat-ratio: #e3b341;
-    --color-stat-leecher: #f85149;
-    --color-stat-danger: #da3633;
+    --color-background: #101318;
+    --color-foreground: #f0f3f8;
+    --color-card: #161a20;
+    --color-card-foreground: #f0f3f8;
+    --color-popover: #1c2129;
+    --color-popover-foreground: #f0f3f8;
+    --color-primary: #7f8fff;
+    --color-primary-foreground: #0f1220;
+    --color-secondary: #222832;
+    --color-secondary-foreground: #f0f3f8;
+    --color-muted: #1f242d;
+    --color-muted-foreground: #a6b0c1;
+    --color-accent: #262d38;
+    --color-accent-foreground: #f0f3f8;
+    --color-destructive: #ff6b70;
+    --color-destructive-foreground: #1d0c0d;
+    --color-border: #2a303b;
+    --color-input: #363e4b;
+    --color-ring: #7f8fff;
+    --color-stat-upload: #34d98f;
+    --color-stat-download: #4fa5ff;
+    --color-stat-ratio: #ffc043;
+    --color-stat-leecher: #ff6b70;
+    --color-stat-danger: #ff6b70;
   }
 
   @media (prefers-color-scheme: dark) {
@@ -163,4 +245,22 @@ svg.lucide {
       color-scheme: dark;
     }
   }
+}
+
+/* Workflow diagrams follow the active theme instead of the library's own light/dark colors */
+.svelte-flow {
+  --xy-background-color: transparent;
+  --xy-attribution-background-color: transparent;
+  --xy-controls-button-background-color: var(--color-card);
+  --xy-controls-button-background-color-hover: var(--color-muted);
+  --xy-controls-button-color: var(--color-foreground);
+  --xy-controls-button-color-hover: var(--color-foreground);
+  --xy-controls-button-border-color: var(--color-border);
+  --xy-minimap-background-color: var(--color-card);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--color-background) 65%, transparent);
+  --xy-minimap-node-background-color: var(--color-stat-download);
+}
+
+.svelte-flow__attribution a {
+  color: var(--color-muted-foreground);
 }

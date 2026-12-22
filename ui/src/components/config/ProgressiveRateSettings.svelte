@@ -29,7 +29,7 @@
     />
     <Label
       for="progressive-enabled"
-      class="flex cursor-pointer items-center gap-1.5 text-[0.6875rem] font-medium"
+      class="flex cursor-pointer items-center gap-1.5 text-xs font-medium"
     >
       <TrendingUp size={13} class="text-muted-foreground" />
       Progressive rate adjustment
@@ -37,13 +37,9 @@
   </div>
 
   {#if enabled}
-    <div class="overflow-hidden border border-border bg-background">
+    <div class="overflow-hidden rounded-md bg-muted/40">
       <div class="flex items-center gap-3 p-2.5">
-        <span
-          class="whitespace-nowrap text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-        >
-          Duration
-        </span>
+        <span class="whitespace-nowrap text-[0.6875rem] text-muted-foreground"> Duration </span>
         <input
           id="progressiveDuration"
           aria-label="Duration in hours"
@@ -61,24 +57,20 @@
           oninput={() => onchange?.({ progressiveDurationHours: durationHours })}
         />
         <div class="flex min-w-[5ch] items-center gap-1">
-          <span class="text-[0.6875rem] font-semibold tabular-nums text-foreground">
+          <span class="text-xs font-semibold tabular-nums text-foreground">
             {durationHours}
           </span>
-          <span class="text-[0.625rem] text-muted-foreground">hrs</span>
+          <span class="text-[0.6875rem] text-muted-foreground">hrs</span>
         </div>
       </div>
 
       <div class="grid sm:grid-cols-2 border-t border-border">
         <div class="border-r border-border p-2">
-          <div class="mb-1.5 text-[0.5625rem] uppercase tracking-wider text-stat-upload">
-            ↑ Upload
-          </div>
+          <div class="mb-1.5 text-[0.6875rem] text-stat-upload">↑ Upload</div>
           <div class="flex items-center gap-2">
             <div class="text-center">
-              <div class="mb-0.5 text-[0.5625rem] uppercase tracking-wider text-muted-foreground">
-                Start
-              </div>
-              <div class="text-[0.6875rem] tabular-nums text-muted-foreground">{uploadRate}</div>
+              <div class="mb-0.5 text-[0.6875rem] text-muted-foreground">Start</div>
+              <div class="text-xs tabular-nums text-muted-foreground">{uploadRate}</div>
             </div>
             <div class="flex flex-1 items-center gap-1 px-1">
               <div class="h-px flex-1 bg-border"></div>
@@ -86,9 +78,7 @@
               <div class="h-px flex-1 bg-border"></div>
             </div>
             <div class="text-center">
-              <div class="mb-0.5 text-[0.5625rem] uppercase tracking-wider text-muted-foreground">
-                Target
-              </div>
+              <div class="mb-0.5 text-[0.6875rem] text-muted-foreground">Target</div>
               <Input
                 id="targetUpload"
                 aria-label="Target upload rate in KB/s"
@@ -105,15 +95,11 @@
         </div>
 
         <div class="p-2">
-          <div class="mb-1.5 text-[0.5625rem] uppercase tracking-wider text-stat-download">
-            ↓ Download
-          </div>
+          <div class="mb-1.5 text-[0.6875rem] text-stat-download">↓ Download</div>
           <div class="flex items-center gap-2">
             <div class="text-center">
-              <div class="mb-0.5 text-[0.5625rem] uppercase tracking-wider text-muted-foreground">
-                Start
-              </div>
-              <div class="text-[0.6875rem] tabular-nums text-muted-foreground">{downloadRate}</div>
+              <div class="mb-0.5 text-[0.6875rem] text-muted-foreground">Start</div>
+              <div class="text-xs tabular-nums text-muted-foreground">{downloadRate}</div>
             </div>
             <div class="flex flex-1 items-center gap-1 px-1">
               <div class="h-px flex-1 bg-border"></div>
@@ -121,9 +107,7 @@
               <div class="h-px flex-1 bg-border"></div>
             </div>
             <div class="text-center">
-              <div class="mb-0.5 text-[0.5625rem] uppercase tracking-wider text-muted-foreground">
-                Target
-              </div>
+              <div class="mb-0.5 text-[0.6875rem] text-muted-foreground">Target</div>
               <Input
                 id="targetDownload"
                 aria-label="Target download rate in KB/s"
@@ -141,7 +125,7 @@
       </div>
 
       <div
-        class="border-t border-border bg-muted/30 px-3 py-1.5 text-center text-[0.625rem] text-muted-foreground"
+        class="border-t border-border bg-muted/30 px-3 py-1.5 text-center text-[0.6875rem] text-muted-foreground"
       >
         Rates gradually adjust from starting values to targets over {durationHours}
         hour{durationHours !== 1 ? 's' : ''}

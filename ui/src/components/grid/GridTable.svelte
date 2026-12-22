@@ -1,4 +1,5 @@
 <script>
+  import { tick } from 'svelte';
   import { cn, sameId } from '$lib/core/utils.js';
   import { getGridLivePeers, getGridLiveRate } from '$lib/grid/gridMetrics.js';
   import { getGridIssue } from '$lib/core/status.js';
@@ -18,6 +19,7 @@
     ArrowDown,
     ArrowUpDown,
     Play,
+    StepForward,
     Pause,
     Trash2,
     Copy,
@@ -34,6 +36,7 @@
   let ctxY = $state(0);
   let ctxInstance = $state(null);
   let menuEl = $state(null);
+  let ctxOpener = null;
 
   // Shift+click range select
   let lastSelectedIndex = $state(null);
@@ -42,13 +45,27 @@
   let deleteConfirmVisible = $state(false);
   let deleteTarget = $state(null);
 
-  function openContextMenu(e, instance) {
+  async function openContextMenu(e, instance) {
     e.preventDefault();
     e.stopPropagation();
+    ctxOpener = document.activeElement;
     ctxX = e.clientX;
     ctxY = e.clientY;
     ctxInstance = instance;
     ctxVisible = true;
+    await tick();
+    menuEl?.focus({ preventScroll: true });
+  }
+
+  function handleMenuKeydown(e) {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const items = [...menuEl.querySelectorAll('[role=menuitem]')];
+    const index = items.indexOf(document.activeElement);
+    const next =
+      index < 0 && step < 0 ? items.length - 1 : (index + step + items.length) % items.length;
+    items[next].focus();
   }
 
   function closeContextMenu() {
@@ -56,9 +73,15 @@
     ctxInstance = null;
   }
 
+  function restoreCtxFocus() {
+    if (ctxOpener?.isConnected) ctxOpener.focus({ preventScroll: true });
+  }
+
   function handleCtxAction(actionId) {
     const inst = ctxInstance;
     closeContextMenu();
+    // Before any dialog opens, so the dialog can return focus to the row
+    restoreCtxFocus();
     if (actionId === 'delete') {
       deleteTarget = inst;
       deleteConfirmVisible = true;
@@ -91,7 +114,7 @@
       items.push({ id: 'pause', label: 'Pause', icon: Pause, color: 'text-stat-ratio' });
     }
     if (state === 'paused') {
-      items.push({ id: 'resume', label: 'Resume', icon: Play, color: 'text-stat-upload' });
+      items.push({ id: 'resume', label: 'Resume', icon: StepForward, color: 'text-stat-upload' });
     }
     if (state === 'running' || state === 'idle' || state === 'paused' || state === 'starting') {
       items.push({ id: 'stop', label: 'Stop', icon: Square, color: 'text-stat-danger' });
@@ -122,7 +145,7 @@
   let ctxStyle = $derived.by(() => {
     if (!ctxVisible) return '';
     const menuWidth = 180;
-    const menuHeight = ctxActions.length * 32 + 40;
+    const menuHeight = ctxActions.length * 36 + 40;
     const adjX = ctxX + menuWidth > window.innerWidth ? ctxX - menuWidth : ctxX;
     const adjY = ctxY + menuHeight > window.innerHeight ? ctxY - menuHeight : ctxY;
     return `left: ${adjX}px; top: ${adjY}px;`;
@@ -138,10 +161,11 @@
   function handleWindowKeydown(e) {
     if (ctxVisible && e.key === 'Escape') {
       closeContextMenu();
+      restoreCtxFocus();
     }
   }
 
-  const ROW_HEIGHT_REM = 1.75;
+  const ROW_HEIGHT_REM = 2;
   const BUFFER_ROWS = 10;
 
   // Rows and columns are defined in rem so the interface zoom scales them with the text.
@@ -187,7 +211,7 @@
       case 'idle':
         return { id: 'pause', icon: Pause, title: 'Pause', color: 'text-stat-ratio' };
       case 'paused':
-        return { id: 'resume', icon: Play, title: 'Resume', color: 'text-stat-upload' };
+        return { id: 'resume', icon: StepForward, title: 'Resume', color: 'text-stat-upload' };
       case 'starting':
         return { id: 'stop', icon: Square, title: 'Stop', color: 'text-stat-danger' };
       default:
@@ -197,17 +221,24 @@
 
   const columns = [
     { id: 'select', header: '', width: 1.5, sortable: false },
-    { id: 'name', header: 'Name', width: 14, min: 7, sortable: true },
-    { id: 'state', header: 'State', width: 5, sortable: true },
-    { id: 'progress', header: 'Progress', width: 5.75, sortable: true },
-    { id: 'totalSize', header: 'Size', width: 4.25, sortable: true },
-    { id: 'uploaded', header: 'UL', width: 4.25, sortable: true },
-    { id: 'downloaded', header: 'DL', width: 4.25, sortable: true },
-    { id: 'ratio', header: 'Ratio', width: 4, sortable: true },
-    { id: 'currentUploadRate', header: 'UL Rate', width: 4.75, sortable: true },
-    { id: 'currentDownloadRate', header: 'DL Rate', width: 4.75, sortable: true },
-    { id: 'seeders', header: 'S/L', width: 3.5, sortable: true },
-    { id: 'tags', header: 'Tags', width: 4.75, sortable: false },
+    { id: 'name', header: 'Name', width: 10.25, min: 7, sortable: true },
+    { id: 'state', header: 'State', width: 5.7, sortable: true },
+    { id: 'progress', header: 'Progress', width: 5.2, sortable: true },
+    { id: 'totalSize', header: 'Size', width: 4.75, sortable: true, numeric: true },
+    { id: 'uploaded', header: 'Uploaded', width: 4.9, sortable: true, numeric: true },
+    { id: 'downloaded', header: 'Downloaded', width: 5.6, sortable: true, numeric: true },
+    { id: 'ratio', header: 'Ratio', width: 3.5, sortable: true, numeric: true },
+    { id: 'currentUploadRate', header: 'Up rate', width: 5.2, sortable: true, numeric: true },
+    { id: 'currentDownloadRate', header: 'Down rate', width: 5.2, sortable: true, numeric: true },
+    {
+      id: 'seeders',
+      header: 'Peers',
+      title: 'Seeders / leechers',
+      width: 4.25,
+      sortable: true,
+      numeric: true,
+    },
+    { id: 'tags', header: 'Tags', width: 3.8, sortable: false },
     { id: 'actions', header: '', width: 3, sortable: false },
   ];
 
@@ -371,7 +402,7 @@
             ongotpointercapture={() => startResize(col.id)}
             onlostpointercapture={finishResize}
             class={cn(
-              'whitespace-nowrap border-b border-border bg-card px-2 py-1 text-left text-[0.625rem] font-semibold uppercase tracking-wider text-muted-foreground',
+              'whitespace-nowrap border-b border-border bg-card px-1.5 py-1.5 text-left text-[0.6875rem] font-medium text-muted-foreground',
               col.id === 'select'
                 ? 'sticky left-0 z-30'
                 : col.id === 'name' && pinName
@@ -392,13 +423,18 @@
                 checked={allSelected}
                 indeterminate={someSelected}
                 onchange={handleSelectAll}
-                class="h-3.5 w-3.5 cursor-pointer rounded-none border-input accent-primary"
+                class="h-3.5 w-3.5 cursor-pointer"
               />
             {:else if col.header}
               {#if col.sortable}
                 <button
                   type="button"
-                  class="flex w-full cursor-pointer select-none items-center gap-1 uppercase tracking-inherit hover:text-foreground"
+                  class={cn(
+                    'group/sort flex w-full cursor-pointer select-none items-center gap-1 transition-colors hover:text-foreground',
+                    col.numeric && 'flex-row-reverse justify-start',
+                    $gridSort.column === col.id && 'text-foreground'
+                  )}
+                  title={col.title}
                   onclick={() => handleSort(col)}
                 >
                   <span>{col.header}</span>
@@ -407,7 +443,10 @@
                   {:else if $gridSort.column === col.id && $gridSort.direction === 'desc'}
                     <ArrowDown size={11} />
                   {:else}
-                    <ArrowUpDown size={11} class="opacity-30" />
+                    <ArrowUpDown
+                      size={11}
+                      class="opacity-0 transition-opacity group-hover/sort:opacity-60 group-focus-visible/sort:opacity-60"
+                    />
                   {/if}
                 </button>
               {:else}
@@ -450,8 +489,8 @@
           {@const primary = getPrimaryAction(instance.state)}
           <tr
             class={cn(
-              'group cursor-pointer bg-card transition-colors hover:bg-muted',
-              isSelected && 'bg-selected'
+              'group cursor-pointer transition-colors',
+              isSelected ? 'bg-selected' : 'bg-card hover:bg-muted'
             )}
             style="height: {ROW_HEIGHT_REM}rem"
             onclick={e => handleRowClick(e, instance)}
@@ -459,21 +498,22 @@
           >
             <!-- Select -->
             <td
-              class="sticky left-0 z-10 border-b border-border/60 bg-inherit whitespace-nowrap px-2 py-1"
+              class="sticky left-0 z-10 border-b border-border/60 bg-inherit whitespace-nowrap px-1.5 py-1"
             >
               <input
                 type="checkbox"
                 checked={isSelected}
                 onclick={e => e.stopPropagation()}
                 onchange={e => handleCheckboxChange(e, instance)}
-                class="h-3.5 w-3.5 cursor-pointer rounded-none border-input accent-primary"
+                aria-label="Select {instance.name}"
+                class="h-3.5 w-3.5 cursor-pointer"
               />
             </td>
 
             <!-- Name -->
             <td
               class:sticky={pinName}
-              class="left-[1.5rem] z-10 select-none overflow-hidden whitespace-nowrap border-b border-r border-border/60 bg-inherit px-2 py-1"
+              class="left-[1.5rem] z-10 select-none overflow-hidden whitespace-nowrap border-b border-border/60 bg-inherit px-1.5 py-1"
               ondblclick={e => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -481,7 +521,10 @@
               }}
             >
               <span class="flex items-center gap-1.5">
-                <span class="truncate font-medium text-foreground" title={instance.name}>
+                <span
+                  class="min-w-0 flex-1 truncate font-medium text-foreground"
+                  title={instance.name}
+                >
                   {instance.name}
                 </span>
                 {#if issue}
@@ -491,24 +534,26 @@
             </td>
 
             <!-- State -->
-            <td class="whitespace-nowrap border-b border-border/60 px-2 py-1">
+            <td class="whitespace-nowrap border-b border-border/60 px-1.5 py-1">
               <StatusBadge state={instance.state} size="xs" />
             </td>
 
             <!-- Progress -->
-            <td class="whitespace-nowrap border-b border-border/60 px-2 py-1">
+            <td class="whitespace-nowrap border-b border-border/60 px-1.5 py-1">
               <div class="flex items-center gap-1.5" title="{completionPct.toFixed(1)}%">
-                <div class="h-1.5 min-w-8 max-w-28 flex-1 bg-muted">
+                <div
+                  class="h-1 min-w-8 max-w-28 flex-1 overflow-hidden rounded-full bg-muted-foreground/20"
+                >
                   <div
                     class={cn(
-                      'h-full',
-                      completionPct >= 100 ? 'bg-stat-upload' : 'bg-stat-leecher'
+                      'h-full rounded-full',
+                      completionPct >= 100 ? 'bg-stat-upload' : 'bg-stat-download'
                     )}
                     style="width: {Math.min(completionPct, 100)}%"
                   ></div>
                 </div>
                 <span
-                  class="w-8 shrink-0 text-right tabular-nums text-[0.625rem] text-muted-foreground"
+                  class="w-8 shrink-0 text-right tabular-nums text-[0.6875rem] text-muted-foreground"
                 >
                   {completionPct.toFixed(0)}%
                 </span>
@@ -517,31 +562,40 @@
 
             <!-- Size -->
             <td
-              class="whitespace-nowrap border-b border-border/60 px-2 py-1 tabular-nums text-muted-foreground"
+              class="whitespace-nowrap border-b border-border/60 px-1.5 py-1 text-right tabular-nums text-muted-foreground"
             >
               {formatBytes(instance.totalSize)}
             </td>
 
             <!-- Uploaded -->
             <td
-              class="whitespace-nowrap border-b border-border/60 px-2 py-1 tabular-nums text-stat-upload"
+              class={cn(
+                'whitespace-nowrap border-b border-border/60 px-1.5 py-1 text-right tabular-nums',
+                'text-stat-upload',
+                instance.uploaded > 0 && 'font-semibold'
+              )}
             >
               {formatBytes(instance.uploaded)}
             </td>
 
             <!-- Downloaded -->
             <td
-              class="whitespace-nowrap border-b border-border/60 px-2 py-1 tabular-nums text-stat-leecher"
+              class={cn(
+                'whitespace-nowrap border-b border-border/60 px-1.5 py-1 text-right tabular-nums',
+                'text-stat-download',
+                instance.downloaded > 0 && 'font-semibold'
+              )}
             >
               {formatBytes(instance.downloaded)}
             </td>
 
             <!-- Ratio -->
-            <td class="whitespace-nowrap border-b border-border/60 px-2 py-1">
+            <td class="whitespace-nowrap border-b border-border/60 px-1.5 py-1 text-right">
               <span
                 class={cn(
-                  'tabular-nums font-semibold',
-                  (instance.ratio || 0) >= 1 ? 'text-stat-upload' : 'text-stat-ratio'
+                  'tabular-nums',
+                  instance.ratio > 0 && 'font-semibold',
+                  instance.ratio >= 1 ? 'text-stat-upload' : 'text-stat-ratio'
                 )}
               >
                 {instance.ratio?.toFixed(2) || '0.00'}
@@ -550,33 +604,46 @@
 
             <!-- UL Rate -->
             <td
-              class="overflow-hidden whitespace-nowrap border-b border-border/60 px-2 py-1 tabular-nums text-stat-upload"
+              class={cn(
+                'overflow-hidden whitespace-nowrap border-b border-border/60 px-1.5 py-1 text-right tabular-nums',
+                'text-stat-upload',
+                liveRateUp > 0 && 'font-semibold'
+              )}
             >
               {formatRate(liveRateUp)}
             </td>
 
             <!-- DL Rate -->
             <td
-              class="overflow-hidden whitespace-nowrap border-b border-border/60 px-2 py-1 tabular-nums text-stat-leecher"
+              class={cn(
+                'overflow-hidden whitespace-nowrap border-b border-border/60 px-1.5 py-1 text-right tabular-nums',
+                'text-stat-download',
+                liveRateDown > 0 && 'font-semibold'
+              )}
             >
               {formatRate(liveRateDown)}
             </td>
 
             <!-- Seeders / Leechers -->
-            <td class="whitespace-nowrap border-b border-border/60 px-2 py-1 tabular-nums">
-              <span class="text-stat-upload">{livePeers.seeders ?? '-'}</span>
-              <span class="text-muted-foreground">/</span>
-              <span class="text-stat-leecher">{livePeers.leechers ?? '-'}</span>
+            <td
+              class="whitespace-nowrap border-b border-border/60 px-1.5 py-1 text-right tabular-nums text-muted-foreground"
+            >
+              {#if livePeers.seeders === null && livePeers.leechers === null}
+                –
+              {:else}
+                <span class="text-foreground">{livePeers.seeders ?? '–'}</span>
+                / {livePeers.leechers ?? '–'}
+              {/if}
             </td>
 
             <!-- Tags -->
-            <td class="whitespace-nowrap border-b border-border/60 px-2 py-1">
+            <td class="whitespace-nowrap border-b border-border/60 px-1.5 py-1">
               <div class="flex items-center gap-0.5 overflow-hidden">
                 {#each (instance.tags || []).slice(0, 2) as tag (tag)}
                   <TagBadge {tag} compact />
                 {/each}
                 {#if (instance.tags || []).length > 2}
-                  <span class="text-[0.625rem] text-muted-foreground">
+                  <span class="text-[0.6875rem] text-muted-foreground">
                     +{instance.tags.length - 2}
                   </span>
                 {/if}
@@ -584,14 +651,12 @@
             </td>
 
             <!-- Actions -->
-            <td class="whitespace-nowrap border-b border-border/60 px-1 py-1">
-              <div
-                class="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100"
-              >
+            <td class="whitespace-nowrap border-b border-border/60 px-1 py-0">
+              <div class="flex items-center gap-0.5">
                 {#if primary}
                   <button
                     class={cn(
-                      'inline-flex h-5 w-5 items-center justify-center transition-colors hover:bg-muted cursor-pointer',
+                      'inline-flex h-6 w-6 items-center justify-center transition-colors hover:bg-foreground/10 rounded-sm cursor-pointer',
                       primary.color
                     )}
                     title={primary.title}
@@ -605,7 +670,7 @@
                   </button>
                 {/if}
                 <button
-                  class="inline-flex h-5 w-5 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer"
+                  class="inline-flex h-6 w-6 items-center justify-center text-muted-foreground opacity-0 transition hover:bg-foreground/10 rounded-sm hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100 cursor-pointer"
                   title="Open detail"
                   aria-label="Open detail"
                   onclick={e => {
@@ -636,15 +701,17 @@
 {#if ctxVisible && ctxInstance}
   <div
     bind:this={menuEl}
-    class="fixed z-50 min-w-[11.25rem] border border-border bg-popover py-1"
+    class="fixed z-50 min-w-[11.25rem] rounded-lg border border-border bg-popover shadow-lg animate-pop py-1 outline-none"
     style={ctxStyle}
     role="menu"
     tabindex="-1"
+    aria-label="Actions for {ctxInstance.name}"
     onmousedown={e => e.stopPropagation()}
+    onkeydown={handleMenuKeydown}
   >
     <div class="mb-1 border-b border-border px-2.5 py-1">
       <span
-        class="block max-w-[10rem] truncate text-[0.625rem] text-muted-foreground"
+        class="block max-w-[10rem] truncate text-[0.6875rem] text-muted-foreground"
         title={ctxInstance.name}
       >
         {ctxInstance.name}
@@ -658,7 +725,7 @@
         {@const Icon = action.icon}
         <button
           class={cn(
-            'flex w-full items-center gap-2.5 px-2.5 py-1 text-[0.6875rem] text-foreground transition-colors',
+            'flex w-full items-center gap-2.5 px-2.5 py-1.5 text-xs text-foreground transition-colors',
             'hover:bg-muted focus:bg-muted focus:outline-none cursor-pointer'
           )}
           role="menuitem"
@@ -674,7 +741,7 @@
 
 <ConfirmDialog
   bind:open={deleteConfirmVisible}
-  title="Delete Instance"
+  title="Delete instance"
   message={`${deleteTarget?.name || ''}\n\nThis action cannot be undone.`}
   confirmLabel="Delete"
   kind="danger"

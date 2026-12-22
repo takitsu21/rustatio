@@ -44,23 +44,23 @@
   import ThemeSelect from '../common/ThemeSelect.svelte';
   import { ZOOM_MAX, ZOOM_MIN, zoomPercent } from '$lib/core/zoom.js';
   import { getZoom, resetZoom, zoomIn, zoomOut } from '$lib/core/zoomStore.svelte.js';
-  import { Settings, X, Save, Monitor, ZoomIn, ZoomOut } from '@lucide/svelte';
+  import { Settings, X, Save, ZoomIn, ZoomOut } from '@lucide/svelte';
   import PresetLibrary from '../config/PresetLibrary.svelte';
   import PresetFormDialog from '../config/PresetFormDialog.svelte';
   import McpSettings from '../common/McpSettings.svelte';
   import DetectionTips from '../config/DetectionTips.svelte';
 
   const LOG_LEVEL_OPTIONS = [
-    { value: 'error', label: 'Error' },
-    { value: 'warn', label: 'Warning' },
-    { value: 'info', label: 'Info' },
-    { value: 'debug', label: 'Debug' },
-    { value: 'trace', label: 'Trace' },
+    { value: 'error', label: 'Error', help: 'Only critical errors.' },
+    { value: 'warn', label: 'Warning', help: 'Errors and warnings.' },
+    { value: 'info', label: 'Info', help: 'General information (default).' },
+    { value: 'debug', label: 'Debug', help: 'Detailed debugging information.' },
+    { value: 'trace', label: 'Trace', help: 'Very verbose, includes all internal operations.' },
   ];
   const CLOSE_BEHAVIOR_OPTIONS = [
-    { value: 'prompt', label: 'Ask every time' },
-    { value: 'tray', label: 'Minimize to tray' },
-    { value: 'quit', label: 'Quit application' },
+    { value: 'prompt', label: 'Ask every time', help: 'Show a prompt to choose what happens.' },
+    { value: 'tray', label: 'Minimize to tray', help: 'Keep Rustatio running in the background.' },
+    { value: 'quit', label: 'Quit application', help: 'Close Rustatio completely.' },
   ];
   const PROXY_TYPE_OPTIONS = PROXY_TYPES.map(type => ({ value: type.id, label: type.label }));
 
@@ -74,7 +74,6 @@
     .map(info => info.id);
 
   import Library from '../workflow/Library.svelte';
-  import { Workflow } from '@lucide/svelte';
   let {
     isOpen = $bindable(false),
     activeTab = $bindable('general'),
@@ -134,6 +133,14 @@
   // Proxy settings (server and desktop only)
   const proxySupported = getRunMode() !== 'wasm';
   const mcpSupported = getRunMode() !== 'wasm';
+  const tabs = [
+    { id: 'general', label: 'General' },
+    ...(proxySupported ? [{ id: 'connection', label: 'Connection' }] : []),
+    ...(mcpSupported ? [{ id: 'agents', label: 'AI Agents' }] : []),
+    { id: 'presets', label: 'Presets' },
+    { id: 'workflows', label: 'Workflows' },
+    { id: 'tips', label: 'Detection tips' },
+  ];
   let proxyForm = $state(emptyProxyForm());
   let proxySaving = $state(false);
   let proxyTesting = $state(false);
@@ -540,22 +547,12 @@
     <!-- Header -->
     <div class="flex flex-shrink-0 items-center justify-between border-b border-border px-3 py-2">
       <div class="flex items-center gap-2">
-        <span class="flex h-6 w-6 items-center justify-center border border-border bg-muted">
-          <Settings size={12} class="text-muted-foreground" />
-        </span>
-        <div>
-          <h2
-            id="settings-title"
-            class="text-xs font-semibold uppercase tracking-wider text-foreground"
-          >
-            Settings
-          </h2>
-          <p class="text-[0.625rem] text-muted-foreground">Presets and configuration</p>
-        </div>
+        <Settings size={14} class="text-muted-foreground" aria-hidden="true" />
+        <h2 id="settings-title" class="text-sm font-semibold text-foreground">Settings</h2>
       </div>
       <button
         onclick={close}
-        class="flex h-6 w-6 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         aria-label="Close dialog"
       >
         <X size={14} />
@@ -563,90 +560,38 @@
     </div>
 
     <!-- Tabs -->
-    <div class="flex flex-wrap flex-shrink-0 border-b border-border">
-      <button
-        class="flex-1 cursor-pointer px-3 py-1.5 text-[0.6875rem] font-medium transition-colors {activeTab ===
-        'general'
-          ? 'border-b-2 border-primary bg-primary/5 text-primary'
-          : 'text-muted-foreground hover:text-foreground'}"
-        onclick={() => (activeTab = 'general')}
-      >
-        General
-      </button>
-      {#if proxySupported}
+    <nav
+      aria-label="Settings sections"
+      class="flex flex-shrink-0 flex-wrap gap-1 border-b border-border px-2 py-1.5"
+    >
+      {#each tabs as tab (tab.id)}
         <button
-          class="flex-1 cursor-pointer px-3 py-1.5 text-[0.6875rem] font-medium transition-colors {activeTab ===
-          'connection'
-            ? 'border-b-2 border-primary bg-primary/5 text-primary'
-            : 'text-muted-foreground hover:text-foreground'}"
-          onclick={() => (activeTab = 'connection')}
+          type="button"
+          class="h-7 cursor-pointer whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors {activeTab ===
+          tab.id
+            ? 'bg-selected text-foreground'
+            : 'text-muted-foreground hover:bg-muted hover:text-foreground'}"
+          aria-current={activeTab === tab.id ? 'true' : undefined}
+          onclick={() => (activeTab = tab.id)}
         >
-          Connection
+          {tab.label}
         </button>
-      {/if}
-      {#if mcpSupported}
-        <button
-          class="flex-1 cursor-pointer px-3 py-1.5 text-[0.6875rem] font-medium transition-colors {activeTab ===
-          'agents'
-            ? 'border-b-2 border-primary bg-primary/5 text-primary'
-            : 'text-muted-foreground hover:text-foreground'}"
-          onclick={() => (activeTab = 'agents')}
-        >
-          AI Agents
-        </button>
-      {/if}
-      <button
-        class="flex-1 cursor-pointer px-3 py-1.5 text-[0.6875rem] font-medium transition-colors {activeTab ===
-        'presets'
-          ? 'border-b-2 border-primary bg-primary/5 text-primary'
-          : 'text-muted-foreground hover:text-foreground'}"
-        onclick={() => (activeTab = 'presets')}
-      >
-        Presets
-      </button>
-      <button
-        class="flex flex-1 items-center justify-center gap-1 cursor-pointer px-3 py-1.5 text-[0.6875rem] font-medium transition-colors {activeTab ===
-        'workflows'
-          ? 'border-b-2 border-primary text-primary'
-          : 'text-muted-foreground hover:text-foreground'}"
-        aria-pressed={activeTab === 'workflows'}
-        onclick={() => (activeTab = 'workflows')}
-      >
-        <Workflow size={13} aria-hidden="true" />Workflows
-      </button>
-      <button
-        class="flex-1 cursor-pointer px-3 py-1.5 text-[0.6875rem] font-medium transition-colors {activeTab ===
-        'tips'
-          ? 'border-b-2 border-primary bg-primary/5 text-primary'
-          : 'text-muted-foreground hover:text-foreground'}"
-        onclick={() => (activeTab = 'tips')}
-      >
-        Detection tips
-      </button>
-    </div>
+      {/each}
+    </nav>
 
     <!-- Content -->
     <div class="flex-1 overflow-y-auto p-3">
       {#if activeTab === 'general'}
         <!-- General Settings Tab -->
         <div class="space-y-3">
-          <p class="text-[0.6875rem] text-muted-foreground">
-            Configure general application settings.
-          </p>
-
           <!-- Log Level Section -->
           <div class="border border-border p-3">
-            <h3
-              class="mb-1.5 text-[0.625rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground"
-            >
-              Log level
-            </h3>
-            <p class="mb-2.5 text-[0.6875rem] text-muted-foreground">
-              Set the verbosity of logs displayed in the console. Higher levels show more detailed
-              information for debugging.
+            <h3 class="mb-1 text-xs font-semibold text-foreground">Log level</h3>
+            <p class="mb-2.5 text-xs text-muted-foreground">
+              How much detail the backend writes to the logs.
             </p>
             <div class="flex items-center gap-4">
-              <label for="logLevel" class="min-w-[3.75rem] text-[0.6875rem] text-muted-foreground">
+              <label for="logLevel" class="min-w-[3.75rem] text-xs text-muted-foreground">
                 Level
               </label>
               <Select
@@ -658,35 +603,21 @@
                 onchange={saveLogLevel}
               />
             </div>
-            <div class="mt-3 text-xs text-muted-foreground space-y-1">
-              <p><strong>Error:</strong> Only critical errors</p>
-              <p><strong>Warning:</strong> Errors and warnings</p>
-              <p><strong>Info:</strong> General information (default)</p>
-              <p><strong>Debug:</strong> Detailed debugging information</p>
-              <p><strong>Trace:</strong> Very verbose, includes all internal operations</p>
-            </div>
-            <p class="mt-3 text-xs text-muted-foreground italic">
-              Note: Log level changes apply to the backend.
+            <p class="mt-2 text-xs text-muted-foreground" aria-live="polite">
+              {LOG_LEVEL_OPTIONS.find(option => option.value === logLevel)?.help}
             </p>
           </div>
 
           <!-- Window Behavior Section (Tauri only) -->
           {#if isTauri}
             <div class="border border-border p-3">
-              <h3
-                class="mb-1.5 text-[0.625rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground"
-              >
-                Window Behavior
-              </h3>
-              <p class="mb-2.5 text-[0.6875rem] text-muted-foreground">
-                Choose the action that occurs when you click the window close button.
+              <h3 class="mb-1 text-xs font-semibold text-foreground">Window behavior</h3>
+              <p class="mb-2.5 text-xs text-muted-foreground">
+                What happens when you close the window.
               </p>
               <div class="flex items-center gap-4">
-                <label
-                  for="closeBehavior"
-                  class="min-w-[3.75rem] text-[0.6875rem] text-muted-foreground"
-                >
-                  On Close
+                <label for="closeBehavior" class="min-w-[3.75rem] text-xs text-muted-foreground">
+                  On close
                 </label>
                 <Select
                   id="closeBehavior"
@@ -697,29 +628,18 @@
                   onchange={saveCloseBehavior}
                 />
               </div>
-              <div class="mt-3 text-xs text-muted-foreground space-y-1">
-                <p><strong>Ask every time:</strong> Show a prompt to choose action</p>
-                <p><strong>Minimize to tray:</strong> Keep app running in background</p>
-                <p><strong>Quit application:</strong> Completely close the application</p>
-              </div>
+              <p class="mt-2 text-xs text-muted-foreground" aria-live="polite">
+                {CLOSE_BEHAVIOR_OPTIONS.find(option => option.value === closeBehavior)?.help}
+              </p>
             </div>
           {/if}
 
           <!-- Theme Section -->
           <div class="border border-border p-3">
-            <h3
-              class="mb-1.5 text-[0.625rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground"
-            >
-              Theme
-            </h3>
-            <p class="mb-2.5 text-[0.6875rem] text-muted-foreground">
-              Choose your preferred color theme.
-            </p>
+            <h3 class="mb-1 text-xs font-semibold text-foreground">Theme</h3>
+            <p class="mb-2.5 text-xs text-muted-foreground">Choose your preferred color theme.</p>
             <div class="flex items-center gap-4">
-              <label
-                for="themeSelect"
-                class="min-w-[3.75rem] text-[0.6875rem] text-muted-foreground"
-              >
+              <label for="themeSelect" class="min-w-[3.75rem] text-xs text-muted-foreground">
                 Theme
               </label>
               <ThemeSelect
@@ -730,19 +650,18 @@
                 onchange={selectTheme}
               />
             </div>
-            <p class="mt-3 text-xs text-muted-foreground">
+            <p class="mt-2 text-xs text-muted-foreground">
               {THEMES[getTheme()]?.description || ''}
             </p>
-            <p class="mt-3 mb-2 text-[0.6875rem] text-muted-foreground">
-              Automatic light and dark pair, applied when Theme is Automatic (follows your OS
-              preference). Changing either one switches Theme to Automatic; picking a theme above
-              updates both to its family counterparts.
+            <h4 class="mt-3 border-t border-border pt-3 text-xs font-medium text-foreground">
+              Automatic pair
+            </h4>
+            <p class="mt-1 mb-2.5 text-xs text-muted-foreground">
+              Used when Theme is Automatic. Changing either one switches Theme to Automatic; picking
+              a theme above updates both to match its family.
             </p>
             <div class="flex items-center gap-4">
-              <label
-                for="lightThemeSelect"
-                class="min-w-[3.75rem] text-[0.6875rem] text-muted-foreground"
-              >
+              <label for="lightThemeSelect" class="min-w-[3.75rem] text-xs text-muted-foreground">
                 Light
               </label>
               <ThemeSelect
@@ -755,10 +674,7 @@
               />
             </div>
             <div class="mt-2 flex items-center gap-4">
-              <label
-                for="darkThemeSelect"
-                class="min-w-[3.75rem] text-[0.6875rem] text-muted-foreground"
-              >
+              <label for="darkThemeSelect" class="min-w-[3.75rem] text-xs text-muted-foreground">
                 Dark
               </label>
               <ThemeSelect
@@ -774,25 +690,18 @@
 
           <!-- Interface Section -->
           <div class="border border-border p-3">
-            <h3
-              class="mb-1.5 text-[0.625rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground"
-            >
-              Interface
-            </h3>
-            <p class="mb-2.5 text-[0.6875rem] text-muted-foreground">
+            <h3 class="mb-1 text-xs font-semibold text-foreground">Interface</h3>
+            <p class="mb-2.5 text-xs text-muted-foreground">
               Scale the whole interface up or down.
             </p>
             <div class="flex items-center gap-4">
-              <span
-                class="flex min-w-[3.75rem] items-center gap-1.5 text-[0.6875rem] text-muted-foreground"
-              >
-                <Monitor size={12} />
+              <span class="flex min-w-[3.75rem] items-center gap-1.5 text-xs text-muted-foreground">
                 Zoom
               </span>
               <div class="flex items-center gap-1">
                 <button
                   type="button"
-                  class="flex h-6 w-6 cursor-pointer items-center justify-center border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+                  class="flex h-7 w-7 cursor-pointer items-center justify-center border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
                   onclick={zoomOut}
                   disabled={zoomValue <= ZOOM_MIN}
                   title="Zoom out"
@@ -808,7 +717,7 @@
                 </span>
                 <button
                   type="button"
-                  class="flex h-6 w-6 cursor-pointer items-center justify-center border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+                  class="flex h-7 w-7 cursor-pointer items-center justify-center border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
                   onclick={zoomIn}
                   disabled={zoomValue >= ZOOM_MAX}
                   title="Zoom in"
@@ -818,7 +727,7 @@
                 </button>
                 <button
                   type="button"
-                  class="ml-1 h-6 cursor-pointer border border-border px-2 text-[0.625rem] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+                  class="ml-1 h-7 cursor-pointer border border-border px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
                   onclick={resetZoom}
                   disabled={zoomPct === 100}
                   title="Reset zoom to 100%"
@@ -827,7 +736,7 @@
                 </button>
               </div>
             </div>
-            <p class="mt-2 text-[0.625rem] leading-4 text-muted-foreground">
+            <p class="mt-2 text-[0.6875rem] leading-4 text-muted-foreground">
               Shortcuts: {modifierLabel} + / {modifierLabel} − · {modifierLabel} + wheel ·
               {modifierLabel} 0 resets.
             </p>
@@ -836,7 +745,7 @@
       {:else if activeTab === 'connection'}
         <!-- Connection Settings Tab -->
         <div class="space-y-3">
-          <p class="text-[0.6875rem] text-muted-foreground">
+          <p class="text-xs text-muted-foreground">
             Route tracker traffic through a proxy instead of a full VPN. Changes apply to new and
             running instances.
           </p>
@@ -845,20 +754,22 @@
             <input
               type="checkbox"
               bind:checked={proxyForm.enabled}
-              class="h-3.5 w-3.5 cursor-pointer accent-foreground"
+              class="h-3.5 w-3.5 cursor-pointer"
             />
             Use a proxy for tracker traffic
           </label>
 
-          <fieldset class="border border-border p-3" disabled={!proxyForm.enabled}>
-            <legend
-              class="px-1 text-[0.625rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground"
-            >
-              Proxy Server
-            </legend>
+          <fieldset
+            class="border border-border p-3 transition-opacity disabled:opacity-60"
+            aria-labelledby="proxy-server-title"
+            disabled={!proxyForm.enabled}
+          >
+            <h3 id="proxy-server-title" class="mb-2.5 text-xs font-semibold text-foreground">
+              Proxy server
+            </h3>
 
             <div class="flex flex-wrap items-center gap-2">
-              <label for="proxyType" class="text-[0.6875rem] text-muted-foreground">Type</label>
+              <label for="proxyType" class="text-xs text-muted-foreground">Type</label>
               <Select
                 id="proxyType"
                 class="w-28"
@@ -868,24 +779,22 @@
                 onchange={handleProxyTypeChange}
               />
 
-              <label for="proxyHost" class="ml-1 text-[0.6875rem] text-muted-foreground">
-                Host
-              </label>
+              <label for="proxyHost" class="ml-1 text-xs text-muted-foreground"> Host </label>
               <input
                 id="proxyHost"
                 type="text"
                 bind:value={proxyForm.host}
                 placeholder="127.0.0.1"
-                class="h-8 min-w-[8rem] flex-1 border border-input bg-background px-2.5 text-xs text-foreground focus:border-ring focus:outline-none"
+                class="h-8 min-w-[8rem] flex-1 border border-input bg-background px-2.5 text-xs text-foreground"
               />
 
-              <label for="proxyPort" class="text-[0.6875rem] text-muted-foreground">Port</label>
+              <label for="proxyPort" class="text-xs text-muted-foreground">Port</label>
               <input
                 id="proxyPort"
                 type="text"
                 inputmode="numeric"
                 bind:value={proxyForm.port}
-                class="h-8 w-20 border border-input bg-background px-2.5 text-xs text-foreground focus:border-ring focus:outline-none"
+                class="h-8 w-20 border border-input bg-background px-2.5 text-xs text-foreground"
               />
             </div>
 
@@ -898,28 +807,30 @@
                 type="checkbox"
                 bind:checked={proxyForm.resolveHostnameViaProxy}
                 disabled={!socksLookupAvailable}
-                class="h-3.5 w-3.5 accent-foreground"
+                class="h-3.5 w-3.5"
               />
               Perform hostname lookup via proxy
             </label>
 
-            <fieldset class="mt-3 border border-border p-3">
-              <legend class="px-1">
-                <label
-                  class="flex cursor-pointer items-center gap-2 text-[0.625rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground"
-                >
+            <div
+              role="group"
+              aria-label="Proxy authentication"
+              class="mt-3 border-t border-border pt-3"
+            >
+              <div class="mb-2.5">
+                <label class="flex cursor-pointer items-center gap-2 text-xs text-foreground">
                   <input
                     type="checkbox"
                     bind:checked={proxyForm.authentication}
-                    class="h-3.5 w-3.5 cursor-pointer accent-foreground"
+                    class="h-3.5 w-3.5 cursor-pointer"
                   />
                   Authentication
                 </label>
-              </legend>
+              </div>
 
               <div class="space-y-1.5">
                 <div class="flex items-center gap-2">
-                  <label for="proxyUsername" class="w-20 text-[0.6875rem] text-muted-foreground">
+                  <label for="proxyUsername" class="w-20 text-xs text-muted-foreground">
                     Username
                   </label>
                   <input
@@ -927,11 +838,11 @@
                     type="text"
                     bind:value={proxyForm.username}
                     disabled={!proxyForm.authentication}
-                    class="h-8 flex-1 border border-input bg-background px-2.5 text-xs text-foreground focus:border-ring focus:outline-none disabled:opacity-50"
+                    class="h-8 flex-1 border border-input bg-background px-2.5 text-xs text-foreground disabled:opacity-50"
                   />
                 </div>
                 <div class="flex items-center gap-2">
-                  <label for="proxyPassword" class="w-20 text-[0.6875rem] text-muted-foreground">
+                  <label for="proxyPassword" class="w-20 text-xs text-muted-foreground">
                     Password
                   </label>
                   <input
@@ -939,15 +850,15 @@
                     type="password"
                     bind:value={proxyForm.password}
                     disabled={!proxyForm.authentication}
-                    class="h-8 flex-1 border border-input bg-background px-2.5 text-xs text-foreground focus:border-ring focus:outline-none disabled:opacity-50"
+                    class="h-8 flex-1 border border-input bg-background px-2.5 text-xs text-foreground disabled:opacity-50"
                   />
                 </div>
               </div>
 
-              <p class="mt-2 text-[0.625rem] text-muted-foreground">
+              <p class="mt-2 text-[0.6875rem] text-muted-foreground">
                 Note: the password is saved unencrypted.
               </p>
-            </fieldset>
+            </div>
           </fieldset>
 
           <div class="flex items-center gap-2">
@@ -966,9 +877,9 @@
           </div>
 
           {#if proxyError}
-            <p class="text-xs text-stat-leecher">{proxyError}</p>
+            <p role="alert" class="text-xs text-stat-leecher">{proxyError}</p>
           {:else if proxyMessage}
-            <p class="text-xs text-stat-upload">{proxyMessage}</p>
+            <p role="status" class="text-xs text-stat-upload">{proxyMessage}</p>
           {/if}
 
           <p class="text-xs text-muted-foreground">
@@ -1010,27 +921,63 @@
   <BaseModal
     open={true}
     titleId="apply-preset"
+    panelClass="max-h-[85vh] flex flex-col"
     onClose={() => (pendingPreset = null)}
     closeOnEscape={!saving}
     closeOnBackdrop={!saving}
   >
-    <div class="space-y-4 p-4 text-xs" inert={saving}>
-      <h3 id="apply-preset" class="font-semibold">Apply {pendingPreset.name}</h3>
-      <p>This instance already has a workflow.</p>
-      {#each [['preset', 'Use preset workflow', pendingPreset.settings.workflow], ['keep', 'Keep current workflow', activeFlow(instance)], ['none', 'Disable automation', null]] as option (option[0])}
-        <label class="block cursor-pointer">
-          <input type="radio" name="automation" bind:group={choice} value={option[0]} />
-          {option[1]}
-          {#if option[2]}<span class="ml-5 block text-muted-foreground">{describe(option[2])}</span>
-          {:else if option[0] === 'preset'}<span class="ml-5 block text-muted-foreground">
-              No automation
-            </span>{/if}
-        </label>
-      {/each}
-      {#if presetError}<p role="alert">{presetError}</p>{/if}
-      <div class="flex justify-end gap-2">
-        <Button size="sm" variant="outline" onclick={() => (pendingPreset = null)}>Cancel</Button>
-        <Button size="sm" onclick={() => commitPreset(pendingPreset)}>Apply</Button>
+    <div class="flex min-h-0 flex-1 flex-col" inert={saving}>
+      <div class="flex flex-shrink-0 items-center justify-between border-b border-border px-3 py-2">
+        <h2 id="apply-preset" class="min-w-0 truncate text-sm font-semibold text-foreground">
+          Apply {pendingPreset.name}
+        </h2>
+        <button
+          type="button"
+          onclick={() => (pendingPreset = null)}
+          class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          aria-label="Close dialog"
+        >
+          <X size={14} aria-hidden="true" />
+        </button>
+      </div>
+      <fieldset class="min-h-0 flex-1 overflow-y-auto p-3 text-xs">
+        <legend class="sr-only">Automation</legend>
+        <p class="mb-2 text-muted-foreground">
+          This instance already has a workflow. Choose which automation to use.
+        </p>
+        {#each [['preset', 'Use preset workflow', pendingPreset.settings.workflow], ['keep', 'Keep current workflow', activeFlow(instance)], ['none', 'Disable automation', null]] as option (option[0])}
+          <label
+            class="flex cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 transition-colors {choice ===
+            option[0]
+              ? 'bg-selected'
+              : 'hover:bg-muted'}"
+          >
+            <input
+              type="radio"
+              name="automation"
+              class="mt-0.5 shrink-0 accent-primary"
+              bind:group={choice}
+              value={option[0]}
+            />
+            <span class="min-w-0">
+              <span class="block font-medium text-foreground">{option[1]}</span>
+              {#if option[2]}
+                <span class="block text-muted-foreground">{describe(option[2])}</span>
+              {:else if option[0] === 'preset'}
+                <span class="block text-muted-foreground">No automation</span>
+              {/if}
+            </span>
+          </label>
+        {/each}
+        {#if presetError}<p role="alert" class="mt-2 text-destructive">{presetError}</p>{/if}
+      </fieldset>
+      <div
+        class="flex flex-shrink-0 items-center justify-end gap-2 border-t border-border px-3 py-2"
+      >
+        <Button size="sm" variant="secondary" onclick={() => (pendingPreset = null)}>Cancel</Button>
+        <Button size="sm" onclick={() => commitPreset(pendingPreset)}>
+          {saving ? 'Applying…' : 'Apply'}
+        </Button>
       </div>
     </div>
   </BaseModal>

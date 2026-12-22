@@ -34,9 +34,9 @@
 
 <Card class="flex flex-1 flex-col text-xs {bulk ? 'border-0 shadow-none' : ''}">
   {#if !bulk}
-    <div class="flex h-8 items-center gap-2 border-b px-2.5 text-muted-foreground">
+    <div class="flex h-8 items-center gap-2 border-b border-border px-2.5 text-muted-foreground">
       <Workflow size={13} aria-hidden="true" />
-      <h2 class="flex-1 text-[0.625rem] font-semibold uppercase tracking-[0.16em]">Automation</h2>
+      <h2 class="flex-1 text-xs font-semibold text-foreground">Automation</h2>
       <button title="Manage workflows" aria-label="Manage workflows" onclick={manage}>
         <Settings2 size={15} />
       </button>
@@ -85,7 +85,10 @@
     {@const goal = instance.stopAtRatioEnabled
       ? (instance.effectiveStopAtRatio ?? instance.stopAtRatio)
       : null}
-    <div class="relative h-[clamp(16rem,45svh,32rem)] bg-[#15171d]" inert={busy}>
+    <div
+      class="relative h-[clamp(16rem,45svh,32rem)] border-t border-border bg-background"
+      inert={busy}
+    >
       {#await import('./Diagram.svelte') then module}
         {#key JSON.stringify([flow, goal])}
           <module.default {flow} {goal} {apply} />
@@ -107,7 +110,7 @@
     border-radius: 4px;
   }
   button:hover {
-    background: var(--muted);
-    color: var(--foreground);
+    background: var(--color-muted);
+    color: var(--color-foreground);
   }
 </style>

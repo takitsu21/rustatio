@@ -5,6 +5,7 @@
   import ClientSelect from '../config/ClientSelect.svelte';
   import VersionSelect from '../config/VersionSelect.svelte';
   const id = $props.id();
+  const labelClass = 'mb-1 flex h-4 items-center text-[0.6875rem] text-muted-foreground';
 
   let {
     class: className = '',
@@ -20,13 +21,10 @@
     scrapeInterval = $bindable(60),
     showVersion = true,
     portDisabled = false,
-    portInputClass = '',
     uploadLabel = 'Upload',
     downloadLabel = 'Download',
-    refreshLabel = 'Refresh Interval',
-    scrapeLabel = 'Scrape Interval',
-    labelClass = 'mb-1.5 block text-xs text-muted-foreground',
-    inputClass = '',
+    refreshLabel = 'Refresh interval',
+    scrapeLabel = 'Scrape interval',
     inputStep = '0.1',
     showUnit = false,
     unit = 'KB/s',
@@ -49,7 +47,7 @@
 {#if mode === 'client'}
   <div class={cn('grid gap-3 md:grid-cols-3', className)}>
     <div>
-      <Label for="{id}-type" class="mb-1.5 block text-xs text-muted-foreground">Type</Label>
+      <Label for="{id}-type" class={labelClass}>Type</Label>
       <ClientSelect
         id="{id}-type"
         {clients}
@@ -60,7 +58,7 @@
 
     {#if showVersion}
       <div>
-        <Label for="{id}-version" class="mb-1.5 block text-xs text-muted-foreground">Version</Label>
+        <Label for="{id}-version" class={labelClass}>Version</Label>
         <VersionSelect
           id="{id}-version"
           {versions}
@@ -72,8 +70,8 @@
     {/if}
 
     <div>
-      <div class="mb-1.5 flex items-center justify-between gap-2">
-        <Label for="{id}-port" class="text-xs text-muted-foreground">Port</Label>
+      <div class="mb-1 flex h-4 items-center justify-between gap-2">
+        <Label for="{id}-port" class="text-[0.6875rem] text-muted-foreground">Port</Label>
         {@render portHeaderExtra?.()}
       </div>
       <Input
@@ -83,7 +81,6 @@
         disabled={portDisabled}
         min="1024"
         max="65535"
-        class={portInputClass}
         oninput={onPortInput}
       />
       {@render portFooter?.()}
@@ -101,10 +98,9 @@
             bind:value={uploadRate}
             min="0"
             step={inputStep}
-            class={inputClass}
             oninput={onUploadInput}
           />
-          <span class="text-sm text-muted-foreground">{unit}</span>
+          <span class="text-[0.6875rem] text-muted-foreground">{unit}</span>
         </div>
       {:else}
         <Input
@@ -113,7 +109,6 @@
           bind:value={uploadRate}
           min="0"
           step={inputStep}
-          class={inputClass}
           oninput={onUploadInput}
         />
       {/if}
@@ -129,10 +124,9 @@
             bind:value={downloadRate}
             min="0"
             step={inputStep}
-            class={inputClass}
             oninput={onDownloadInput}
           />
-          <span class="text-sm text-muted-foreground">{unit}</span>
+          <span class="text-[0.6875rem] text-muted-foreground">{unit}</span>
         </div>
       {:else}
         <Input
@@ -141,7 +135,6 @@
           bind:value={downloadRate}
           min="0"
           step={inputStep}
-          class={inputClass}
           oninput={onDownloadInput}
         />
       {/if}
@@ -160,11 +153,10 @@
             min="1"
             max="300"
             step="1"
-            class={inputClass}
             oninput={onRefreshInput}
             onblur={onRefreshBlur}
           />
-          <span class="text-sm text-muted-foreground">{timeUnit}</span>
+          <span class="text-[0.6875rem] text-muted-foreground">{timeUnit}</span>
         </div>
       {:else}
         <Input
@@ -174,7 +166,6 @@
           min="1"
           max="300"
           step="1"
-          class={inputClass}
           oninput={onRefreshInput}
           onblur={onRefreshBlur}
         />
@@ -192,11 +183,10 @@
             min="10"
             max="3600"
             step="1"
-            class={inputClass}
             oninput={onScrapeInput}
             onblur={onScrapeBlur}
           />
-          <span class="text-sm text-muted-foreground">{timeUnit}</span>
+          <span class="text-[0.6875rem] text-muted-foreground">{timeUnit}</span>
         </div>
       {:else}
         <Input
@@ -206,7 +196,6 @@
           min="10"
           max="3600"
           step="1"
-          class={inputClass}
           oninput={onScrapeInput}
           onblur={onScrapeBlur}
         />

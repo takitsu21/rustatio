@@ -4,7 +4,7 @@ export const GRID_STATE_FILTER_OPTIONS = [
   { value: 'running', label: 'Running', icon: 'circle', tone: 'text-stat-upload' },
   { value: 'stopping', label: 'Stopping', icon: 'loader', tone: 'text-stat-danger', spin: true },
   { value: 'paused', label: 'Paused', icon: 'pause', tone: 'text-stat-ratio' },
-  { value: 'idle', label: 'Idle', icon: 'moon', tone: 'text-violet-500' },
+  { value: 'idle', label: 'Idle', icon: 'moon', tone: 'text-[light-dark(#6d3bd1,#b39dfa)]' },
   { value: 'stopped', label: 'Stopped', icon: 'square', tone: 'text-muted-foreground' },
 ];
 

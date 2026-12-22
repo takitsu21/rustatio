@@ -13,15 +13,15 @@
     <button
       bind:this={header}
       type="button"
-      class="group grid min-w-0 flex-1 cursor-pointer grid-cols-[auto_1fr] items-center gap-x-2 px-3 py-3 text-left hover:bg-muted focus-visible:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground sm:grid-cols-[auto_12rem_1fr]"
+      class="group grid min-w-0 flex-1 cursor-pointer grid-cols-[auto_1fr] items-center gap-x-2 px-3 py-2.5 text-left hover:bg-muted focus-visible:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground sm:grid-cols-[auto_12rem_1fr]"
       class:bg-background={expanded}
       aria-expanded={expanded}
       aria-controls={id}
       aria-describedby={error ? `${id}-error` : undefined}
       onclick={() => (expanded = !expanded)}
     >
-      <Chevron size={16} aria-hidden="true" />
-      <span class="text-sm font-medium">{label}</span>
+      <Chevron size={14} aria-hidden="true" />
+      <span class="text-xs font-medium">{label}</span>
       <span
         class="col-start-2 min-w-0 wrap-anywhere text-xs tabular-nums sm:col-start-3 group-hover:text-foreground group-focus-visible:text-foreground {section.apply
           ? 'text-primary'
@@ -45,13 +45,13 @@
     {/if}
   </div>
   {#if error}
-    <p id="{id}-error" role="alert" class="px-4 py-2 text-xs text-destructive sm:pl-9">{error}</p>
+    <p id="{id}-error" role="alert" class="px-3 py-2 text-xs text-destructive sm:pl-8">{error}</p>
   {/if}
   {@render notice?.()}
   <div {id} hidden={!expanded} class="sm:pl-5">
     {#if expanded}
       {#if section.mixed}
-        <p class="px-4 pt-3 text-xs text-muted-foreground">
+        <p class="px-3 pt-3 text-xs text-muted-foreground">
           Current values vary across the selection.
         </p>
       {/if}
@@ -59,7 +59,7 @@
       {#if section.mixed && useValues && !section.apply}
         <button
           type="button"
-          class="mx-4 mb-3 cursor-pointer border border-border px-2 py-1 text-xs text-foreground hover:bg-muted focus-visible:outline-ring"
+          class="mx-3 mb-3 cursor-pointer border border-border px-2 py-1 text-xs text-foreground hover:bg-muted focus-visible:outline-ring"
           onclick={() => {
             header.focus();
             useValues();

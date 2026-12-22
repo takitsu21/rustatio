@@ -254,18 +254,14 @@
 <Card>
   <div class="flex h-8 items-center gap-2 border-b border-border px-2.5">
     <Settings size={13} class="text-muted-foreground" />
-    <span
-      class="flex-1 text-[0.625rem] font-semibold uppercase tracking-[0.16em] text-muted-foreground"
-    >
-      Configuration
-    </span>
+    <span class="flex-1 text-xs font-semibold text-foreground"> Configuration </span>
   </div>
 
-  <div class="space-y-3 p-2.5">
+  <div class="divide-y divide-border px-2.5 [&>*]:py-3">
     <!-- Client Settings -->
-    <div>
+    <div class="@container">
       <div
-        class="mb-2 flex items-center gap-2 text-[0.625rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground"
+        class="mb-2 flex items-center gap-2 text-[0.6875rem] font-semibold text-muted-foreground"
       >
         <ClientIcon clientId={selectedClient} size={14} />
         <span>Client</span>
@@ -281,98 +277,96 @@
         </button>
       </div>
       {#if refreshError}
-        <p class="mb-2 text-[0.6875rem] text-amber-400" role="alert">{refreshError}</p>
+        <p class="mb-2 text-xs text-stat-ratio" role="alert">{refreshError}</p>
       {/if}
-      <div class="border border-border bg-background p-2.5">
-        <div class="grid grid-cols-3 gap-3">
-          <div>
-            <Label
-              for="client"
-              class="mb-1 block text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-            >
-              Type
-            </Label>
-            <ClientSelect
-              {clients}
-              bind:value={selectedClient}
-              disabled={isRunning}
-              onchange={() => updateValue('selectedClient', selectedClient)}
-            />
-          </div>
-          <div>
-            <Label
-              for="clientVersion"
-              class="mb-1 block text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-            >
-              Version
-            </Label>
-            <VersionSelect
-              versions={clientVersions[selectedClient] || []}
-              bind:value={selectedClientVersion}
-              disabled={isRunning}
-              onchange={() => updateValue('selectedClientVersion', selectedClientVersion)}
-            />
-            {#if versionOutdated}
-              <div class="mt-1 flex items-center justify-between gap-2 text-[0.6875rem]">
-                <span class="text-muted-foreground">Latest: {latestVersion}</span>
-                {#if isRunning}
-                  <span class="text-muted-foreground">Stop to update</span>
-                {:else}
-                  <button
-                    type="button"
-                    class="font-medium text-primary hover:underline"
-                    onclick={useLatestVersion}
-                  >
-                    Use latest
-                  </button>
-                {/if}
-              </div>
-            {/if}
-          </div>
-          <div>
-            <div class="mb-1.5 flex items-center justify-between gap-2">
-              <Label for="port" class="text-xs text-muted-foreground">Port</Label>
-              {#if vpnPortSyncVisible}
-                <VpnPortSyncToggle
-                  id="vpn-port-sync"
-                  checked={vpnPortSync}
-                  disabled={vpnFlags.disableToggle}
-                  onchange={handleVpnPortSyncChange}
-                  withLock
-                  help="Use Gluetun's current forwarded port when available."
-                />
+      <div class="grid grid-cols-2 gap-3 @lg:grid-cols-3">
+        <div>
+          <Label
+            for="client"
+            class="mb-1 flex h-4 items-center text-[0.6875rem] text-muted-foreground"
+          >
+            Type
+          </Label>
+          <ClientSelect
+            {clients}
+            bind:value={selectedClient}
+            disabled={isRunning}
+            onchange={() => updateValue('selectedClient', selectedClient)}
+          />
+        </div>
+        <div>
+          <Label
+            for="clientVersion"
+            class="mb-1 flex h-4 items-center text-[0.6875rem] text-muted-foreground"
+          >
+            Version
+          </Label>
+          <VersionSelect
+            versions={clientVersions[selectedClient] || []}
+            bind:value={selectedClientVersion}
+            disabled={isRunning}
+            onchange={() => updateValue('selectedClientVersion', selectedClientVersion)}
+          />
+          {#if versionOutdated}
+            <div class="mt-1 flex items-center justify-between gap-2 text-xs">
+              <span class="text-muted-foreground">Latest: {latestVersion}</span>
+              {#if isRunning}
+                <span class="text-muted-foreground">Stop to update</span>
+              {:else}
+                <button
+                  type="button"
+                  class="font-medium text-primary hover:underline"
+                  onclick={useLatestVersion}
+                >
+                  Use latest
+                </button>
               {/if}
             </div>
-            <Input
-              id="port"
-              type="number"
-              bind:value={localPort}
-              disabled={isRunning || vpnFlags.useSyncedPort}
-              min="1024"
-              max="65535"
-              class={cn(
-                'h-8 tabular-nums transition-colors',
-                vpnFlags.useSyncedPort &&
-                  'border-stat-upload/50 bg-stat-upload/10 text-stat-upload placeholder:text-stat-upload/60',
-                vpnFlags.useSyncedPort &&
-                  currentForwardedPort &&
-                  'ring-1 ring-stat-upload/30 focus-visible:ring-stat-upload'
-              )}
-              onfocus={handleFocus}
-              onblur={handlePortBlur}
-              oninput={handlePortInput}
-            />
-            <VpnPortSyncMessages
-              variant="config"
-              visible={vpnPortSyncVisible}
-              configured={networkStatusConfigured}
-              enabled={vpnPortSyncEnabled}
-              unavailable={vpnFlags.unavailable}
-              synced={vpnFlags.useSyncedPort}
-              checked={vpnPortSync}
-              forwarded={currentForwardedPort}
-            />
+          {/if}
+        </div>
+        <div class="col-span-2 @lg:col-span-1">
+          <div class="mb-1 flex h-4 items-center justify-between gap-2">
+            <Label for="port" class="text-[0.6875rem] text-muted-foreground">Port</Label>
+            {#if vpnPortSyncVisible}
+              <VpnPortSyncToggle
+                id="vpn-port-sync"
+                checked={vpnPortSync}
+                disabled={vpnFlags.disableToggle}
+                onchange={handleVpnPortSyncChange}
+                withLock
+                help="Use Gluetun's current forwarded port when available."
+              />
+            {/if}
           </div>
+          <Input
+            id="port"
+            type="number"
+            bind:value={localPort}
+            disabled={isRunning || vpnFlags.useSyncedPort}
+            min="1024"
+            max="65535"
+            class={cn(
+              'h-8 tabular-nums transition-colors',
+              vpnFlags.useSyncedPort &&
+                'border-stat-upload/50 bg-stat-upload/10 text-stat-upload placeholder:text-stat-upload/60',
+              vpnFlags.useSyncedPort &&
+                currentForwardedPort &&
+                'ring-1 ring-stat-upload/30 focus-visible:ring-stat-upload'
+            )}
+            onfocus={handleFocus}
+            onblur={handlePortBlur}
+            oninput={handlePortInput}
+          />
+          <VpnPortSyncMessages
+            variant="config"
+            visible={vpnPortSyncVisible}
+            configured={networkStatusConfigured}
+            enabled={vpnPortSyncEnabled}
+            unavailable={vpnFlags.unavailable}
+            synced={vpnFlags.useSyncedPort}
+            checked={vpnPortSync}
+            forwarded={currentForwardedPort}
+          />
         </div>
       </div>
     </div>
@@ -380,58 +374,56 @@
     <!-- Transfer Rates -->
     <div>
       <div
-        class="mb-2 flex items-center gap-2 text-[0.625rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground"
+        class="mb-2 flex items-center gap-2 text-[0.6875rem] font-semibold text-muted-foreground"
       >
         <ArrowUpDown size={14} />
         <span>Transfer rates</span>
       </div>
-      <div class="overflow-hidden border border-border bg-background">
-        <div class="grid grid-cols-2">
-          <div class="p-3 border-r border-border">
-            <div class="flex items-center gap-2 mb-2">
-              <Upload size={14} class="text-stat-upload" />
-              <span class="text-xs text-muted-foreground">Upload</span>
-            </div>
-            <div class="flex items-center gap-2">
-              <Input
-                id="upload"
-                type="number"
-                bind:value={uploadRate}
-                disabled={isRunning}
-                min="0"
-                step="0.1"
-                class="flex-1 h-8 text-center tabular-nums"
-                onfocus={handleFocus}
-                onblur={handleBlur}
-                oninput={() => updateValue('uploadRate', uploadRate)}
-              />
-              <span class="text-[0.625rem] text-muted-foreground">KB/s</span>
-            </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <div class="flex items-center gap-2 mb-2">
+            <Upload size={14} class="text-stat-upload" />
+            <span class="text-xs text-muted-foreground">Upload</span>
           </div>
-          <div class="p-3">
-            <div class="flex items-center gap-2 mb-2">
-              <Download size={14} class="text-stat-download" />
-              <span class="text-xs text-muted-foreground">Download</span>
-            </div>
-            <div class="flex items-center gap-2">
-              <Input
-                id="download"
-                type="number"
-                bind:value={downloadRate}
-                disabled={isRunning}
-                min="0"
-                step="0.1"
-                class="flex-1 h-8 text-center tabular-nums"
-                onfocus={handleFocus}
-                onblur={handleBlur}
-                oninput={() => updateValue('downloadRate', downloadRate)}
-              />
-              <span class="text-[0.625rem] text-muted-foreground">KB/s</span>
-            </div>
-            {#if downloadRate > 0 && localCompletionPercent >= 100}
-              <p class="text-[0.625rem] text-orange-500 mt-1">No effect at 100% completion</p>
-            {/if}
+          <div class="flex items-center gap-2">
+            <Input
+              id="upload"
+              type="number"
+              bind:value={uploadRate}
+              disabled={isRunning}
+              min="0"
+              step="0.1"
+              class="flex-1 h-8 text-center tabular-nums"
+              onfocus={handleFocus}
+              onblur={handleBlur}
+              oninput={() => updateValue('uploadRate', uploadRate)}
+            />
+            <span class="text-[0.6875rem] text-muted-foreground">KB/s</span>
           </div>
+        </div>
+        <div>
+          <div class="flex items-center gap-2 mb-2">
+            <Download size={14} class="text-stat-download" />
+            <span class="text-xs text-muted-foreground">Download</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <Input
+              id="download"
+              type="number"
+              bind:value={downloadRate}
+              disabled={isRunning}
+              min="0"
+              step="0.1"
+              class="flex-1 h-8 text-center tabular-nums"
+              onfocus={handleFocus}
+              onblur={handleBlur}
+              oninput={() => updateValue('downloadRate', downloadRate)}
+            />
+            <span class="text-[0.6875rem] text-muted-foreground">KB/s</span>
+          </div>
+          {#if downloadRate > 0 && localCompletionPercent >= 100}
+            <p class="text-[0.6875rem] text-stat-ratio mt-1">No effect at 100% completion</p>
+          {/if}
         </div>
       </div>
     </div>
@@ -439,59 +431,50 @@
     <!-- Initial State -->
     <div>
       <div
-        class="mb-2 flex items-center gap-2 text-[0.625rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground"
+        class="mb-2 flex items-center gap-2 text-[0.6875rem] font-semibold text-muted-foreground"
       >
         <Clock size={14} />
         <span>Initial state</span>
       </div>
-      <div class="border border-border bg-background p-2.5">
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <Label
-              for="completion"
-              class="mb-1 block text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-            >
-              Completion
-            </Label>
-            <div class="flex items-center gap-2">
-              <Input
-                id="completion"
-                type="number"
-                bind:value={localCompletionPercent}
-                disabled={isRunning}
-                min="0"
-                max="100"
-                class="flex-1 h-8 text-center tabular-nums"
-                onfocus={handleFocus}
-                onblur={handleCompletionPercentBlur}
-                oninput={handleCompletionPercentInput}
-              />
-              <span class="text-[0.625rem] text-muted-foreground">%</span>
-            </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <Label for="completion" class="mb-1 block text-[0.6875rem] text-muted-foreground">
+            Completion
+          </Label>
+          <div class="flex items-center gap-2">
+            <Input
+              id="completion"
+              type="number"
+              bind:value={localCompletionPercent}
+              disabled={isRunning}
+              min="0"
+              max="100"
+              class="flex-1 h-8 text-center tabular-nums"
+              onfocus={handleFocus}
+              onblur={handleCompletionPercentBlur}
+              oninput={handleCompletionPercentInput}
+            />
+            <span class="text-[0.6875rem] text-muted-foreground">%</span>
           </div>
-          <div>
-            <Label
-              for="initialUp"
-              class="mb-1 block text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-            >
-              Already uploaded
-            </Label>
-            <div class="flex items-center gap-2">
-              <Input
-                id="initialUp"
-                type="number"
-                bind:value={localInitialUploaded}
-                disabled={isRunning}
-                min="0"
-                step="1"
-                class="flex-1 h-8 text-center tabular-nums"
-                onfocus={handleFocus}
-                onblur={handleBlur}
-                oninput={() =>
-                  updateValue('initialUploaded', Math.round(localInitialUploaded || 0))}
-              />
-              <span class="text-[0.625rem] text-muted-foreground">MB</span>
-            </div>
+        </div>
+        <div>
+          <Label for="initialUp" class="mb-1 block text-[0.6875rem] text-muted-foreground">
+            Already uploaded
+          </Label>
+          <div class="flex items-center gap-2">
+            <Input
+              id="initialUp"
+              type="number"
+              bind:value={localInitialUploaded}
+              disabled={isRunning}
+              min="0"
+              step="1"
+              class="flex-1 h-8 text-center tabular-nums"
+              onfocus={handleFocus}
+              onblur={handleBlur}
+              oninput={() => updateValue('initialUploaded', Math.round(localInitialUploaded || 0))}
+            />
+            <span class="text-[0.6875rem] text-muted-foreground">MB</span>
           </div>
         </div>
       </div>
@@ -500,110 +483,109 @@
     <!-- Timing -->
     <div>
       <div
-        class="mb-2 flex items-center gap-2 text-[0.625rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground"
+        class="mb-2 flex items-center gap-2 text-[0.6875rem] font-semibold text-muted-foreground"
       >
         <Timer size={14} />
         <span>Timing</span>
       </div>
-      <div class="border border-border bg-background p-2.5">
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <Label
-              for="updateInterval"
-              class="mb-1 block text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-            >
-              Refresh interval
-            </Label>
-            <div class="flex items-center gap-2">
-              <Input
-                id="updateInterval"
-                type="number"
-                bind:value={updateIntervalSeconds}
-                disabled={isRunning}
-                min="1"
-                max="300"
-                step="1"
-                class="flex-1 h-8 text-center tabular-nums"
-                onfocus={handleFocus}
-                onblur={handleBlur}
-                oninput={() => updateValue('updateIntervalSeconds', updateIntervalSeconds)}
-              />
-              <span class="text-[0.625rem] text-muted-foreground">sec</span>
-            </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <Label for="updateInterval" class="mb-1 block text-[0.6875rem] text-muted-foreground">
+            Refresh interval
+          </Label>
+          <div class="flex items-center gap-2">
+            <Input
+              id="updateInterval"
+              type="number"
+              bind:value={updateIntervalSeconds}
+              disabled={isRunning}
+              min="1"
+              max="300"
+              step="1"
+              class="flex-1 h-8 text-center tabular-nums"
+              onfocus={handleFocus}
+              onblur={handleBlur}
+              oninput={() => updateValue('updateIntervalSeconds', updateIntervalSeconds)}
+            />
+            <span class="text-[0.6875rem] text-muted-foreground">sec</span>
           </div>
-          <div>
-            <Label
-              for="scrapeInterval"
-              class="mb-1 block text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-            >
-              Scrape interval
-            </Label>
-            <div class="flex items-center gap-2">
-              <Input
-                id="scrapeInterval"
-                type="number"
-                bind:value={localScrapeInterval}
-                disabled={isRunning}
-                min="10"
-                max="3600"
-                step="1"
-                class="flex-1 h-8 text-center tabular-nums"
-                onfocus={handleFocus}
-                onblur={handleScrapeIntervalBlur}
-                oninput={handleScrapeIntervalInput}
-              />
-              <span class="text-[0.625rem] text-muted-foreground">sec</span>
-            </div>
+        </div>
+        <div>
+          <Label for="scrapeInterval" class="mb-1 block text-[0.6875rem] text-muted-foreground">
+            Scrape interval
+          </Label>
+          <div class="flex items-center gap-2">
+            <Input
+              id="scrapeInterval"
+              type="number"
+              bind:value={localScrapeInterval}
+              disabled={isRunning}
+              min="10"
+              max="3600"
+              step="1"
+              class="flex-1 h-8 text-center tabular-nums"
+              onfocus={handleFocus}
+              onblur={handleScrapeIntervalBlur}
+              oninput={handleScrapeIntervalInput}
+            />
+            <span class="text-[0.6875rem] text-muted-foreground">sec</span>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- Randomization -->
-    <div>
-      <RandomizationSettings
-        bind:enabled={randomizeRates}
-        bind:rangePercent={randomRangePercent}
-        {uploadRate}
-        {downloadRate}
-        disabled={isRunning}
-        onchange={updates => {
-          for (const [key, value] of Object.entries(updates)) updateValue(key, value);
-        }}
-      />
-    </div>
+    <!-- Rate behavior -->
+    <div class="space-y-3">
+      <!-- Randomization -->
+      <div>
+        <RandomizationSettings
+          bind:enabled={randomizeRates}
+          bind:rangePercent={randomRangePercent}
+          {uploadRate}
+          {downloadRate}
+          disabled={isRunning}
+          onchange={updates => {
+            for (const [key, value] of Object.entries(updates)) updateValue(key, value);
+          }}
+        />
+      </div>
 
-    <div class="flex flex-wrap gap-3 text-xs">
-      <Checkbox
-        id="instance-idle-leechers"
-        checked={idleWhenNoLeechers}
-        disabled={isRunning}
-        onchange={checked => onUpdate({ idleWhenNoLeechers: checked })}
-      />
-      <Label for="instance-idle-leechers">Idle when no leechers</Label>
-      <Checkbox
-        id="instance-idle-seeders"
-        checked={idleWhenNoSeeders}
-        disabled={isRunning}
-        onchange={checked => onUpdate({ idleWhenNoSeeders: checked })}
-      />
-      <Label for="instance-idle-seeders">Idle when no seeders</Label>
-    </div>
+      <div class="flex flex-wrap gap-x-5 gap-y-3 text-xs">
+        <div class="flex items-center gap-2">
+          <Checkbox
+            id="instance-idle-leechers"
+            checked={idleWhenNoLeechers}
+            disabled={isRunning}
+            onchange={checked => onUpdate({ idleWhenNoLeechers: checked })}
+          />
+          <Label for="instance-idle-leechers">Idle when no leechers</Label>
+        </div>
+        <div class="flex items-center gap-2">
+          <Checkbox
+            id="instance-idle-seeders"
+            checked={idleWhenNoSeeders}
+            disabled={isRunning}
+            onchange={checked => onUpdate({ idleWhenNoSeeders: checked })}
+          />
+          <Label for="instance-idle-seeders">Idle when no seeders</Label>
+        </div>
+      </div>
 
-    <!-- Progressive Rates -->
-    <div>
-      <ProgressiveRateSettings
-        bind:enabled={progressiveRatesEnabled}
-        bind:durationHours={progressiveDurationHours}
-        bind:targetUploadRate
-        bind:targetDownloadRate
-        {uploadRate}
-        {downloadRate}
-        disabled={isRunning}
-        onchange={updates => {
-          for (const [key, value] of Object.entries(updates)) updateValue(key, value);
-        }}
-      />
+      <!-- Progressive Rates -->
+      <div>
+        <ProgressiveRateSettings
+          bind:enabled={progressiveRatesEnabled}
+          bind:durationHours={progressiveDurationHours}
+          bind:targetUploadRate
+          bind:targetDownloadRate
+          {uploadRate}
+          {downloadRate}
+          disabled={isRunning}
+          onchange={updates => {
+            for (const [key, value] of Object.entries(updates)) updateValue(key, value);
+          }}
+        />
+      </div>
     </div>
   </div>
 </Card>

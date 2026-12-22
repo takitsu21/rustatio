@@ -23,7 +23,7 @@
 
   const sizes = {
     default: 'h-8 px-3 text-xs',
-    sm: 'h-7 px-2 text-[0.6875rem]',
+    sm: 'h-7 px-2 text-xs',
     lg: 'h-10 px-4 text-sm',
     icon: 'h-8 w-8',
   };
@@ -32,7 +32,7 @@
 <button
   {type}
   class={cn(
-    'inline-flex select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-transparent font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40 cursor-pointer',
+    'inline-flex select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-transparent font-medium transition-colors disabled:pointer-events-none disabled:opacity-40 cursor-pointer',
     variants[variant],
     sizes[size],
     className

@@ -143,7 +143,7 @@
     <div class="flex flex-wrap items-center gap-2">
       <Star class="gold" size={16} aria-hidden="true" />
       <div class="min-w-0 flex-1">
-        <p class="text-[0.6875rem] text-muted-foreground">Defaults for new instances and imports</p>
+        <p class="text-xs text-muted-foreground">Defaults for new instances and imports</p>
         <strong class="break-words">{defaultPresetName} · {automationLabel}</strong>
       </div>
       <button
@@ -159,7 +159,7 @@
     {#if changing}
       <div id={defaultsId} class="mt-3 grid gap-2 sm:grid-cols-2" inert={saving || defaultPending}>
         <div>
-          <span class="mb-1 block text-[0.6875rem] text-muted-foreground">Preset</span>
+          <span class="mb-1 block text-xs text-muted-foreground">Preset</span>
           <Dropdown
             label="Default preset"
             value={defaultPresetId ?? ''}
@@ -174,7 +174,7 @@
           />
         </div>
         <div>
-          <span class="mb-1 block text-[0.6875rem] text-muted-foreground">Automation</span>
+          <span class="mb-1 block text-xs text-muted-foreground">Automation</span>
           <Dropdown
             label="Default automation"
             value={automationValue($library)}
@@ -184,8 +184,8 @@
         </div>
       </div>
     {/if}
-    {#if defaultMessage}<p role="status" class="mt-2 text-[0.6875rem]">{defaultMessage}</p>{/if}
-    {#if defaultError}<p role="alert" class="mt-2 text-[0.6875rem] text-destructive">
+    {#if defaultMessage}<p role="status" class="mt-2 text-xs">{defaultMessage}</p>{/if}
+    {#if defaultError}<p role="alert" class="mt-2 text-xs text-destructive">
         {defaultError}
       </p>{/if}
   </div>

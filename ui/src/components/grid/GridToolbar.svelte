@@ -12,6 +12,7 @@
   } from '$lib/grid/gridStore.js';
   import {
     Play,
+    StepForward,
     Square,
     Pause,
     Trash2,
@@ -158,8 +159,21 @@
     }
   }
 
+  function focusTrigger(el) {
+    el?.querySelector('button')?.focus({ preventScroll: true });
+  }
+
+  function clearSelection() {
+    gridActions.deselectAll();
+    // The clear button unmounts. Only one of these is displayed, focusing the other is a no-op.
+    focusTrigger(selectMenuEl);
+    focusTrigger(overflowEl);
+  }
+
   function runOverflow(action) {
     overflowOpen = false;
+    // The menu item unmounts, so dialogs opened below need a lasting element to return focus to
+    focusTrigger(overflowEl);
     switch (action) {
       case 'start':
         handleStart();
@@ -203,7 +217,7 @@
   }
 
   const menuItemClass =
-    'flex w-full items-center gap-2 px-2.5 py-1 text-left text-[0.6875rem] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer disabled:pointer-events-none disabled:opacity-40';
+    'flex w-full items-center gap-2 px-2.5 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer disabled:pointer-events-none disabled:opacity-40';
 </script>
 
 <svelte:window onclick={handleOutside} />
@@ -211,9 +225,7 @@
 {#snippet tagSelection()}
   {#if filteredTags.length > 0}
     <div class="mx-2 my-1 h-px bg-border"></div>
-    <div class="px-2.5 py-1 text-[0.625rem] uppercase tracking-wider text-muted-foreground">
-      By tag
-    </div>
+    <div class="px-2.5 py-1 text-[0.6875rem] text-muted-foreground">By tag</div>
     <div class="max-h-40 overflow-y-auto">
       {#each filteredTags as tag (tag)}
         <button
@@ -232,7 +244,7 @@
 {/snippet}
 
 <div
-  class="@container z-30 flex min-h-9 shrink-0 items-center gap-2 border-b border-border bg-card px-2 py-1"
+  class="@container z-30 flex min-h-11 shrink-0 items-center gap-2 border-b border-border bg-card px-2 py-1"
 >
   <!-- Search -->
   <div class="relative min-w-0 max-w-[17.5rem] flex-1">
@@ -241,7 +253,8 @@
       value={$gridFilters.search}
       oninput={handleSearchInput}
       placeholder="Search instances…"
-      class="h-7 pl-6.5 pr-6 text-[0.6875rem]"
+      aria-label="Search instances"
+      class="h-7 pl-6.5 pr-6 text-xs"
     />
     {#if $gridFilters.search}
       <button
@@ -289,109 +302,127 @@
 
   <!-- Right cluster -->
   <div class="ml-auto flex min-w-0 shrink-0 items-center gap-1">
+    <span
+      role="status"
+      class={selectionCount > 0
+        ? 'mr-1 hidden whitespace-nowrap text-xs font-medium tabular-nums text-foreground @min-[26rem]:inline'
+        : 'sr-only'}
+    >
+      {selectionCount > 0 ? `${selectionCount} selected` : ''}
+    </span>
+
     {#if selectionCount > 0}
-      <span
-        class="mr-1 hidden whitespace-nowrap tabular-nums text-[0.625rem] text-muted-foreground @min-[26rem]:inline"
+      <Button
+        onclick={clearSelection}
+        size="icon"
+        variant="ghost"
+        class="h-7 w-7"
+        title="Clear selection"
+        aria-label="Clear selection"
       >
-        {selectionCount} selected
-      </span>
+        {#snippet children()}
+          <X size={13} />
+        {/snippet}
+      </Button>
     {/if}
 
-    <!-- Bulk actions collapse into the overflow menu on narrow workspaces. -->
-    <div class="hidden items-center gap-0.5 @min-[34rem]:flex">
-      <Button
-        onclick={handleStart}
-        disabled={!canStart}
-        size="icon"
-        variant="outline"
-        class="h-7 w-7 text-stat-upload"
-        title="Start selected"
-        aria-label="Start selected"
-      >
-        {#snippet children()}
-          <Play size={12} fill="currentColor" />
-        {/snippet}
-      </Button>
+    <!-- Bulk actions appear with a selection and collapse into the overflow menu when narrow. -->
+    {#if selectionCount > 0}
+      <div class="hidden items-center gap-0.5 @min-[34rem]:flex">
+        <Button
+          onclick={handleStart}
+          disabled={!canStart}
+          size="icon"
+          variant="outline"
+          class="h-7 w-7 text-stat-upload"
+          title="Start selected"
+          aria-label="Start selected"
+        >
+          {#snippet children()}
+            <Play size={12} fill="currentColor" />
+          {/snippet}
+        </Button>
 
-      <Button
-        onclick={handlePause}
-        disabled={!canPause}
-        size="icon"
-        variant="outline"
-        class="h-7 w-7 text-stat-ratio"
-        title="Pause selected"
-        aria-label="Pause selected"
-      >
-        {#snippet children()}
-          <Pause size={12} fill="currentColor" />
-        {/snippet}
-      </Button>
+        <Button
+          onclick={handlePause}
+          disabled={!canPause}
+          size="icon"
+          variant="outline"
+          class="h-7 w-7 text-stat-ratio"
+          title="Pause selected"
+          aria-label="Pause selected"
+        >
+          {#snippet children()}
+            <Pause size={12} fill="currentColor" />
+          {/snippet}
+        </Button>
 
-      <Button
-        onclick={handleResume}
-        disabled={!canResume}
-        size="icon"
-        variant="outline"
-        class="h-7 w-7 text-stat-upload"
-        title="Resume selected"
-        aria-label="Resume selected"
-      >
-        {#snippet children()}
-          <Play size={12} fill="currentColor" strokeWidth={2.5} />
-        {/snippet}
-      </Button>
+        <Button
+          onclick={handleResume}
+          disabled={!canResume}
+          size="icon"
+          variant="outline"
+          class="h-7 w-7 text-stat-upload"
+          title="Resume selected"
+          aria-label="Resume selected"
+        >
+          {#snippet children()}
+            <StepForward size={13} fill="currentColor" />
+          {/snippet}
+        </Button>
 
-      <Button
-        onclick={handleStop}
-        disabled={!canStop}
-        size="icon"
-        variant="outline"
-        class="h-7 w-7 text-stat-danger"
-        title="Stop selected"
-        aria-label="Stop selected"
-      >
-        {#snippet children()}
-          <Square size={11} fill="currentColor" />
-        {/snippet}
-      </Button>
-    </div>
+        <Button
+          onclick={handleStop}
+          disabled={!canStop}
+          size="icon"
+          variant="outline"
+          class="h-7 w-7 text-stat-danger"
+          title="Stop selected"
+          aria-label="Stop selected"
+        >
+          {#snippet children()}
+            <Square size={11} fill="currentColor" />
+          {/snippet}
+        </Button>
+      </div>
 
-    <span class="mx-0.5 hidden h-4 w-px bg-border @min-[34rem]:block" aria-hidden="true"></span>
+      <span class="mx-0.5 hidden h-4 w-px bg-border @min-[34rem]:block" aria-hidden="true"></span>
 
-    <!-- Tags -->
-    <GridTagPopover disabled={selectionCount === 0} />
+      <!-- Tags -->
+      <GridTagPopover />
+    {/if}
 
     <!-- Edit / delete / selection tools -->
     <div class="hidden items-center gap-0.5 @min-[46rem]:flex">
-      <Button
-        onclick={onBulkEdit}
-        disabled={selectionCount === 0}
-        size="icon"
-        variant="outline"
-        class="h-7 w-7"
-        title="Edit selected"
-        aria-label="Edit selected"
-      >
-        {#snippet children()}
-          <Pencil size={12} />
-        {/snippet}
-      </Button>
+      {#if selectionCount > 0}
+        <Button
+          onclick={onBulkEdit}
+          size="icon"
+          variant="outline"
+          class="h-7 w-7"
+          title="Edit selected"
+          aria-label="Edit selected"
+        >
+          {#snippet children()}
+            <Pencil size={12} />
+          {/snippet}
+        </Button>
 
-      <Button
-        onclick={handleDelete}
-        disabled={selectionCount === 0}
-        size="icon"
-        variant="outline"
-        class="h-7 w-7 text-stat-danger"
-        title="Delete selected"
-        aria-label="Delete selected"
-      >
-        {#snippet children()}
-          <Trash2 size={12} />
-        {/snippet}
-      </Button>
+        <Button
+          onclick={handleDelete}
+          size="icon"
+          variant="outline"
+          class="h-7 w-7 text-stat-danger"
+          title="Delete selected"
+          aria-label="Delete selected"
+        >
+          {#snippet children()}
+            <Trash2 size={12} />
+          {/snippet}
+        </Button>
 
-      <span class="mx-0.5 h-4 w-px bg-border" aria-hidden="true"></span>
+        <span class="mx-0.5 h-4 w-px bg-border" aria-hidden="true"></span>
+      {/if}
 
       <div class="relative" bind:this={selectMenuEl}>
         <Button
@@ -400,6 +431,7 @@
           variant="outline"
           class="h-7 w-7"
           title="Selection tools"
+          aria-expanded={selectMenuOpen}
           aria-label="Selection tools"
         >
           {#snippet children()}
@@ -409,7 +441,7 @@
 
         {#if selectMenuOpen}
           <div
-            class="absolute left-0 top-full z-50 mt-1 min-w-[10.625rem] border border-border bg-popover py-1"
+            class="absolute left-0 top-full z-50 mt-1 min-w-[10.625rem] rounded-lg border border-border bg-popover shadow-lg animate-pop py-1"
             role="menu"
           >
             <button
@@ -484,6 +516,7 @@
         variant="outline"
         class="h-7 w-7"
         title="More actions"
+        aria-expanded={overflowOpen}
         aria-label="More actions"
       >
         {#snippet children()}
@@ -493,12 +526,10 @@
 
       {#if overflowOpen}
         <div
-          class="absolute right-0 top-full z-50 mt-1 min-w-[12rem] border border-border bg-popover py-1"
+          class="absolute right-0 top-full z-50 mt-1 min-w-[12rem] rounded-lg border border-border bg-popover shadow-lg animate-pop py-1"
           role="menu"
         >
-          <div class="px-2.5 py-1 text-[0.625rem] uppercase tracking-wider text-muted-foreground">
-            Selected
-          </div>
+          <div class="px-2.5 py-1 text-[0.6875rem] text-muted-foreground">Selected</div>
           <button class={menuItemClass} disabled={!canStart} onclick={() => runOverflow('start')}>
             <Play size={12} class="text-stat-upload" fill="currentColor" /> Start
           </button>
@@ -506,7 +537,7 @@
             <Pause size={12} class="text-stat-ratio" fill="currentColor" /> Pause
           </button>
           <button class={menuItemClass} disabled={!canResume} onclick={() => runOverflow('resume')}>
-            <Play size={12} class="text-stat-upload" fill="currentColor" /> Resume
+            <StepForward size={12} class="text-stat-upload" fill="currentColor" /> Resume
           </button>
           <button class={menuItemClass} disabled={!canStop} onclick={() => runOverflow('stop')}>
             <Square size={11} class="text-stat-danger" fill="currentColor" /> Stop
@@ -528,9 +559,7 @@
 
           <div class="mx-2 my-1 h-px bg-border"></div>
 
-          <div class="px-2.5 py-1 text-[0.625rem] uppercase tracking-wider text-muted-foreground">
-            Select
-          </div>
+          <div class="px-2.5 py-1 text-[0.6875rem] text-muted-foreground">Select</div>
           <button class={menuItemClass} onclick={() => runOverflow('select-all')}>
             Select all
           </button>
@@ -558,7 +587,7 @@
       onclick={onImport}
       size="sm"
       variant="default"
-      class="h-7 gap-1.5 px-2 text-[0.6875rem]"
+      class="h-7 gap-1.5 px-2 text-xs"
       title="Import torrents"
     >
       {#snippet children()}
@@ -568,7 +597,7 @@
     </Button>
 
     <span
-      class="ml-1 hidden whitespace-nowrap tabular-nums text-[0.625rem] text-muted-foreground @min-[46rem]:inline"
+      class="ml-1 hidden whitespace-nowrap tabular-nums text-[0.6875rem] text-muted-foreground @min-[46rem]:inline"
     >
       {#if isFiltered}
         {visibleCount} / {totalCount}
@@ -581,7 +610,7 @@
 
 <ConfirmDialog
   bind:open={deleteConfirmVisible}
-  title={`Delete ${selectionCount} Instance${selectionCount !== 1 ? 's' : ''}`}
+  title={`Delete ${selectionCount} instance${selectionCount !== 1 ? 's' : ''}`}
   message={`This will permanently delete the selected instance${selectionCount !== 1 ? 's' : ''}.\n\nThis action cannot be undone.`}
   confirmLabel="Delete"
   kind="danger"

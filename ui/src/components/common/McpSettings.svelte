@@ -143,7 +143,7 @@
 
 {#if isDesktop}
   <div class="space-y-3">
-    <p class="text-[0.6875rem] text-muted-foreground">
+    <p class="text-xs text-muted-foreground">
       Let AI agents control this Rustatio app through the Model Context Protocol. The server only
       listens on this computer and requires approval for each new client.
     </p>
@@ -154,12 +154,8 @@
       <div class="border border-border p-3">
         <div class="flex items-start justify-between gap-3">
           <div>
-            <h3
-              class="text-[0.625rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground"
-            >
-              MCP server
-            </h3>
-            <p class="mt-1 text-[0.6875rem] text-muted-foreground">
+            <h3 class="text-xs font-semibold text-foreground">MCP server</h3>
+            <p class="mt-1 text-xs text-muted-foreground">
               Keep Rustatio open while agents are connected.
             </p>
           </div>
@@ -184,16 +180,16 @@
           <div class="mt-3 space-y-2 border-t border-border pt-3">
             <div class="flex flex-wrap items-center gap-2 text-xs">
               <span class="font-medium text-foreground">Endpoint</span>
-              <code class="bg-muted px-1.5 py-0.5 text-[0.6875rem]">{status.url}</code>
+              <code class="rounded-sm bg-muted px-1.5 py-0.5 text-xs">{status.url}</code>
               <button
                 type="button"
-                class="cursor-pointer border border-border px-2 py-0.5 text-[0.625rem] transition-colors hover:bg-muted"
+                class="h-7 shrink-0 cursor-pointer whitespace-nowrap border border-border px-2 text-xs font-medium transition-colors hover:bg-muted"
                 onclick={() => copy(status.url, 'endpoint')}
               >
                 Copy
               </button>
             </div>
-            <p class="text-[0.6875rem] text-muted-foreground">
+            <p class="text-xs text-muted-foreground">
               {status.tools?.length ?? 0} tools available · {activeClients.length} active · {clients.length}
               known
             </p>
@@ -207,7 +203,7 @@
               />
               Read-only mode
             </label>
-            <p class="text-[0.625rem] text-muted-foreground">
+            <p class="text-[0.6875rem] text-muted-foreground">
               Read-only mode rejects tools that add, update, start, stop, or delete instances.
             </p>
           </div>
@@ -218,19 +214,15 @@
         <div class="border border-border p-3">
           <div class="flex items-start justify-between gap-3">
             <div>
-              <h3
-                class="text-[0.625rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground"
-              >
-                Client configuration
-              </h3>
-              <p class="mt-1 text-[0.6875rem] text-muted-foreground">
+              <h3 class="text-xs font-semibold text-foreground">Client configuration</h3>
+              <p class="mt-1 text-xs text-muted-foreground">
                 These snippets contain the bearer token. It is masked by default; use Show to reveal
                 it. Copy inserts the real token, so treat the clipboard as a secret.
               </p>
             </div>
             <button
               type="button"
-              class="cursor-pointer border border-border px-2 py-1 text-[0.625rem] transition-colors hover:bg-muted"
+              class="h-7 shrink-0 cursor-pointer whitespace-nowrap border border-border px-2 text-xs font-medium transition-colors hover:bg-muted"
               disabled={busy}
               onclick={rotateToken}
             >
@@ -297,12 +289,8 @@
       {#if running}
         <div class="border border-border p-3">
           <div class="flex items-baseline justify-between gap-3">
-            <h3
-              class="text-[0.625rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground"
-            >
-              Clients
-            </h3>
-            <p class="text-[0.625rem] text-muted-foreground">
+            <h3 class="text-xs font-semibold text-foreground">Clients</h3>
+            <p class="text-[0.6875rem] text-muted-foreground">
               {activeClients.length} active · {clients.length} known
             </p>
           </div>
@@ -312,9 +300,9 @@
     {/if}
 
     {#if error}
-      <p class="text-xs text-stat-leecher">{error}</p>
+      <p role="alert" class="text-xs text-stat-leecher">{error}</p>
     {:else if message}
-      <p class="text-xs text-stat-upload">{message}</p>
+      <p role="status" class="text-xs text-stat-upload">{message}</p>
     {/if}
   </div>
 {:else if isServer}

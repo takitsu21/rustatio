@@ -464,7 +464,7 @@
         onbeforeconnect={rewire}
         onbeforereconnect={rewire}
       >
-        <Background color="#434957" gap={20} />
+        <Background color="var(--color-input)" gap={20} />
         <Controls />
         <MiniMap width={120} height={80} />
       </SvelteFlow>
@@ -581,7 +581,7 @@
     {#if !issue && !error}<CircleCheck
         size={15}
         aria-hidden="true"
-        class="shrink-0 text-[#67d6a3]"
+        class="shrink-0 text-stat-upload"
       />{/if}
     {error ||
       issue ||
@@ -598,10 +598,6 @@
 
 <style>
   .editor {
-    --menu-border: #52596b;
-    --menu-bg: #303541;
-    --menu-hover: #434959;
-    --menu-accent: #c7afff;
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -614,7 +610,7 @@
     gap: 8px;
     flex-wrap: wrap;
     padding: 12px;
-    background: #22252e;
+    background: var(--color-card);
   }
   header input {
     flex: 1;
@@ -623,8 +619,8 @@
   }
   button,
   input {
-    background: #303541;
-    border: 1px solid #52596b;
+    background: var(--color-background);
+    border: 1px solid var(--color-input);
     padding: 7px 10px;
     border-radius: 6px;
     max-width: 100%;
@@ -638,22 +634,23 @@
   }
   button:hover:not(:disabled),
   button[aria-pressed='true'] {
-    border-color: #b59cf6;
+    border-color: var(--color-primary);
   }
   button:disabled {
     opacity: 0.55;
     cursor: default;
   }
   :focus-visible {
-    outline: 2px solid #b59cf6;
+    outline: 2px solid var(--color-primary);
     outline-offset: 2px;
   }
   .save {
-    background: #b59cf6;
-    color: #15171d;
+    background: var(--color-primary);
+    color: var(--color-primary-foreground);
     font-weight: bold;
   }
   main {
+    border-block: 1px solid var(--color-border);
     display: grid;
     grid-template-columns: 202px 1fr 248px;
     min-height: 0;
@@ -662,16 +659,11 @@
   section {
     min-width: 0;
     min-height: 0;
-    --xy-minimap-background-color: #22252e;
-    --xy-minimap-node-background-color: #79b8ff;
-    --xy-controls-button-background-color: #303541;
-    --xy-controls-button-color: #f2f4ff;
-    --xy-controls-button-background-color-hover: #52596b;
   }
   aside {
     padding: 14px;
     overflow: auto;
-    background: #1c1f28;
+    background: var(--color-card);
   }
   aside:last-child h2 {
     margin: 0 0 16px;
@@ -695,17 +687,17 @@
   }
   aside:first-child button {
     text-align: left;
-    color: #67d6a3;
+    color: var(--color-stat-upload);
     cursor: grab;
   }
   aside:first-child button.condition {
-    color: #79b8ff;
+    color: var(--color-stat-download);
   }
   aside:first-child button.logic {
-    color: #e9bb68;
+    color: var(--color-stat-ratio);
   }
   aside:first-child button.destructive {
-    color: #ff9393;
+    color: var(--color-stat-danger);
   }
   h2 {
     margin: 16px 0 6px;
@@ -718,14 +710,14 @@
   }
   p,
   footer {
-    color: #c3cada;
+    color: var(--color-muted-foreground);
     font-size: 12px;
   }
   p {
     margin-bottom: 10px;
   }
   strong {
-    color: #ffb7a3;
+    color: var(--color-stat-danger);
   }
   @media (max-width: 850px) {
     main {

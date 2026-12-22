@@ -20,7 +20,7 @@
   </span>
 {/snippet}
 
-<div class="flex flex-wrap items-center gap-y-1.5 text-[0.6875rem]">
+<div class="flex flex-wrap items-center gap-y-1.5 text-xs">
   {#each diagram.path as block, i (i)}
     <span class="flex min-w-0 items-center">
       {#if i}<ArrowRight
@@ -53,23 +53,26 @@
     gap: 5px;
     padding: 4px 7px;
     border-radius: 4px;
-    color: light-dark(#11634c, #67d6a3);
-    background: color-mix(in srgb, currentColor 10%, var(--color-background));
+    --tone: var(--color-stat-upload);
+    background: color-mix(in srgb, var(--tone) 14%, var(--color-background));
     overflow-wrap: anywhere;
   }
+  .chip > :global(svg) {
+    color: var(--tone);
+  }
   .update {
-    color: light-dark(#6941ac, #b59cf6);
+    --tone: var(--color-primary);
   }
   .condition {
-    color: light-dark(#145595, #79b8ff);
+    --tone: var(--color-stat-download);
   }
   .and,
   .or {
-    color: light-dark(#805409, #e9bb68);
+    --tone: var(--color-stat-ratio);
   }
   .stop,
   .delete,
   .delete_file {
-    color: light-dark(#9e3232, #ff9393);
+    --tone: var(--color-stat-danger);
   }
 </style>

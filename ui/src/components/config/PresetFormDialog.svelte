@@ -1,10 +1,13 @@
 <script>
   import BaseModal from '../common/BaseModal.svelte';
-  import Dropdown from '../common/Dropdown.svelte';
+  import Button from '$lib/components/ui/button.svelte';
+  import Input from '$lib/components/ui/input.svelte';
+  import Label from '$lib/components/ui/label.svelte';
+  import Select from '$lib/components/ui/select.svelte';
   import { library } from '$lib/core/library.js';
   import { workflowChoices } from '$lib/core/workflow.js';
   import PresetSettingsPreview from './PresetSettingsPreview.svelte';
-  import { X } from '@lucide/svelte';
+  import { Download, Save, X } from '@lucide/svelte';
 
   let {
     open = $bindable(false),
@@ -24,6 +27,8 @@
   const titleId = $derived(isSave ? 'save-dialog-title' : 'export-dialog-title');
   const nameId = $derived(isSave ? 'save-preset-name' : 'preset-name');
   const descriptionId = $derived(isSave ? 'save-preset-description' : 'preset-description');
+  const Icon = $derived(isSave ? Save : Download);
+  const labelClass = 'mb-1 flex h-4 items-center text-[0.6875rem] text-muted-foreground';
   let choices = $derived(workflowChoices($library.items));
 </script>
 
@@ -34,105 +39,76 @@
   maxWidthClass="max-w-md"
   panelClass="max-h-[85vh] flex flex-col"
 >
-  <div class="flex items-center justify-between p-4 border-b border-border">
-    <h3 id={titleId} class="text-xs font-semibold uppercase tracking-wider text-foreground">
-      {title}
-    </h3>
-    <button
-      onclick={onClose}
-      class="p-1 flex h-6 w-6 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-      aria-label="Close dialog"
-    >
-      <X size={18} />
-    </button>
-  </div>
-
-  <div class="p-4 space-y-4 overflow-auto">
-    <div>
-      <label
-        for={nameId}
-        class="mb-1 block text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-      >
-        Preset Name <span class="text-stat-leecher">*</span>
-      </label>
-      <input
-        id={nameId}
-        type="text"
-        bind:value={name}
-        placeholder="e.g., My Tracker Config"
-        class="w-full h-8 border border-input bg-background px-2.5 text-xs text-foreground focus:border-ring focus:outline-none"
-      />
+  <div class="flex flex-shrink-0 items-center justify-between border-b border-border px-3 py-2">
+    <div class="flex items-center gap-2">
+      <Icon size={14} class="text-muted-foreground" aria-hidden="true" />
+      <h2 id={titleId} class="text-sm font-semibold text-foreground">{title}</h2>
     </div>
-
-    <div>
-      <label
-        for={descriptionId}
-        class="mb-1 block text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-      >
-        Description <span class="text-muted-foreground text-xs">(optional)</span>
-      </label>
-      <textarea
-        id={descriptionId}
-        bind:value={description}
-        placeholder="Describe what this preset is for..."
-        rows="2"
-        class="w-full h-8 border border-input bg-background px-2.5 text-xs text-foreground focus:border-ring focus:outline-none resize-none"
-      ></textarea>
-    </div>
-
-    <PresetSettingsPreview settings={instance} />
-    <div class="space-y-1 text-xs">
-      Automation
-      <Dropdown
-        label="Preset automation"
-        value={selection}
-        options={[
-          { value: 'current', label: 'Current workflow' },
-          { value: 'none', label: 'No automation' },
-          ...choices.map(flow => ({
-            value: `flow:${flow.name}`,
-            label: flow.name,
-          })),
-        ]}
-        onchange={value => (selection = value)}
-      />
-    </div>
-    {#if error}
-      <p class="text-sm text-stat-leecher">{error}</p>
-    {/if}
-  </div>
-
-  <div class="flex justify-end gap-3 p-4 border-t border-border">
     <button
       type="button"
       onclick={onClose}
-      class="cursor-pointer border border-border px-2.5 py-1 text-[0.6875rem] font-medium transition-colors hover:bg-muted"
+      class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+      aria-label="Close dialog"
     >
-      Cancel
+      <X size={14} aria-hidden="true" />
     </button>
+  </div>
+
+  <div class="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+    <div>
+      <Label for={nameId} class={labelClass}>Name</Label>
+      <Input
+        id={nameId}
+        bind:value={name}
+        placeholder="e.g. My tracker config"
+        required
+        aria-invalid={error ? 'true' : undefined}
+        aria-describedby={error ? `${nameId}-error` : undefined}
+      />
+    </div>
+
+    <div>
+      <Label for={descriptionId} class={labelClass}>Description (optional)</Label>
+      <textarea
+        id={descriptionId}
+        bind:value={description}
+        placeholder="What this preset is for"
+        rows="2"
+        class="block w-full resize-none rounded-md border border-input bg-background px-2.5 py-1.5 text-xs text-foreground transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35"
+      ></textarea>
+    </div>
+
+    <div>
+      <Label for="preset-automation" class={labelClass}>Automation</Label>
+      <Select
+        id="preset-automation"
+        label="Preset automation"
+        bind:value={selection}
+        options={[
+          { value: 'current', label: 'Current workflow' },
+          { value: 'none', label: 'No automation' },
+          ...choices.map(flow => ({ value: `flow:${flow.name}`, label: flow.name })),
+        ]}
+      />
+    </div>
+
+    <div>
+      <div class={labelClass}>Included settings</div>
+      <PresetSettingsPreview settings={instance} />
+    </div>
+
+    {#if error}
+      <p id="{nameId}-error" role="alert" class="text-xs text-destructive">{error}</p>
+    {/if}
+  </div>
+
+  <div class="flex flex-shrink-0 items-center justify-end gap-2 border-t border-border px-3 py-2">
+    <Button size="sm" variant="secondary" onclick={onClose}>Cancel</Button>
     {#if isSave}
-      <button
-        type="button"
-        onclick={() => onSave(false)}
-        class="cursor-pointer border border-border px-2.5 py-1 text-[0.6875rem] font-medium transition-colors hover:bg-muted"
-      >
-        Save
-      </button>
-      <button
-        type="button"
-        onclick={() => onSave(true)}
-        class="cursor-pointer bg-primary px-2.5 py-1 text-[0.6875rem] font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
-      >
-        Save and Set Default
-      </button>
+      <Button size="sm" variant="secondary" onclick={() => onSave(true)}>Save as default</Button>
+      <Button size="sm" onclick={() => onSave(false)}>Save</Button>
     {:else}
-      <button
-        type="button"
-        onclick={onExport}
-        class="cursor-pointer bg-primary px-2.5 py-1 text-[0.6875rem] font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
-      >
-        Export
-      </button>
+      <Button size="sm" onclick={onExport}>Export</Button>
     {/if}
   </div>
 </BaseModal>

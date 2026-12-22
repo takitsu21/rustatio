@@ -182,7 +182,8 @@
   <Button
     id="update-trigger"
     size="sm"
-    class="mr-1 bg-emerald-700 text-white hover:bg-emerald-800 dark:bg-emerald-400 dark:text-emerald-950 dark:hover:bg-emerald-300"
+    variant="outline"
+    class="mr-1 border-stat-upload/40 bg-stat-upload/10 text-stat-upload hover:bg-stat-upload/20"
     aria-expanded={action === 'install' ? undefined : visible}
     aria-controls={visible ? 'desktop-update' : undefined}
     aria-label={action === 'progress'
@@ -192,7 +193,7 @@
         : `Update Rustatio: show details for ${update.version}`}
     onclick={activate}
   >
-    <RefreshCw size={16} aria-hidden="true" />
+    <RefreshCw size={13} aria-hidden="true" />
     <span class="hidden sm:inline">{phase ? 'Updating…' : `Update ${update.version}`}</span>
   </Button>
 
@@ -202,7 +203,7 @@
       id="desktop-update"
       tabindex="-1"
       aria-labelledby="update-heading"
-      class="fixed bottom-10 right-3 z-50 flex w-[min(24rem,calc(100vw-1.5rem))] flex-col gap-3 border border-border bg-card p-3 focus-visible:ring-1 focus-visible:ring-ring"
+      class="fixed bottom-10 right-3 z-50 flex w-[min(24rem,calc(100vw-1.5rem))] flex-col gap-3 animate-pop rounded-xl border border-border bg-popover p-4 shadow-lg"
     >
       <div class="flex justify-between" class:items-center={!!phase}>
         <div>
@@ -304,6 +305,6 @@
 
 <style>
   .progress-color {
-    color: light-dark(var(--color-emerald-700), var(--color-emerald-400));
+    color: var(--color-stat-upload);
   }
 </style>

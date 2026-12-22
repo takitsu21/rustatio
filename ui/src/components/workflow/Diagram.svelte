@@ -3,7 +3,11 @@
   import { SvelteFlow, Background, Controls } from '@xyflow/svelte';
   import '@xyflow/svelte/dist/style.css';
   import { changeBlock, graph, metrics, actions } from '$lib/core/workflow.js';
-  import Dropdown from '../common/Dropdown.svelte';
+  import { X } from '@lucide/svelte';
+  import Button from '$lib/components/ui/button.svelte';
+  import Input from '$lib/components/ui/input.svelte';
+  import Label from '$lib/components/ui/label.svelte';
+  import Select from '$lib/components/ui/select.svelte';
   import Block from './Block.svelte';
   import Group from './Group.svelte';
 
@@ -15,6 +19,7 @@
   }
   let nodes = $state.raw(layout.nodes);
   let edges = $state.raw(layout.edges);
+  const id = $props.id();
   let dialog;
   let index = $state(null);
   let block = $derived(flow.blocks[index]);
@@ -60,51 +65,78 @@
     deleteKey={null}
     zoomOnScroll={false}
     preventScrolling={false}
-    defaultEdgeOptions={{ style: 'stroke:#8694ac;stroke-width:1.6' }}
+    defaultEdgeOptions={{ style: 'stroke:var(--color-muted-foreground);stroke-width:1.6' }}
   >
-    <Background color="#434957" gap={20} />
+    <Background color="var(--color-input)" gap={20} />
     <Controls showLock={false} />
   </SvelteFlow>
 </div>
 <dialog
   bind:this={dialog}
   onclose={() => (index = null)}
-  aria-label="Edit block"
-  class="m-auto max-h-[85dvh] w-72 overflow-auto rounded-md border bg-card p-4 text-card-foreground"
+  aria-labelledby="{id}-title"
+  class="m-auto max-h-[85dvh] w-[calc(100%-2rem)] max-w-sm overflow-hidden rounded-xl border border-border bg-card p-0 text-card-foreground shadow-lg backdrop:bg-black/50"
 >
   {#if block}
-    <form class="grid gap-3" onsubmit={submit}>
-      {#if group}
-        <Group data={group} edit={changes => (group = { ...group, ...changes })} />
-      {:else}
-        <strong>
-          {block.kind === 'condition'
-            ? metrics[block.metric === 'target' ? 'ratio' : block.metric]
-            : block.kind === 'delete_file'
-              ? actions[block.kind]
-              : `${actions[block.kind]} (KiB/s)`}
-        </strong>
-        {#if block.metric === 'target'}
-          <p>Saving replaces the instance target with a fixed ratio.</p>
-        {/if}
-        {#if block.kind === 'condition'}
-          <Dropdown
-            label="Compare"
-            value={op}
-            options={['>=', '>', '<=', '<'].map(value => ({ value, label: value }))}
-            onchange={next => (op = next)}
-          />
-        {/if}
-        {#if block.kind === 'delete_file'}
-          <p>
+    <form class="flex max-h-[85dvh] flex-col text-xs" onsubmit={submit}>
+      <div class="flex flex-shrink-0 items-center justify-between border-b border-border px-3 py-2">
+        <h2 id="{id}-title" class="text-sm font-semibold text-foreground">
+          {#if group}
+            Edit conditions
+          {:else if block.kind === 'condition'}
+            {metrics[block.metric === 'target' ? 'ratio' : block.metric]}
+          {:else}
+            {actions[block.kind]}
+          {/if}
+        </h2>
+        <button
+          type="button"
+          onclick={() => dialog.close()}
+          class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          aria-label="Close dialog"
+        >
+          <X size={14} aria-hidden="true" />
+        </button>
+      </div>
+      <div class="grid min-h-0 flex-1 gap-3 overflow-y-auto p-3">
+        {#if group}
+          <Group data={group} edit={changes => (group = { ...group, ...changes })} />
+        {:else if block.kind === 'delete_file'}
+          <p class="text-muted-foreground">
             Removes the .torrent file from the watch folder and the instance. Downloaded content is
             kept.
           </p>
         {:else}
-          <label>
-            Value
-            <input
-              class="mt-1 w-full border bg-background p-2"
+          {#if block.metric === 'target'}
+            <p class="text-muted-foreground">
+              Saving replaces the instance target with a fixed ratio.
+            </p>
+          {/if}
+          {#if block.kind === 'condition'}
+            <div>
+              <Label
+                for="{id}-compare"
+                class="mb-1 flex h-4 items-center text-[0.6875rem] text-muted-foreground"
+              >
+                Compare
+              </Label>
+              <Select
+                id="{id}-compare"
+                label="Compare"
+                bind:value={op}
+                options={['>=', '>', '<=', '<'].map(value => ({ value, label: value }))}
+              />
+            </div>
+          {/if}
+          <div>
+            <Label
+              for="{id}-value"
+              class="mb-1 flex h-4 items-center text-[0.6875rem] text-muted-foreground"
+            >
+              {block.kind === 'condition' ? 'Value' : 'Rate (KiB/s)'}
+            </Label>
+            <Input
+              id="{id}-value"
               type="number"
               min="0"
               step="any"
@@ -112,14 +144,14 @@
               required
               bind:value
             />
-          </label>
+          </div>
         {/if}
-      {/if}
-      <div class="flex justify-end gap-2">
-        <button type="button" class="rounded border px-3 py-2" onclick={() => dialog.close()}>
-          Cancel
-        </button>
-        <button class="rounded bg-primary px-3 py-2 text-primary-foreground">Save</button>
+      </div>
+      <div
+        class="flex flex-shrink-0 items-center justify-end gap-2 border-t border-border px-3 py-2"
+      >
+        <Button size="sm" variant="secondary" onclick={() => dialog.close()}>Cancel</Button>
+        <Button size="sm" type="submit">Save</Button>
       </div>
     </form>
   {/if}

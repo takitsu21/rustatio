@@ -12,7 +12,9 @@
 <BaseEdge
   path={path[0]}
   interactionWidth={26}
-  style={active ? 'stroke:#c7afff;stroke-width:3' : 'stroke:#8694ac;stroke-width:1.6'}
+  style={active
+    ? 'stroke:var(--color-primary);stroke-width:3'
+    : 'stroke:var(--color-muted-foreground);stroke-width:1.6'}
 />
 {#if props.selected && links.single()}
   {#each ['source', 'target'] as type (type)}
@@ -44,7 +46,7 @@
     display: block;
     width: 22px;
     height: 22px;
-    border: 2px solid #c7afff;
+    border: 2px solid var(--color-primary);
     border-radius: 50%;
     cursor: grab;
   }
@@ -52,11 +54,11 @@
     pointer-events: auto;
     display: flex;
     transform: translateY(-30px);
-    background: #22252e;
-    border: 1px solid #b59cf6;
+    background: var(--color-popover);
+    border: 1px solid var(--color-primary);
     border-radius: 7px;
     overflow: hidden;
-    color: #f2f4ff;
+    color: var(--color-popover-foreground);
   }
   button {
     display: flex;
@@ -66,10 +68,10 @@
     cursor: pointer;
   }
   button:last-child {
-    color: #ff9aab;
+    color: var(--color-stat-danger);
   }
   button:hover,
   button:focus-visible {
-    background: #434959;
+    background: var(--color-muted);
   }
 </style>

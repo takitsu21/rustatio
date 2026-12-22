@@ -5,7 +5,7 @@
     clients = [],
     now,
     emptyMessage = 'No clients have connected yet.',
-    emptyClass = 'mt-2 text-[0.6875rem] text-muted-foreground',
+    emptyClass = 'mt-2 text-xs text-muted-foreground',
   } = $props();
 </script>
 
@@ -26,7 +26,7 @@
                 v{client.version}
               </span>{/if}
           </p>
-          <p class="text-[0.625rem] text-muted-foreground">
+          <p class="text-[0.6875rem] text-muted-foreground">
             {active ? 'Active now' : `Last active ${formatLastSeen(client.lastSeen, now)}`}
           </p>
         </div>

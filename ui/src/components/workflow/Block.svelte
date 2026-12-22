@@ -27,7 +27,7 @@
       type="target"
       class={links?.compatible(id) ? 'compatible' : ''}
       position={edit ? Position.Top : Position.Left}
-      style="width:12px;height:12px;background:#22252e;border:2px solid var(--tone)"
+      style="width:12px;height:12px;background:var(--color-card);border:2px solid var(--tone)"
     />{/if}
   <Icon size={16} class="shrink-0" aria-hidden="true" />
   {#if data.conditions}
@@ -77,32 +77,35 @@
 
 <style>
   .blockbox :global(.compatible) {
-    outline: 2px solid #67d6a3;
+    outline: 2px solid var(--color-stat-upload);
     outline-offset: 3px;
   }
   .blockbox {
-    --tone: #67d6a3;
+    --tone: var(--color-stat-upload);
     width: 200px;
     min-height: 54px;
     display: flex;
     gap: 8px;
     align-items: center;
-    background: #22252e;
-    color: var(--tone);
-    border: 1px solid var(--tone);
+    background: color-mix(in srgb, var(--tone) 10%, var(--color-card));
+    color: var(--color-foreground);
+    border: 1px solid color-mix(in srgb, var(--tone) 65%, var(--color-card));
     border-radius: 8px;
     padding: 12px;
     font-size: 13px;
     overflow-wrap: anywhere;
   }
+  .blockbox > :global(svg) {
+    color: var(--tone);
+  }
   .trigger {
-    --tone: #b59cf6;
+    --tone: var(--color-primary);
   }
   .destructive {
-    --tone: #ff9393;
+    --tone: var(--color-stat-danger);
   }
   .condition {
-    --tone: #79b8ff;
+    --tone: var(--color-stat-download);
     padding-right: 48px;
     min-height: 82px;
   }
@@ -111,14 +114,14 @@
     outline-offset: 3px;
   }
   .grouped {
-    --tone: #e9bb68;
+    --tone: var(--color-stat-ratio);
   }
   span {
     position: absolute;
     right: 14px;
     top: 25%;
     transform: translateY(-50%);
-    color: white;
+    color: var(--color-muted-foreground);
     font-size: 11px;
   }
   span.no {

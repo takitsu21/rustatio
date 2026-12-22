@@ -235,16 +235,16 @@
     use:show
     aria-labelledby="grid-bulk-edit-title"
     aria-describedby="bulk-instructions"
-    class="m-auto flex h-[40rem] max-h-[92dvh] w-[calc(100%-1rem)] max-w-3xl flex-col overflow-hidden border border-border bg-card p-0 text-card-foreground backdrop:bg-black/50"
+    class="m-auto flex h-[40rem] max-h-[92dvh] w-[calc(100%-1rem)] max-w-3xl flex-col overflow-hidden rounded-xl border border-border bg-card p-0 text-card-foreground shadow-lg backdrop:bg-black/50"
     oncancel={event => {
       event.preventDefault();
       if (!saving) close();
     }}
     closedby="any"
   >
-    <div class="flex shrink-0 items-center justify-between px-4 py-3">
+    <div class="flex shrink-0 items-start justify-between gap-2 px-3 py-2">
       <div>
-        <h2 id="grid-bulk-edit-title" class="text-base font-semibold text-foreground">
+        <h2 id="grid-bulk-edit-title" class="text-sm font-semibold text-foreground">
           Edit {selection}
         </h2>
         <p id="bulk-instructions" class="text-xs text-muted-foreground">
@@ -254,16 +254,16 @@
       <button
         onclick={close}
         disabled={saving}
-        class="rounded p-1 hover:bg-muted bg-transparent border-0 cursor-pointer"
-        aria-label="Close"
+        class="flex shrink-0 h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        aria-label="Close dialog"
       >
-        <X size={18} aria-hidden="true" class="text-muted-foreground" />
+        <X size={14} aria-hidden="true" />
       </button>
     </div>
 
     {#if !loading && hydratedInstances.length}
-      <div class="flex shrink-0 items-center gap-3 px-4 pb-3">
-        <Label for="bulk-preset" class="text-sm font-medium">Preset</Label>
+      <div class="flex shrink-0 items-center gap-3 px-3 pb-2">
+        <Label for="bulk-preset" class="text-xs font-medium">Preset</Label>
         <Select
           class="min-w-0 flex-1"
           id="bulk-preset"
@@ -280,18 +280,18 @@
       inert={saving}
     >
       {#if loadError}
-        <div role="alert" class="p-3 text-sm text-destructive">
+        <div role="alert" class="p-3 text-xs text-destructive">
           {loadError}
         </div>
       {/if}
 
       {#if loading}
-        <div role="status" class="p-4 text-sm text-muted-foreground">
-          Loading selected instance configs...
+        <div role="status" class="p-3 text-xs text-muted-foreground">
+          Loading selected instances…
         </div>
       {:else if hydratedInstances.length > 0}
         <OverrideSection {...row('client')} label="Client">
-          <div class="p-4">
+          <div class="p-3">
             <GridClientConfigFields
               {clients}
               versions={clientVersions[sections.client.value.selectedClient] || []}
@@ -318,7 +318,7 @@
               {#snippet versionFooter()}
                 {@const latest = clientVersions[sections.client.value.selectedClient]?.[0]}
                 {#if latest && sections.client.value.selectedClientVersion !== latest}
-                  <div class="mt-1 flex items-center justify-between gap-2 text-[0.6875rem]">
+                  <div class="mt-1 flex items-center justify-between gap-2 text-xs">
                     <span class="text-muted-foreground">Latest: {latest}</span>
                     <button
                       type="button"
@@ -335,7 +335,7 @@
 
               {#snippet portHeaderExtra()}
                 {#if vpnPortSyncVisible}
-                  <div class="flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
+                  <div class="flex items-center gap-1.5 text-xs text-muted-foreground">
                     <Checkbox
                       aria-label="VPN sync"
                       checked={sections.client.value.vpnPortSync}
@@ -364,7 +364,7 @@
         </OverrideSection>
 
         <OverrideSection {...row('rates')} label="Transfer rates">
-          <div class="p-4">
+          <div class="p-3">
             <GridClientConfigFields
               mode="rates"
               bind:uploadRate={sections.rates.value.uploadRate}
@@ -383,9 +383,12 @@
         </OverrideSection>
 
         <OverrideSection {...row('initial')} label="Initial state">
-          <div class="grid gap-3 p-4 md:grid-cols-2">
+          <div class="grid gap-3 p-3 md:grid-cols-2">
             <div>
-              <Label for="bulk-completion" class="mb-1.5 block text-xs text-muted-foreground">
+              <Label
+                for="bulk-completion"
+                class="mb-1 flex h-4 items-center text-[0.6875rem] text-muted-foreground"
+              >
                 Completion
               </Label>
               <div class="flex items-center gap-2">
@@ -402,11 +405,14 @@
                       ),
                     })}
                 />
-                <span class="text-sm text-muted-foreground">%</span>
+                <span class="text-[0.6875rem] text-muted-foreground">%</span>
               </div>
             </div>
             <div>
-              <Label for="bulk-uploaded" class="mb-1.5 block text-xs text-muted-foreground">
+              <Label
+                for="bulk-uploaded"
+                class="mb-1 flex h-4 items-center text-[0.6875rem] text-muted-foreground"
+              >
                 Already uploaded
               </Label>
               <div class="flex items-center gap-2">
@@ -423,14 +429,14 @@
                       ),
                     })}
                 />
-                <span class="text-sm text-muted-foreground">MB</span>
+                <span class="text-[0.6875rem] text-muted-foreground">MB</span>
               </div>
             </div>
           </div>
         </OverrideSection>
 
         <OverrideSection {...row('timing')} label="Timing">
-          <div class="p-4">
+          <div class="p-3">
             <GridClientConfigFields
               mode="timing"
               bind:updateIntervalSeconds={sections.timing.value.updateIntervalSeconds}
@@ -450,7 +456,7 @@
         </OverrideSection>
 
         <OverrideSection {...row('randomization')} label="Randomization">
-          <div class="p-4">
+          <div class="p-3">
             <RandomizationSettings
               bind:enabled={sections.randomization.value.randomizeRates}
               bind:rangePercent={sections.randomization.value.randomRangePercent}
@@ -463,7 +469,8 @@
 
         {#each idleOptions as { key, label } (key)}
           <div
-            class="flex min-h-11 items-center gap-x-3 pl-9 pr-3 text-sm {sections[key].apply
+            class="flex min-h-10 items-center gap-x-3 pl-8 pr-3 text-xs font-medium {sections[key]
+              .apply
               ? 'bg-background text-primary'
               : ''}"
           >
@@ -496,7 +503,7 @@
           </div>
         {/each}
         <OverrideSection {...row('progressive')} label="Progressive rates">
-          <div class="p-4">
+          <div class="p-3">
             <ProgressiveRateSettings
               bind:enabled={sections.progressive.value.progressiveRatesEnabled}
               bind:durationHours={sections.progressive.value.progressiveDurationHours}
@@ -518,7 +525,7 @@
             />
           </div>
           {#snippet notice()}
-            <div role="status" class="px-4 text-xs text-foreground sm:pl-9">
+            <div role="status" class="px-3 text-xs text-foreground sm:pl-8">
               {#if preview.mixedTarget && flow}
                 <p class="pb-2">Ratio targets vary across selected instances.</p>
               {/if}
@@ -540,9 +547,9 @@
     </div>
 
     {#if saveError}
-      <p role="alert" class="px-4 pt-2 text-sm text-destructive">{saveError}</p>
+      <p role="alert" class="px-3 pt-2 text-xs text-destructive">{saveError}</p>
     {/if}
-    <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-3">
+    <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-2">
       <p role="status" class="text-xs text-muted-foreground">
         {changes} change{changes === 1 ? '' : 's'} · {selection}
       </p>
@@ -553,7 +560,7 @@
         <Button onclick={handleApply} size="sm" disabled={!canSubmit}>
           {#snippet children()}
             {#if saving}
-              Applying...
+              Applying…
             {:else}
               Apply changes
             {/if}

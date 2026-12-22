@@ -20,16 +20,6 @@
   let lastFirstValue = $state(null);
   let lastLastValue = $state(null);
 
-  // Colors
-  const COLORS = {
-    upload: '#10b981', // emerald-500
-    uploadLight: 'rgba(16, 185, 129, 0.15)',
-    download: '#3b82f6', // blue-500
-    downloadLight: 'rgba(59, 130, 246, 0.15)',
-    ratio: '#f59e0b', // amber-500
-    primary: '#8b5cf6', // violet-500
-  };
-
   // Calculate statistics for a data array
   function calcStats(data) {
     if (!data || data.length === 0) return { min: 0, max: 0, avg: 0 };
@@ -44,16 +34,26 @@
     // `system` is already resolved to a concrete theme in the store
     const isDark = THEMES[getEffectiveTheme()]?.isDark === true;
 
+    const css = getComputedStyle(document.documentElement);
+    const color = name => css.getPropertyValue(`--color-${name}`).trim();
+
     return {
       isDark,
-      text: isDark ? 'rgba(255, 255, 255, 0.7)' : 'rgba(0, 0, 0, 0.6)',
-      textStrong: isDark ? 'rgba(255, 255, 255, 0.9)' : 'rgba(0, 0, 0, 0.85)',
+      font: css.fontFamily,
+      upload: color('stat-upload'),
+      download: color('stat-download'),
+      ratio: color('stat-ratio'),
+      primary: color('primary'),
+      text: color('muted-foreground'),
+      textStrong: color('popover-foreground'),
       grid: isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.06)',
-      axisLine: isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.1)',
-      tooltipBg: isDark ? 'rgba(24, 24, 27, 0.95)' : 'rgba(255, 255, 255, 0.95)',
-      tooltipBorder: isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.1)',
+      axisLine: color('border'),
+      tooltipBg: color('popover'),
+      tooltipBorder: color('border'),
     };
   }
+
+  const fade = (color, alpha) => echarts.color.modifyAlpha(color, alpha);
 
   // Build tooltip configuration
   function buildTooltipConfig(theme) {
@@ -71,12 +71,12 @@
       axisPointer: {
         type: 'line',
         lineStyle: {
-          color: COLORS.primary,
+          color: theme.primary,
           width: 1,
           type: 'dashed',
         },
         crossStyle: {
-          color: COLORS.primary,
+          color: theme.primary,
         },
       },
       formatter: function (params) {
@@ -164,7 +164,7 @@
   }
 
   // Build series configuration
-  function buildSeriesConfig(uploadData, downloadData, ratioData) {
+  function buildSeriesConfig(uploadData, downloadData, ratioData, theme) {
     return [
       {
         name: 'Upload',
@@ -172,11 +172,11 @@
         smooth: 0.3,
         symbol: 'none',
         showSymbol: false,
-        lineStyle: { color: COLORS.upload, width: 2 },
+        lineStyle: { color: theme.upload, width: 2 },
         areaStyle: {
           color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: COLORS.uploadLight },
-            { offset: 1, color: 'rgba(16, 185, 129, 0)' },
+            { offset: 0, color: fade(theme.upload, 0.15) },
+            { offset: 1, color: fade(theme.upload, 0) },
           ]),
         },
         emphasis: { focus: 'series', lineStyle: { width: 2.5 } },
@@ -189,11 +189,11 @@
         smooth: 0.3,
         symbol: 'none',
         showSymbol: false,
-        lineStyle: { color: COLORS.download, width: 2 },
+        lineStyle: { color: theme.download, width: 2 },
         areaStyle: {
           color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: COLORS.downloadLight },
-            { offset: 1, color: 'rgba(59, 130, 246, 0)' },
+            { offset: 0, color: fade(theme.download, 0.15) },
+            { offset: 1, color: fade(theme.download, 0) },
           ]),
         },
         emphasis: { focus: 'series', lineStyle: { width: 2.5 } },
@@ -206,7 +206,7 @@
         smooth: 0.3,
         symbol: 'none',
         showSymbol: false,
-        lineStyle: { color: COLORS.ratio, width: 1.5, type: [4, 4] },
+        lineStyle: { color: theme.ratio, width: 1.5, type: [4, 4] },
         emphasis: { focus: 'series', lineStyle: { width: 2 } },
         data: ratioData,
         yAxisIndex: 1,
@@ -236,25 +236,25 @@
         bottom: 8,
         borderColor: 'transparent',
         backgroundColor: theme.isDark ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.03)',
-        fillerColor: theme.isDark ? 'rgba(139, 92, 246, 0.2)' : 'rgba(139, 92, 246, 0.15)',
+        fillerColor: fade(theme.primary, 0.2),
         handleIcon:
           'path://M-9.35,34.56V42m0-40V9.5m-2,0h4a2,2,0,0,1,2,2v21a2,2,0,0,1-2,2h-4a2,2,0,0,1-2-2v-21A2,2,0,0,1-11.35,9.5Z',
         handleSize: '80%',
-        handleStyle: { color: COLORS.primary, borderColor: COLORS.primary },
-        moveHandleStyle: { color: COLORS.primary },
+        handleStyle: { color: theme.primary, borderColor: theme.primary },
+        moveHandleStyle: { color: theme.primary },
         textStyle: { color: theme.text, fontSize: 10 },
         brushSelect: false,
         emphasis: {
-          handleStyle: { color: COLORS.primary, borderColor: COLORS.primary },
+          handleStyle: { color: theme.primary, borderColor: theme.primary },
         },
         dataBackground: {
           lineStyle: { color: theme.isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.1)' },
           areaStyle: { color: theme.isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.05)' },
         },
         selectedDataBackground: {
-          lineStyle: { color: COLORS.primary },
+          lineStyle: { color: theme.primary },
           areaStyle: {
-            color: theme.isDark ? 'rgba(139, 92, 246, 0.2)' : 'rgba(139, 92, 246, 0.15)',
+            color: fade(theme.primary, 0.2),
           },
         },
       },
@@ -442,6 +442,7 @@
 
     const option = {
       backgroundColor: 'transparent',
+      textStyle: { fontFamily: theme.font },
       animation: false,
       tooltip: buildTooltipConfig(theme),
       legend: { show: false },
@@ -454,7 +455,7 @@
       },
       xAxis: buildXAxisConfig(timeLabels, theme),
       yAxis: buildYAxesConfig(theme),
-      series: buildSeriesConfig(uploadData, downloadData, ratioData),
+      series: buildSeriesConfig(uploadData, downloadData, ratioData, theme),
       dataZoom: buildDataZoomConfig(theme),
     };
 
@@ -465,15 +466,11 @@
 <Card>
   <div class="flex h-8 items-center gap-2 border-b border-border px-2.5">
     <Activity size={13} class="text-muted-foreground" />
-    <span
-      class="flex-1 text-[0.625rem] font-semibold uppercase tracking-[0.16em] text-muted-foreground"
-    >
-      Performance
-    </span>
+    <span class="flex-1 text-xs font-semibold text-foreground"> Performance </span>
     {#if userHasZoomed}
       <button
         onclick={resetZoom}
-        class="flex cursor-pointer items-center gap-1 border border-border px-1.5 py-0.5 text-[0.625rem] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        class="flex cursor-pointer items-center gap-1 border border-border px-1.5 py-0.5 text-[0.6875rem] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         title="Reset zoom to show all data"
       >
         <RotateCcw size={11} />
@@ -487,33 +484,27 @@
     {#if stats}
       <div class="grid grid-cols-2 border border-border bg-background sm:grid-cols-4">
         <div class="border-b border-r border-border p-2 sm:border-b-0">
-          <div
-            class="mb-0.5 flex items-center gap-1.5 text-[0.5625rem] uppercase tracking-wider text-muted-foreground"
-          >
+          <div class="mb-0.5 flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
             <Upload size={10} class="text-stat-upload" />
             Upload
           </div>
           <div class="text-sm font-semibold tabular-nums text-stat-upload">
             {stats.current_upload_rate.toFixed(1)}
-            <span class="text-[0.5625rem] font-normal text-muted-foreground">KB/s</span>
+            <span class="text-[0.6875rem] font-normal text-muted-foreground">KB/s</span>
           </div>
         </div>
         <div class="border-b border-border p-2 sm:border-b-0 sm:border-r">
-          <div
-            class="mb-0.5 flex items-center gap-1.5 text-[0.5625rem] uppercase tracking-wider text-muted-foreground"
-          >
+          <div class="mb-0.5 flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
             <Download size={10} class="text-stat-download" />
             Download
           </div>
           <div class="text-sm font-semibold tabular-nums text-stat-download">
             {stats.current_download_rate.toFixed(1)}
-            <span class="text-[0.5625rem] font-normal text-muted-foreground">KB/s</span>
+            <span class="text-[0.6875rem] font-normal text-muted-foreground">KB/s</span>
           </div>
         </div>
         <div class="border-r border-border p-2">
-          <div
-            class="mb-0.5 flex items-center gap-1.5 text-[0.5625rem] uppercase tracking-wider text-muted-foreground"
-          >
+          <div class="mb-0.5 flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
             <Percent size={10} class="text-stat-ratio" />
             Ratio
           </div>
@@ -522,9 +513,7 @@
           </div>
         </div>
         <div class="p-2">
-          <div
-            class="mb-0.5 flex items-center gap-1.5 text-[0.5625rem] uppercase tracking-wider text-muted-foreground"
-          >
+          <div class="mb-0.5 flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
             <Clock size={10} />
             Elapsed
           </div>
@@ -543,21 +532,21 @@
           <div class="mb-1.5 flex items-center gap-4 px-1">
             <div class="flex items-center gap-1.5">
               <span class="h-0.5 w-3 bg-stat-upload"></span>
-              <span class="text-[0.625rem] text-muted-foreground">Upload</span>
-              <span class="tabular-nums text-[0.625rem] font-medium text-stat-upload">
+              <span class="text-[0.6875rem] text-muted-foreground">Upload</span>
+              <span class="tabular-nums text-[0.6875rem] font-medium text-stat-upload">
                 avg {uploadStats.avg.toFixed(1)} KB/s
               </span>
             </div>
             <div class="flex items-center gap-1.5">
               <span class="h-0.5 w-3 bg-stat-download"></span>
-              <span class="text-[0.625rem] text-muted-foreground">Download</span>
-              <span class="tabular-nums text-[0.625rem] font-medium text-stat-download">
+              <span class="text-[0.6875rem] text-muted-foreground">Download</span>
+              <span class="tabular-nums text-[0.6875rem] font-medium text-stat-download">
                 avg {downloadStats.avg.toFixed(1)} KB/s
               </span>
             </div>
             <div class="flex items-center gap-1.5">
               <span class="h-0.5 w-3 bg-stat-ratio"></span>
-              <span class="text-[0.625rem] text-muted-foreground">Ratio</span>
+              <span class="text-[0.6875rem] text-muted-foreground">Ratio</span>
             </div>
           </div>
         {:else}
@@ -570,7 +559,7 @@
             <div class="flex h-full w-full items-center justify-center">
               <div class="text-center">
                 <Activity size={24} class="mx-auto mb-1.5 text-muted-foreground opacity-50" />
-                <p class="text-[0.6875rem] text-muted-foreground">Waiting for data…</p>
+                <p class="text-xs text-muted-foreground">Waiting for data…</p>
               </div>
             </div>
           {/if}
@@ -585,9 +574,7 @@
           {@const leecherPercent = total > 0 ? (stats.leechers / total) * 100 : 50}
 
           <div class="flex h-[13.75rem] flex-col border border-border bg-background p-2">
-            <div
-              class="mb-2 flex items-center gap-1.5 text-[0.5625rem] uppercase tracking-wider text-muted-foreground"
-            >
+            <div class="mb-2 flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
               <Users size={10} />
               Peers
             </div>
@@ -595,7 +582,7 @@
             <!-- Total count -->
             <div class="mb-2 text-center">
               <div class="text-2xl font-bold tabular-nums text-foreground">{total}</div>
-              <div class="text-[0.625rem] text-muted-foreground">connected</div>
+              <div class="text-[0.6875rem] text-muted-foreground">connected</div>
             </div>
 
             <!-- Peer bars -->
@@ -603,8 +590,8 @@
               <!-- Seeders -->
               <div>
                 <div class="mb-1 flex items-center justify-between">
-                  <span class="text-[0.6875rem] text-muted-foreground">Seeders</span>
-                  <span class="tabular-nums text-[0.6875rem] font-semibold text-stat-upload">
+                  <span class="text-xs text-muted-foreground">Seeders</span>
+                  <span class="tabular-nums text-xs font-semibold text-stat-upload">
                     {stats.seeders}
                   </span>
                 </div>
@@ -619,8 +606,8 @@
               <!-- Leechers -->
               <div>
                 <div class="mb-1 flex items-center justify-between">
-                  <span class="text-[0.6875rem] text-muted-foreground">Leechers</span>
-                  <span class="tabular-nums text-[0.6875rem] font-semibold text-stat-leecher">
+                  <span class="text-xs text-muted-foreground">Leechers</span>
+                  <span class="tabular-nums text-xs font-semibold text-stat-leecher">
                     {stats.leechers}
                   </span>
                 </div>
@@ -635,9 +622,9 @@
 
             <!-- Ratio indicator -->
             <div class="mt-1.5 border-t border-border pt-1.5 text-center">
-              <span class="text-[0.625rem] text-muted-foreground">S/L ratio: </span>
+              <span class="text-[0.6875rem] text-muted-foreground">S/L ratio: </span>
               <span
-                class="tabular-nums text-[0.625rem] font-semibold {stats.leechers > 0
+                class="tabular-nums text-[0.6875rem] font-semibold {stats.leechers > 0
                   ? 'text-foreground'
                   : 'text-muted-foreground'}"
               >
@@ -651,7 +638,7 @@
           >
             <div class="text-center">
               <Users size={20} class="mx-auto mb-1.5 text-muted-foreground opacity-50" />
-              <p class="text-[0.6875rem] text-muted-foreground">No peer data</p>
+              <p class="text-xs text-muted-foreground">No peer data</p>
             </div>
           </div>
         {/if}

@@ -87,8 +87,8 @@
         />
       </div>
 
-      <h1 class="text-lg font-bold uppercase tracking-[0.18em] text-foreground">Rustatio</h1>
-      <p class="mt-1 text-[0.625rem] uppercase tracking-wider text-muted-foreground">
+      <h1 class="text-lg font-bold text-foreground">Rustatio</h1>
+      <p class="mt-1 text-[0.6875rem] text-muted-foreground">
         BitTorrent ratio faker · self-hosted
       </p>
     </div>
@@ -103,20 +103,15 @@
           <Lock size={13} class="text-stat-ratio" />
         </span>
         <div>
-          <h2 class="text-xs font-semibold uppercase tracking-wider text-foreground">
-            Authentication required
-          </h2>
-          <p class="text-[0.625rem] text-muted-foreground">Enter your API token to continue</p>
+          <h2 class="text-xs font-semibold text-foreground">Authentication required</h2>
+          <p class="text-[0.6875rem] text-muted-foreground">Enter your API token to continue</p>
         </div>
       </div>
 
       <!-- Card Body -->
       <form onsubmit={handleSubmit} class="space-y-4 p-4">
         <div>
-          <label
-            for="api-token"
-            class="mb-1 block text-[0.625rem] uppercase tracking-wider text-muted-foreground"
-          >
+          <label for="api-token" class="mb-1 block text-[0.6875rem] text-muted-foreground">
             API token
           </label>
           <div class="relative">
@@ -133,7 +128,7 @@
               disabled={isVerifying}
             />
           </div>
-          <p class="mt-1.5 text-[0.625rem] text-muted-foreground">
+          <p class="mt-1.5 text-[0.6875rem] text-muted-foreground">
             This is the <code class="border border-border bg-muted px-1 py-px text-foreground">
               AUTH_TOKEN
             </code> environment variable set on the server.
@@ -145,7 +140,7 @@
             id="remember-token"
             type="checkbox"
             bind:checked={rememberToken}
-            class="h-3.5 w-3.5 cursor-pointer rounded-none border-input accent-primary"
+            class="h-3.5 w-3.5 cursor-pointer"
             disabled={isVerifying}
           />
           <label
@@ -161,7 +156,7 @@
             class="flex items-start gap-2.5 border border-stat-leecher/40 bg-stat-leecher/10 p-2.5"
           >
             <AlertCircle size={14} class="mt-0.5 flex-shrink-0 text-stat-leecher" />
-            <p class="text-[0.6875rem] text-stat-leecher">{error}</p>
+            <p class="text-xs text-stat-leecher">{error}</p>
           </div>
         {/if}
 
@@ -179,7 +174,7 @@
 
     <!-- Footer -->
     <div class="mt-5 text-center">
-      <p class="text-[0.625rem] text-muted-foreground">Running in self-hosted server mode</p>
+      <p class="text-[0.6875rem] text-muted-foreground">Running in self-hosted server mode</p>
     </div>
   </div>
 </div>

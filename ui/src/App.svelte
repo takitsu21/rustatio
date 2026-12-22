@@ -869,7 +869,7 @@
         statusMessage: message,
         statusType: 'error',
       });
-      showErrorDialog('Torrent Load Failed', message);
+      showErrorDialog('Could not load torrent', message);
     }
   }
 
@@ -1797,14 +1797,14 @@
             {#if $activeInstance?.source === 'watch_folder'}
               <div class="mb-2 flex flex-wrap items-center gap-2">
                 <span
-                  class="inline-flex items-center gap-1 border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[0.625rem] text-primary"
+                  class="inline-flex items-center gap-1 border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[0.6875rem] text-primary"
                   title="This instance is managed by watch folder"
                 >
                   <FolderOpen size={11} />
                   Watch folder instance
                 </span>
                 <button
-                  class="inline-flex cursor-pointer items-center gap-1 border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[0.625rem] text-primary transition-colors hover:bg-primary/20"
+                  class="inline-flex cursor-pointer items-center gap-1 border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[0.6875rem] text-primary transition-colors hover:bg-primary/20"
                   onclick={() => {
                     const name =
                       $activeInstance?.torrent?.name || $activeInstance?.torrentPath || '';
@@ -1980,29 +1980,29 @@
   }}
   titleId="app-error-dialog-title"
   maxWidthClass="max-w-md"
-  panelClass="overflow-hidden"
+  panelClass="max-h-[85vh] flex flex-col"
 >
-  <div class="border-b border-border p-4">
+  <div class="flex-shrink-0 border-b border-border px-3 py-2">
     <h2 id="app-error-dialog-title" class="text-sm font-semibold text-foreground">
       {errorDialogTitle}
     </h2>
   </div>
-  <div class="space-y-4 p-4">
-    <p class="whitespace-pre-line text-xs leading-5 text-muted-foreground">
-      {errorDialogMessage}
-    </p>
-    <div class="flex justify-end">
-      <Button
-        onclick={() => {
-          errorDialogOpen = false;
-        }}
-        size="sm"
-      >
-        {#snippet children()}
-          OK
-        {/snippet}
-      </Button>
-    </div>
+  <p
+    class="min-h-0 flex-1 overflow-y-auto whitespace-pre-line p-3 text-xs leading-5 text-foreground wrap-anywhere"
+  >
+    {errorDialogMessage}
+  </p>
+  <div class="flex flex-shrink-0 items-center justify-end gap-2 border-t border-border px-3 py-2">
+    <Button
+      onclick={() => {
+        errorDialogOpen = false;
+      }}
+      size="sm"
+    >
+      {#snippet children()}
+        OK
+      {/snippet}
+    </Button>
   </div>
 </BaseModal>
 
@@ -2011,7 +2011,7 @@
   title="Close Rustatio?"
   message="Do you want to quit Rustatio or close it to the tray?"
   cancelLabel="Cancel"
-  secondaryLabel="Close to Tray"
+  secondaryLabel="Close to tray"
   confirmLabel="Quit"
   kind="danger"
   titleId="app-close-prompt-title"

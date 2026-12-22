@@ -36,9 +36,8 @@
     height: 100dvh;
     max-width: none;
     max-height: none;
-    background: #15171d;
-    color: #f2f4ff;
-    color-scheme: dark;
+    background: var(--color-background);
+    color: var(--color-foreground);
     padding: 0;
   }
 </style>

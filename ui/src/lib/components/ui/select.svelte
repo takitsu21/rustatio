@@ -200,7 +200,7 @@
     onkeydown={onButtonKeydown}
     aria-haspopup="listbox"
     aria-expanded={open}
-    class="flex h-8 w-full cursor-pointer items-center gap-2 border border-input bg-background px-2.5 text-xs text-foreground focus:border-ring focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+    class="flex h-8 w-full cursor-pointer items-center gap-2 border border-input bg-background px-2.5 text-xs text-foreground transition-colors focus-visible:border-ring disabled:cursor-not-allowed disabled:opacity-50"
   >
     {#if leading && selected}
       {@render leading(selected)}
@@ -217,13 +217,12 @@
       aria-label={label}
       tabindex="-1"
       onkeydown={onMenuKeydown}
-      class="fixed z-[90] max-h-72 overflow-y-auto border border-border bg-popover p-1 text-popover-foreground"
+      class="fixed z-[90] max-h-72 overflow-y-auto rounded-lg border border-border bg-popover shadow-lg animate-pop p-1 text-popover-foreground"
     >
       {#each groups as group, groupIndex (groupIndex)}
         {#if group.name}
           <div
-            class="px-2 py-1 text-[0.625rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground {groupIndex >
-            0
+            class="px-2 py-1 text-[0.6875rem] font-semibold text-muted-foreground {groupIndex > 0
               ? 'mt-1 border-t border-border pt-1.5'
               : ''}"
           >
@@ -235,7 +234,7 @@
             type="button"
             role="option"
             aria-selected={option.value === value}
-            class="flex w-full cursor-pointer items-center gap-2 px-2 py-1.5 text-left text-xs transition-colors {option.value ===
+            class="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors {option.value ===
             value
               ? 'bg-selected text-foreground'
               : 'text-muted-foreground hover:bg-muted hover:text-foreground'}"

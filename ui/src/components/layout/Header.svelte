@@ -6,28 +6,33 @@
   import McpClientsIndicator from '../common/McpClientsIndicator.svelte';
   import UpdateChecker from '../common/UpdateChecker.svelte';
   import { getRunMode } from '$lib/api.js';
+  import { viewMode } from '$lib/grid/gridStore.js';
 
   let { onToggleSidebar = () => {}, onOpenSettings = () => {} } = $props();
 
   const repository = 'https://github.com/takitsu21/rustatio';
+  const titles = { grid: 'Instances', watch: 'Watch folder' };
   const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 </script>
 
-<header class="flex h-9 shrink-0 items-center gap-2 border-b border-border bg-card px-2">
+<header class="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-card px-3">
   <!-- Mobile menu -->
   <button
-    class="inline-flex h-6 w-6 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground lg:hidden cursor-pointer"
+    class="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground lg:hidden cursor-pointer"
     onclick={onToggleSidebar}
     aria-label="Toggle menu"
   >
     <Menu size={15} />
   </button>
 
-  <!-- Identity -->
-  <div class="flex min-w-0 items-center gap-2">
+  <!-- The sidebar carries the brand on desktop, so the bar names the current view -->
+  <h1 class="hidden truncate text-sm font-semibold text-foreground lg:block">
+    {titles[$viewMode] ?? 'Instance'}
+  </h1>
+  <div class="flex min-w-0 items-center gap-2 lg:hidden">
     <img src="favicon-32x32.png" alt="Rustatio" width="16" height="16" class="flex-shrink-0" />
-    <span class="truncate text-xs font-semibold text-foreground">Rustatio</span>
-    <span class="hidden truncate text-[0.625rem] text-muted-foreground md:inline">
+    <span class="truncate text-sm font-semibold text-foreground">Rustatio</span>
+    <span class="hidden truncate text-[0.6875rem] text-muted-foreground md:inline">
       BitTorrent ratio faker
     </span>
   </div>
@@ -50,7 +55,7 @@
       href={repository}
       target="_blank"
       rel="noopener noreferrer"
-      class="inline-flex h-6 w-6 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+      class="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
       title="View Rustatio on GitHub"
       aria-label="GitHub repository"
     >
@@ -58,7 +63,7 @@
     </a>
 
     <button
-      class="inline-flex h-6 w-6 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer"
+      class="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer"
       onclick={onOpenSettings}
       title="Settings"
       aria-label="Open settings"
