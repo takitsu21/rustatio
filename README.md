@@ -100,8 +100,12 @@ Download the latest release for your platform from [Releases](https://github.com
 
 **Windows**
 
-1. Run the setup installer
-2. Launch Rustatio from the Start Menu
+Choose `x64` for Intel or AMD PCs, or `arm64` for Windows on Arm.
+
+- **Installer:** Run `Rustatio_<version>_<arch>-setup.exe`, then launch Rustatio from the Start Menu.
+- **Portable:** Extract `Rustatio_<version>_<arch>-portable.zip` into a writable folder and run `Rustatio.exe`. Keep `portable.flag` beside it. The portable edition uses the system [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) and stores settings, sessions, presets, MCP token/discovery files, cache and the WebView2 profile in `data/` beside the executable.
+
+Portable updates are manual. Quit Rustatio from the tray, then extract the new ZIP over the old files, keeping `data/`. To move the app, copy the entire folder. Protect it like your user profile: saved settings may contain credentials. On Windows, MCP uses owner-only file permissions, so enable MCP from a portable folder on NTFS. Recheck external paths such as watched folders after moving. Copying the folder can reset the MCP token, so reconfigure MCP clients if they stop connecting.
 
 **macOS**
 

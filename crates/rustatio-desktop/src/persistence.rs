@@ -124,6 +124,10 @@ fn state_file_path() -> PathBuf {
         return override_path;
     }
 
+    if let Some(dir) = crate::portable::data_dir() {
+        return dir.join("desktop-state.json");
+    }
+
     std::env::var("HOME").map_or_else(
         |_| PathBuf::from("desktop-state.json"),
         |home| PathBuf::from(home).join(".config").join("rustatio").join("desktop-state.json"),

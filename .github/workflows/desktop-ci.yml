@@ -54,3 +54,35 @@ jobs:
 
       - name: Run desktop CI checks
         run: mise run ci:desktop
+
+  windows-arm64:
+    name: Windows ARM64 build
+    runs-on: windows-latest
+    env:
+      TARGET: aarch64-pc-windows-msvc
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          cache: true
+
+      - name: Install Rust target
+        run: rustup target add "$TARGET"
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      # Catch cross-compilation failures before a release tag is pushed.
+      - name: Build and package portable app
+        run: |
+          mkdir -p ui/dist
+          cargo build --locked --release -p rustatio --target "$TARGET"
+          bash scripts/package-windows.sh "target/$TARGET/release/rustatio-desktop.exe" arm64 portable.zip

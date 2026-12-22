@@ -201,11 +201,13 @@ depends = ["ci:lint", "ci:rust"]
 run = "echo '✅ Core CI checks passed!'"
 
 [tasks."ci:desktop"]
-description = "Run desktop (Tauri) clippy checks"
+description = "Run desktop (Tauri) clippy checks and tests"
 depends = ["rust-install", "ui:dist"]
 run = [
     "echo '🔍 Running desktop clippy...'",
     "hk check --all --step tauri-clippy",
+    "echo '🧪 Running desktop tests with nextest...'",
+    "cargo nextest run --cargo-profile ci --no-fail-fast -p rustatio",
     "echo '✅ Desktop checks passed!'"
 ]
 

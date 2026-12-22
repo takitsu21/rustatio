@@ -1,5 +1,6 @@
 mod ops;
 
+use crate::portable;
 use crate::state::AppState;
 use rustatio_mcp::{input_schema, ToolSpec, TOOLS};
 use serde_json::Value;
@@ -25,13 +26,18 @@ fn tools() -> Vec<ToolDef<Wry>> {
 }
 
 pub fn plugin() -> TauriPlugin<Wry> {
-    Builder::<Wry>::new()
+    let mut builder = Builder::<Wry>::new()
         .server_info("Rustatio", env!("CARGO_PKG_VERSION"))
         .tools(tools())
         .preferred_port(43123)
         .autostart(false)
-        .require_approval(true)
-        .build()
+        .require_approval(true);
+
+    if let Some(dir) = portable::data_dir() {
+        builder = builder.data_dir(dir.join("mcp-commands"));
+    }
+
+    builder.build()
 }
 
 pub async fn autostart(app: AppHandle<Wry>) {

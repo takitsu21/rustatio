@@ -246,10 +246,13 @@ impl AppConfig {
 
     /// Load from default path or create default config if not exists
     pub fn load_or_default() -> Self {
-        let path = Self::default_path();
+        Self::load_or_default_at(&Self::default_path())
+    }
 
+    /// Load or initialize configuration at the supplied path.
+    pub fn load_or_default_at(path: &Path) -> Self {
         if path.exists() {
-            Self::load(&path).unwrap_or_else(|e| {
+            Self::load(path).unwrap_or_else(|e| {
                 log::warn!("Failed to load config from {}: {e}. Using defaults.", path.display());
                 Self::default()
             })
@@ -263,7 +266,7 @@ impl AppConfig {
                 }
             }
 
-            if let Err(e) = config.save(&path) {
+            if let Err(e) = config.save(path) {
                 log::warn!("Failed to save default config: {e}");
             } else {
                 log::info!("Created default config at {}", path.display());

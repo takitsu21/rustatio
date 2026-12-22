@@ -34,7 +34,7 @@
 
   <!-- Global actions -->
   <div class="ml-auto flex items-center gap-0.5">
-    {#if isTauri || getRunMode() === 'server'}
+    {#if isTauri ? !window.__RUSTATIO_PORTABLE__ : getRunMode() === 'server'}
       <UpdateChecker server={!isTauri} />
     {/if}
     <McpClientsIndicator />

@@ -486,6 +486,11 @@ jobs:
             name: "Windows-amd64"
             arch: "amd64"
             os_name: "Windows"
+          - platform: "windows-latest"
+            args: "--target aarch64-pc-windows-msvc --bundles nsis"
+            name: "Windows-arm64"
+            arch: "arm64"
+            os_name: "Windows"
 
     runs-on: ${{ matrix.platform }}
     permissions:
@@ -587,6 +592,20 @@ jobs:
           args: ${{ matrix.args }}
           includeUpdaterJson: true
           updaterJsonKeepUniversal: false
+
+      - name: Package portable Windows app
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare-release.outputs.tag }}
+          VERSION: ${{ needs.prepare-release.outputs.version }}
+          TARGET: ${{ steps.target.outputs.target }}
+          ARCH: ${{ matrix.arch == 'amd64' && 'x64' || matrix.arch }}
+        run: |
+          archive="Rustatio_${VERSION}_${ARCH}-portable.zip"
+          bash scripts/package-windows.sh "target/$TARGET/release/rustatio-desktop.exe" "$ARCH" "$archive"
+          gh release upload "$TAG" "$archive" --clobber
 
       - name: Verify RPM signature before publishing
         if: matrix.name == 'Linux-amd64'
