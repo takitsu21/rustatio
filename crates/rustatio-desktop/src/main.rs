@@ -5,6 +5,7 @@ mod commands;
 mod logging;
 mod mcp;
 mod persistence;
+mod portable;
 mod restore;
 mod scheduler;
 mod state;

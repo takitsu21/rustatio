@@ -50,6 +50,9 @@
     const base = `${GITHUB_REPO}/releases/download/${version}`;
     return {
       windows: `${base}/Rustatio_${versionNumber}_x64-setup.exe`,
+      windowsArm: `${base}/Rustatio_${versionNumber}_arm64-setup.exe`,
+      portable: `${base}/Rustatio_${versionNumber}_x64-portable.zip`,
+      portableArm: `${base}/Rustatio_${versionNumber}_arm64-portable.zip`,
       macos: `${base}/Rustatio_${versionNumber}_x64.dmg`,
       debian: `${base}/Rustatio_${versionNumber}_amd64.deb`,
       fedora: `${base}/Rustatio_${versionNumber}_x86_64.rpm`,
@@ -129,7 +132,10 @@
     if (!assets) return [];
 
     return [
-      { label: 'Windows (.exe)', os: 'windows', url: assets.windows },
+      { label: 'Windows x64 (.exe)', os: 'windows', url: assets.windows },
+      { label: 'Windows ARM64 (.exe)', os: 'windows', url: assets.windowsArm },
+      { label: 'Windows x64 portable (.zip)', os: 'windows', url: assets.portable },
+      { label: 'Windows ARM64 portable (.zip)', os: 'windows', url: assets.portableArm },
       { label: 'macOS (.dmg)', os: 'macos', url: assets.macos },
       { label: 'Debian/Ubuntu (.deb)', os: 'debian', url: assets.debian },
       { label: 'Fedora/RHEL (.rpm)', os: 'fedora', url: assets.fedora },
@@ -162,7 +168,7 @@
     <div
       class="absolute right-0 top-[calc(100%+0.25rem)] z-50 max-h-[26.25rem] min-w-[13.75rem] overflow-y-auto border border-border bg-popover p-1 text-popover-foreground"
     >
-      {#each downloadOptions.filter(opt => opt.os !== getCurrentDownloadOS()) as option (option.url)}
+      {#each downloadOptions.filter(opt => opt.url !== downloadUrl) as option (option.url)}
         <a
           href={option.url}
           download

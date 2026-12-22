@@ -8,6 +8,7 @@ use tokio::sync::RwLock;
 use crate::commands;
 use crate::mcp;
 use crate::persistence;
+use crate::portable;
 use crate::restore;
 use crate::scheduler;
 use crate::state::AppState;
@@ -17,9 +18,28 @@ use crate::watch;
 pub fn run() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
+    if let Some(dir) = portable::data_dir() {
+        if let Err(error) = portable::prepare_data_dir(dir) {
+            log::error!("{error}");
+            // Pass the message as data: PowerShell also treats curly quotes in paths as delimiters.
+            let _ = std::process::Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-Command",
+                    "Add-Type -AssemblyName PresentationFramework; [System.Windows.MessageBox]::Show($env:RUSTATIO_ERROR, 'Rustatio') | Out-Null",
+                ])
+                .env("RUSTATIO_ERROR", &error)
+                .status();
+            return;
+        }
+    }
+
     log::info!("Starting Rustatio v{} (Multi-Instance)", env!("CARGO_PKG_VERSION"));
 
-    let config = AppConfig::load_or_default();
+    let config = AppConfig::load_or_default_at(&portable::config_path());
 
     let saved_state = persistence::load_state();
     let next_id = saved_state.next_instance_id.max(1);
@@ -57,7 +77,10 @@ pub fn run() {
     let app_state = AppState {
         fakers: Arc::clone(&fakers_for_exit),
         catalog: Arc::new(rustatio_core::CatalogService::new_with_client(
-            rustatio_core::CatalogService::default_cache_path(),
+            portable::data_dir()
+                .map_or_else(rustatio_core::CatalogService::default_cache_path, |dir| {
+                    dir.join("client-versions.json")
+                }),
             None,
             Arc::clone(&http_client),
         )),
@@ -80,9 +103,17 @@ pub fn run() {
 
     let should_exit_for_tray = Arc::clone(&should_exit);
 
-    let app = tauri::Builder::default()
+    let mut context = tauri::generate_context!();
+    let mut builder = tauri::Builder::default();
+    if portable::data_dir().is_some() {
+        // Absolute WebView2 profile paths require the window builder.
+        context.config_mut().app.windows[0].create = false;
+    } else {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    }
+
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_os::init())
@@ -159,6 +190,12 @@ pub fn run() {
             commands::cancel_close_prompt,
         ])
         .setup(move |app| {
+            if let Some(dir) = portable::data_dir() {
+                tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                    .data_directory(dir.join("WebView2"))
+                    .initialization_script("window.__RUSTATIO_PORTABLE__ = true;")
+                    .build()?;
+            }
             rustatio_core::logger::init_logger(app.handle().clone());
 
             tray::install(app, &should_exit_for_tray)?;
@@ -258,7 +295,7 @@ pub fn run() {
                 }
             }
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application");
 
     app.run(move |app_handle, event| {

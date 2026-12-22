@@ -23,7 +23,7 @@ pub async fn update_config(config: AppConfig, state: State<'_, AppState>) -> Res
     let mut app_config = state.config.write().await;
     *app_config = config.clone();
 
-    let path = AppConfig::default_path();
+    let path = crate::portable::config_path();
     config.save(&path).map_err(|e| format!("Failed to save config: {e}"))?;
 
     log::info!("Configuration updated and saved");
