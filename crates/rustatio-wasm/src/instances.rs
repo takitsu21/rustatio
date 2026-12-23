@@ -218,12 +218,8 @@ pub async fn resume_faker(id: u32) -> Result<(), JsValue> {
 pub async fn recover_tracker_faker(id: u32) -> Result<JsValue, JsValue> {
     rustatio_core::logger::set_instance_context(Some(id));
     state::with_instance(id, |mut instance| async move {
-        let result = match instance.faker.recover_tracker().map(|stats| state::to_js(&stats)) {
-            Ok(stats) => stats,
-            Err(error) => return (instance, Err(state::js_error(error))),
-        };
-
-        (instance, result)
+        let result = instance.faker.recover_tracker().await;
+        (instance, result.map_err(state::js_error).and_then(|stats| state::to_js(&stats)))
     })
     .await
 }
