@@ -197,9 +197,10 @@ async fn run_batch(
                     .push(json!({"id": id.to_string(), "ok": false, "error": error.to_string()})),
             },
             rustatio_mcp::view::BatchAction::Stop => {
-                let stats = faker.stats_snapshot();
                 match faker.stop().await {
                     Ok(()) => {
+                        // Read the totals once stopped: only then do they include a pending tick.
+                        let stats = faker.stats_snapshot();
                         if let Some(instance) = state.fakers.write().await.get_mut(&id) {
                             instance.cumulative_uploaded = stats.uploaded;
                             instance.cumulative_downloaded = stats.downloaded;

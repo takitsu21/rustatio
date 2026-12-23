@@ -121,8 +121,9 @@ async fn stop_fakers(state: &AppState, fakers: Vec<FakerRef>) -> Vec<(u32, Resul
     let mut tasks = JoinSet::new();
     for (id, faker) in fakers {
         tasks.spawn(async move {
-            let stats = faker.stats_snapshot();
-            (id, faker.stop().await.map(|()| stats).map_err(|e| e.to_string()))
+            // Read the totals once stopped: only then do they include a pending tick.
+            let result = faker.stop().await.map(|()| faker.stats_snapshot());
+            (id, result.map_err(|e| e.to_string()))
         });
     }
 
@@ -782,14 +783,21 @@ mod tests {
         tokio::time::timeout(std::time::Duration::from_secs(5), wait).await.is_ok_and(|r| r.is_ok())
     }
 
-    #[tokio::test]
-    async fn grid_start_and_stop_update_the_peer_port() -> Result<(), Box<dyn std::error::Error>> {
+    /// Tracker that answers announces and leaves scrapes pending.
+    async fn tracker() -> std::io::Result<String> {
         let tracker = TcpListener::bind("127.0.0.1:0").await?;
         let announce = format!("http://{}/announce", tracker.local_addr()?);
         tokio::spawn(async move {
             while let Ok((mut stream, _)) = tracker.accept().await {
                 let mut request = [0u8; 2048];
                 let _ = stream.read(&mut request).await;
+                if request.starts_with(b"GET /scrape") {
+                    tokio::spawn(async move {
+                        let _open = stream;
+                        std::future::pending::<()>().await;
+                    });
+                    continue;
+                }
                 let body = "d8:completei5e10:incompletei3e8:intervali1800ee";
                 let head = "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length:";
                 let _ = stream
@@ -797,6 +805,12 @@ mod tests {
                     .await;
             }
         });
+        Ok(announce)
+    }
+
+    #[tokio::test]
+    async fn grid_start_and_stop_update_the_peer_port() -> Result<(), Box<dyn std::error::Error>> {
+        let announce = tracker().await?;
         let port = TcpListener::bind("0.0.0.0:0").await?.local_addr()?.port();
 
         let state = app_state();
@@ -835,6 +849,37 @@ mod tests {
         assert_eq!(stop_fakers(&state, vec![(5, faker)]).await, [(5, Ok(()))]);
         assert!(wait_for_port(&mut status, None).await, "should stop listening after a grid stop");
         listener.lock().await.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn grid_stop_keeps_transfers_of_a_tick_waiting_for_the_tracker(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let state = app_state();
+        let config =
+            FakerConfig { upload_rate: 1000.0, scrape_interval: 0, ..FakerConfig::default() };
+        insert_instance(&state, 5, config.clone()).await;
+        let info = Arc::new(TorrentInfo { announce: tracker().await?, ..torrent() });
+        let client = rustatio_core::reqwest::Client::builder().no_proxy().build()?;
+        let faker = Arc::new(RatioFakerHandle::new(RatioFaker::new(info, config, Some(client))?));
+        if let Some(instance) = state.fakers.write().await.get_mut(&5) {
+            instance.faker = Arc::clone(&faker);
+        }
+
+        faker.start().await?;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let tick = tokio::spawn({
+            let faker = Arc::clone(&faker);
+            async move { faker.update_stats_only().await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(!tick.is_finished());
+
+        assert_eq!(stop_fakers(&state, vec![(5, Arc::clone(&faker))]).await, [(5, Ok(()))]);
+        tick.abort();
+        let kept = state.fakers.read().await.get(&5).map(|instance| instance.cumulative_uploaded);
+        assert!(kept > Some(0));
+        assert_eq!(kept, Some(faker.stats_snapshot().uploaded));
         Ok(())
     }
 

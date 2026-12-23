@@ -187,12 +187,13 @@ pub async fn stop_faker(
     let faker = faker_handle(&state, instance_id).await?;
 
     // HTTP happens here (announce Stopped) — only this instance is locked
-    let final_stats = faker.stats_snapshot();
     faker.stop().await.map_err(|e| {
         let error_msg = format!("Failed to stop faker: {e}");
         log_and_emit!(&app, instance_id, error, "{}", error_msg);
         error_msg
     })?;
+    // Read the totals once stopped: only then do they include a pending tick.
+    let final_stats = faker.stats_snapshot();
 
     // Brief write lock to update cumulative stats
     {
