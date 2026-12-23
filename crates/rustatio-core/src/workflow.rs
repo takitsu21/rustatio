@@ -365,7 +365,14 @@ impl Workflow {
                         return no;
                     }
                     let yes = self.evaluate_from(block.next, result, stats, config);
-                    return if yes.action.is_none() { yes } else { no };
+                    if yes.action.is_none() {
+                        return yes;
+                    }
+                    // A deletion cannot be undone, so both answers must agree on it.
+                    let same = yes.action == no.action && yes.delete_file == no.delete_file;
+                    let deletes =
+                        [yes.action, no.action].contains(&Some(PostStopAction::DeleteInstance));
+                    return if deletes && !same { result } else { no };
                 }
             }
             match block.kind {
@@ -430,6 +437,7 @@ mod tests {
         let ratio = json!({"metric":"ratio","op":">=","value":2});
         let stop = Some(PostStopAction::StopSeeding);
         let idle = Some(PostStopAction::Idle);
+        let delete = Some(PostStopAction::DeleteInstance);
         // Blocks after the trigger, then the action below and above ratio 2.
         for (blocks, below, above) in [
             (
@@ -464,6 +472,25 @@ mod tests {
                 idle,
                 None,
             ),
+            // Only one answer deletes, or deletes the file: wait for the counts.
+            (
+                json!([{"kind":"condition","metric":"seeders","op":"<","value":5,"next":2,"otherwise":3},
+                {"kind":"idle"}, {"kind":"delete_file"}]),
+                None,
+                None,
+            ),
+            (
+                json!([{"kind":"condition","metric":"seeders","op":"<","value":5,"next":2,"otherwise":3},
+                {"kind":"delete"}, {"kind":"delete_file"}]),
+                None,
+                None,
+            ),
+            (
+                json!([{"kind":"condition","metric":"seeders","op":"<","value":5,"next":2,"otherwise":3},
+                {"kind":"delete"}, {"kind":"delete"}]),
+                delete,
+                delete,
+            ),
         ] {
             let mut all = vec![json!({"kind":"update","next":1})];
             all.extend(blocks.as_array().cloned().unwrap_or_default());
@@ -472,7 +499,9 @@ mod tests {
             let mut stats = RatioFaker::stats_from_config(&config);
             for (ratio, want) in [(1.0, below), (2.0, above)] {
                 stats.ratio = ratio;
-                assert_eq!(flow.evaluate(&stats, &config).action, want, "{blocks} at {ratio}");
+                let decision = flow.evaluate(&stats, &config);
+                assert_eq!(decision.action, want, "{blocks} at {ratio}");
+                assert!(!decision.delete_file, "{blocks} at {ratio}");
             }
         }
         Ok(())
