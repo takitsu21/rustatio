@@ -394,7 +394,8 @@ jobs:
 
   merge-docker:
     name: Merge Docker Manifests
-    needs: [prepare-release, build-docker]
+    # Tagging makes the images public, so wait until everything else is ready to publish.
+    needs: [prepare-release, prepare-pages, build-tauri, build-cli, build-server, build-docker]
     runs-on: ubuntu-26.04
     permissions:
       packages: write
