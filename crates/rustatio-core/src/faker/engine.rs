@@ -107,7 +107,8 @@ struct TickInputs {
     left: u64,
     seeders: i64,
     leechers: i64,
-    peers_known: bool,
+    seeders_known: bool,
+    leechers_known: bool,
     torrent_size: u64,
     start_time: Instant,
     config: FakerConfig,
@@ -378,7 +379,8 @@ impl RatioFaker {
         self.stats.last_announce = None;
         self.stats.next_announce = None;
         self.stats.announce_count = 0;
-        self.stats.peers_known = false;
+        self.stats.seeders_known = false;
+        self.stats.leechers_known = false;
         self.stats.stop_condition_met = false;
         self.stats.delete_torrent_file = false;
         self.stats.is_idling = false;
@@ -441,13 +443,14 @@ impl RatioFaker {
     const fn record_announce_peers(&mut self, response: &AnnounceResponse) {
         if let Some(seeders) = response.complete {
             self.stats.seeders = seeders;
+            self.stats.seeders_known = true;
         }
         if let Some(leechers) = response.incomplete {
             self.stats.leechers = leechers;
+            self.stats.leechers_known = true;
         }
-        if response.complete.is_some() && response.incomplete.is_some() {
-            self.stats.peers_known = true;
-        } else if !self.stats.peers_known && self.scrape_failures == 0 {
+        let peers_known = self.stats.seeders_known && self.stats.leechers_known;
+        if !peers_known && self.scrape_failures == 0 {
             // Only a scrape can tell: do not wait for the next one.
             self.last_scrape = None;
         }
@@ -734,7 +737,8 @@ impl RatioFaker {
             left: stats.left,
             seeders: stats.seeders,
             leechers: stats.leechers,
-            peers_known: stats.peers_known,
+            seeders_known: stats.seeders_known,
+            leechers_known: stats.leechers_known,
             torrent_size: self.torrent.total_size,
             start_time: self.start_time,
             config: self.config.clone(),
@@ -794,7 +798,7 @@ impl RatioFaker {
 
         let config = &inputs.config;
 
-        if config.idle_when_no_leechers && inputs.leechers == 0 && inputs.peers_known {
+        if config.idle_when_no_leechers && inputs.leechers == 0 && inputs.leechers_known {
             log_debug!("Idling: no leechers to upload to");
             upload = 0.0;
             is_idling = true;
@@ -804,7 +808,7 @@ impl RatioFaker {
         if config.idle_when_no_seeders
             && inputs.seeders == 0
             && inputs.left > 0
-            && inputs.peers_known
+            && inputs.seeders_known
         {
             log_debug!("Idling: no seeders to download from (left={})", inputs.left);
             download = 0.0;
@@ -904,7 +908,8 @@ impl RatioFaker {
             Ok(scrape_response) => {
                 self.stats.seeders = scrape_response.complete;
                 self.stats.leechers = scrape_response.incomplete;
-                self.stats.peers_known = true;
+                self.stats.seeders_known = true;
+                self.stats.leechers_known = true;
                 self.last_scrape = Some(now);
                 self.scrape_failures = 0;
                 log_debug!(

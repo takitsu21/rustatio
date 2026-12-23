@@ -843,7 +843,7 @@ fn stopping_clears_rates_and_prevents_late_ticks_from_restoring_idle() -> Result
     let config = FakerConfig { idle_when_no_leechers: true, ..FakerConfig::default() };
     let mut faker = RatioFaker::new(torrent, config, None)?;
     faker.stats.state = FakerState::Running;
-    faker.stats.peers_known = true;
+    faker.stats.leechers_known = true;
     faker.tick(Instant::now());
     assert!(faker.stats.is_idling);
     assert!(faker.begin_stop().is_some());
@@ -1218,6 +1218,59 @@ fn announces_without_peer_counts_keep_the_scraped_ones() -> Result<()> {
     faker.apply_start_result(Ok(announce_without_peers()));
     faker.plan_tick(now, true);
     assert!(!faker.stats.is_idling);
+    Ok(())
+}
+
+#[test]
+fn a_single_peer_count_is_used_without_the_other() -> Result<()> {
+    let config = FakerConfig {
+        idle_when_no_leechers: true,
+        idle_when_no_seeders: true,
+        completion_percent: 0.0,
+        ..FakerConfig::default()
+    };
+    for (complete, incomplete, reason) in
+        [(None, Some(0), "no_leechers"), (Some(0), None, "no_seeders")]
+    {
+        let mut faker = RatioFaker::new(torrent([36u8; 20]), config.clone(), None)?;
+        faker.begin_start();
+        faker.apply_start_result(Ok(AnnounceResponse {
+            complete,
+            incomplete,
+            ..announce_response(1800)
+        }));
+
+        // The missing count is still asked for right away.
+        assert!(faker.plan_tick(Instant::now(), true).scrape.is_some());
+        assert_eq!(faker.stats.idling_reason.as_deref(), Some(reason));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_final_action_waits_for_peer_counts_without_transfers(
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let workflow = serde_json::json!({
+        "name": "Peers",
+        "blocks": [
+            {"kind": "update", "next": 1},
+            {"kind": "condition", "metric": "seeders", "op": "<", "value": 5, "next": 2, "otherwise": 3},
+            {"kind": "idle"},
+            {"kind": "stop"}
+        ]
+    });
+    let (mut faker, now) = running_faker([37; 20], workflow, FakerConfig::default())?;
+    faker.apply_start_result(Ok(announce_without_peers()));
+
+    let now = now + Duration::from_secs(60);
+    let plan = faker.plan_tick(now, true);
+    assert!(plan.stop.is_none());
+    assert!(plan.scrape.is_some());
+    assert_eq!(faker.stats.session_uploaded, 0);
+
+    faker.apply_scrape_result(&Ok(scrape_response(4, 1)), now);
+    assert!(faker.plan_tick(now, true).stop.is_some());
+    assert_eq!(faker.stats.post_stop_action, PostStopAction::Idle);
     Ok(())
 }
 

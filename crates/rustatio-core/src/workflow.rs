@@ -174,7 +174,12 @@ struct Rule {
 impl Rule {
     /// `None` when the rule needs peer counts the tracker has not sent yet.
     fn matches(self, stats: &FakerStats, config: &FakerConfig) -> Option<bool> {
-        if matches!(self.metric, Metric::Seeders | Metric::Leechers) && !stats.peers_known {
+        let known = match self.metric {
+            Metric::Seeders => stats.seeders_known,
+            Metric::Leechers => stats.leechers_known,
+            _ => true,
+        };
+        if !known {
             return None;
         }
         let current = self.metric.read(stats);
@@ -359,7 +364,7 @@ impl Workflow {
                 Some(true) => {}
                 Some(false) => cursor = block.otherwise,
                 None => {
-                    // Actions are final, so only act when both answers lead to one.
+                    // Actions are final, so only act when both answers lead to the same one.
                     let no = self.evaluate_from(block.otherwise, result, stats, config);
                     if no.action.is_none() {
                         return no;
@@ -368,11 +373,12 @@ impl Workflow {
                     if yes.action.is_none() {
                         return yes;
                     }
-                    // A deletion cannot be undone, so both answers must agree on it.
                     let same = yes.action == no.action && yes.delete_file == no.delete_file;
-                    let deletes =
-                        [yes.action, no.action].contains(&Some(PostStopAction::DeleteInstance));
-                    return if deletes && !same { result } else { no };
+                    if same {
+                        return no;
+                    }
+                    // Both answers end the transfers: hold them until the counts tell which.
+                    return Decision { upload: Some(0.0), download: Some(0.0), ..result };
                 }
             }
             match block.kind {
@@ -405,7 +411,8 @@ mod tests {
     fn grouped_conditions_route_both_outputs() -> Result<(), serde_json::Error> {
         let config = FakerConfig::default();
         let mut stats = RatioFaker::stats_from_config(&config);
-        stats.peers_known = true;
+        stats.seeders_known = true;
+        stats.leechers_known = true;
         for kind in ["and", "or"] {
             let graph = json!({"name":"Group","blocks":[
                 {"kind":"update","next":1},
@@ -452,13 +459,13 @@ mod tests {
                 None,
                 None,
             ),
-            // A later ratio limit still applies.
+            // A later ratio limit holds transfers, but the action waits for the counts.
             (
                 json!([{"kind":"condition","metric":"seeders","op":"<","value":5,"next":2,"otherwise":3},
                 {"kind":"idle"}, {"kind":"condition","metric":"ratio","op":">=","value":2,"next":4},
                 {"kind":"stop"}]),
                 None,
-                stop,
+                None,
             ),
             // The known rule settles the group when it can.
             (
@@ -470,6 +477,13 @@ mod tests {
                 json!([{"kind":"and","conditions":[low, ratio],"next":2,"otherwise":3},
                 {"kind":"upload","value":9}, {"kind":"idle"}]),
                 idle,
+                None,
+            ),
+            // The answers lead to different actions: wait for the counts.
+            (
+                json!([{"kind":"condition","metric":"seeders","op":"<","value":5,"next":2,"otherwise":3},
+                {"kind":"idle"}, {"kind":"stop"}]),
+                None,
                 None,
             ),
             // Only one answer deletes, or deletes the file: wait for the counts.
@@ -538,7 +552,8 @@ mod tests {
     ) -> Result<(FakerConfig, FakerStats), Box<dyn std::error::Error>> {
         let mut config = FakerConfig::default();
         let mut stats = RatioFaker::stats_from_config(&config);
-        stats.peers_known = true;
+        stats.seeders_known = true;
+        stats.leechers_known = true;
         let step = f64::from(offset);
         match metric {
             "ratio" => stats.ratio = step.mul_add(0.01, 2.0),
