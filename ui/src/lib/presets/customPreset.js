@@ -1,3 +1,4 @@
+import { roundPercent } from '../core/format.js';
 import { convert, validate } from '../core/workflow.js';
 
 export const disabledAutomation = {
@@ -126,7 +127,7 @@ export function buildCustomPreset(
       downloadRate: instance.downloadRate,
       port: instance.port,
       vpnPortSync: instance.vpnPortSync ?? false,
-      completionPercent: instance.completionPercent,
+      completionPercent: roundPercent(instance.completionPercent),
       randomizeRates: instance.randomizeRates,
       randomRangePercent: instance.randomRangePercent,
       updateIntervalSeconds: instance.updateIntervalSeconds,
