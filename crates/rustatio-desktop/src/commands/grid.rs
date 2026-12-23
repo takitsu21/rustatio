@@ -297,6 +297,10 @@ async fn import_torrent_files(
     }
     drop(next_id);
 
+    if !imported.is_empty() {
+        state.save_applied_change().await;
+    }
+
     log_and_emit!(
         app,
         info,
@@ -575,38 +579,11 @@ pub async fn grid_delete(
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<GridActionResponse, String> {
-    let mut succeeded = Vec::new();
-    let mut failed = Vec::new();
-
-    let removed: Vec<_> = {
-        let mut fakers = state.fakers.write().await;
-        ids.iter().map(|id| (*id, fakers.remove(id))).collect()
-    };
-
-    let mut join_set = JoinSet::new();
-    for (id, instance_opt) in removed {
-        match instance_opt {
-            Some(instance) => {
-                join_set.spawn(async move {
-                    let _ = instance.faker.stop().await;
-                    id
-                });
-            }
-            None => failed.push(not_found(id)),
-        }
+    let (succeeded, missing) = state.delete_instances(ids).await;
+    for id in &succeeded {
+        log_and_emit!(&app, *id, info, "Deleted via grid action");
     }
-
-    while let Some(result) = join_set.join_next().await {
-        match result {
-            Ok(id) => {
-                log_and_emit!(&app, id, info, "Deleted via grid action");
-                succeeded.push(id);
-            }
-            Err(e) => log::error!("Grid delete join error: {e}"),
-        }
-    }
-
-    Ok(GridActionResponse { succeeded, failed })
+    Ok(GridActionResponse { succeeded, failed: missing.into_iter().map(not_found).collect() })
 }
 
 #[tauri::command]
@@ -667,25 +644,7 @@ pub async fn grid_tag(
     remove_tags: Vec<String>,
     state: State<'_, AppState>,
 ) -> Result<u32, String> {
-    let mut fakers = state.fakers.write().await;
-    let mut updated = 0u32;
-
-    for id in ids {
-        if let Some(instance) = fakers.get_mut(&id) {
-            for tag in &remove_tags {
-                instance.tags.retain(|t| t != tag);
-            }
-            for tag in &add_tags {
-                if !instance.tags.contains(tag) {
-                    instance.tags.push(tag.clone());
-                }
-            }
-            updated += 1;
-        }
-    }
-
-    drop(fakers);
-    Ok(updated)
+    Ok(state.change_tags(&ids, &add_tags, &remove_tags).await)
 }
 
 #[tauri::command]
@@ -694,17 +653,7 @@ pub async fn set_instance_tags(
     tags: Vec<String>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let mut fakers = state.fakers.write().await;
-
-    if let Some(instance) = fakers.get_mut(&instance_id) {
-        instance.tags = tags;
-        Ok(())
-    } else {
-        Err(format!("Instance {instance_id} not found"))
-    }?;
-
-    drop(fakers);
-    Ok(())
+    state.set_tags(instance_id, tags).await
 }
 
 #[tauri::command]

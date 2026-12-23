@@ -6,6 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use tokio::sync::{Mutex, RwLock};
+use tokio::task::JoinSet;
 
 use crate::persistence;
 use crate::persistence::{
@@ -81,6 +82,8 @@ pub struct AppState {
     pub should_exit: Arc<AtomicBool>,
     pub close_prompt_open: Arc<AtomicBool>,
     pub peer_listener: Arc<RwLock<Option<PeerListenerHandle>>>,
+    /// Held from snapshot to write, so an older snapshot cannot overwrite a newer one.
+    pub save_lock: Arc<Mutex<()>>,
     pub peer_listener_status: Arc<RwLock<rustatio_core::peer_listener::PeerListenerStatus>>,
 }
 
@@ -348,8 +351,73 @@ impl AppState {
     }
 
     pub async fn save_state(&self) -> Result<(), String> {
+        let _saving = self.save_lock.lock().await;
         let persisted = self.build_persisted_state().await;
         persistence::save_state(&persisted)
+    }
+
+    /// Save a change that is already applied. The periodic save retries on failure.
+    pub async fn save_applied_change(&self) {
+        if let Err(error) = self.save_state().await {
+            log::warn!("Failed to save state, will retry: {error}");
+        }
+    }
+
+    pub async fn set_tags(&self, id: u32, tags: Vec<String>) -> Result<(), String> {
+        self.fakers
+            .write()
+            .await
+            .get_mut(&id)
+            .ok_or_else(|| format!("Instance {id} not found"))?
+            .tags = tags;
+        self.save_applied_change().await;
+        Ok(())
+    }
+
+    /// Remove then add tags on several instances. Returns how many were found.
+    pub async fn change_tags(&self, ids: &[u32], add: &[String], remove: &[String]) -> u32 {
+        let mut updated = 0;
+        {
+            let mut fakers = self.fakers.write().await;
+            for id in ids {
+                let Some(instance) = fakers.get_mut(id) else { continue };
+                instance.tags.retain(|tag| !remove.contains(tag));
+                for tag in add {
+                    if !instance.tags.contains(tag) {
+                        instance.tags.push(tag.clone());
+                    }
+                }
+                updated += 1;
+            }
+        }
+        if updated > 0 {
+            self.save_applied_change().await;
+        }
+        updated
+    }
+
+    /// Delete several instances at once, including watch folder ones, and save once.
+    /// Returns the deleted ids and the ids that were not found.
+    pub async fn delete_instances(&self, ids: Vec<u32>) -> (Vec<u32>, Vec<u32>) {
+        let mut tasks = JoinSet::new();
+        for id in ids {
+            let state = self.clone();
+            tasks.spawn(async move { (id, state.delete_instance(id, true).await) });
+        }
+
+        let mut deleted = Vec::new();
+        let mut missing = Vec::new();
+        while let Some(result) = tasks.join_next().await {
+            match result {
+                Ok((id, Ok((true, _)))) => deleted.push(id),
+                Ok((id, _)) => missing.push(id),
+                Err(error) => log::error!("Grid delete join error: {error}"),
+            }
+        }
+        if !deleted.is_empty() {
+            self.save_applied_change().await;
+        }
+        (deleted, missing)
     }
 
     pub async fn apply_instance_config(
@@ -517,6 +585,7 @@ pub fn test_app_state() -> AppState {
         should_exit: Arc::new(AtomicBool::new(false)),
         close_prompt_open: Arc::new(AtomicBool::new(false)),
         peer_listener: Arc::new(RwLock::new(None)),
+        save_lock: Arc::default(),
         peer_listener_status: Arc::new(RwLock::new(
             rustatio_core::peer_listener::PeerListenerStatus::default(),
         )),
@@ -934,6 +1003,80 @@ mod tests {
         assert_eq!(saved.config.stop_at_ratio, updated.stop_at_ratio);
 
         persistence::set_test_state_file_path(None);
+    }
+
+    struct StateFile {
+        _lock: tokio::sync::MutexGuard<'static, ()>,
+        _temp: tempfile::TempDir,
+    }
+
+    impl StateFile {
+        async fn new() -> std::io::Result<Self> {
+            let lock = state_path_test_lock().lock().await;
+            let temp = tempfile::tempdir()?;
+            persistence::set_test_state_file_path(Some(temp.path().join("desktop-state.json")));
+            Ok(Self { _lock: lock, _temp: temp })
+        }
+    }
+
+    impl Drop for StateFile {
+        fn drop(&mut self) {
+            persistence::set_test_state_file_path(None);
+        }
+    }
+
+    #[tokio::test]
+    async fn tag_changes_are_saved_immediately() -> std::io::Result<()> {
+        let _file = StateFile::new().await?;
+        let state = app_state();
+        insert_instance(&state, 5, FakerConfig::default()).await;
+
+        let updated =
+            state.change_tags(&[5, 9], &["beta".to_string()], &["alpha".to_string()]).await;
+        assert_eq!(updated, 1);
+        assert_eq!(persistence::load_state().instances[&5].tags, ["beta"]);
+
+        assert_eq!(state.set_tags(5, vec!["gamma".to_string()]).await, Ok(()));
+        assert_eq!(persistence::load_state().instances[&5].tags, ["gamma"]);
+        assert_eq!(state.set_tags(9, vec![]).await, Err("Instance 9 not found".to_string()));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn bulk_deletion_is_saved_immediately() -> std::io::Result<()> {
+        let _file = StateFile::new().await?;
+        let state = app_state();
+        insert_instance(&state, 5, FakerConfig::default()).await;
+        insert_instance(&state, 6, FakerConfig::default()).await;
+        assert_eq!(state.save_state().await, Ok(()));
+
+        assert_eq!(state.delete_instances(vec![5, 9]).await, (vec![5], vec![9]));
+        let saved = persistence::load_state();
+        assert!(!saved.instances.contains_key(&5));
+        assert!(saved.instances.contains_key(&6));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn waiting_save_writes_the_latest_state() -> std::io::Result<()> {
+        let _file = StateFile::new().await?;
+        let state = app_state();
+        insert_instance(&state, 5, FakerConfig::default()).await;
+
+        let saving = state.save_lock.lock().await;
+        let waiting = tokio::spawn({
+            let state = state.clone();
+            async move { state.save_state().await }
+        });
+        tokio::task::yield_now().await;
+        if let Some(instance) = state.fakers.write().await.get_mut(&5) {
+            instance.tags = vec!["newest".to_string()];
+        }
+        drop(saving);
+
+        assert!(matches!(waiting.await, Ok(Ok(()))));
+        assert_eq!(persistence::load_state().instances[&5].tags, ["newest"]);
+        Ok(())
     }
 
     #[tokio::test]

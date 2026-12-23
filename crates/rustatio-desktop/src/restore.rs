@@ -32,6 +32,7 @@ impl rustatio_core::peer_listener::PeerLookup for DesktopPeerLookup {
 
 /// Synchronous save for the exit handler (tokio runtime may be winding down)
 pub fn save_state_sync(state: &AppState) {
+    let _saving = state.save_lock.blocking_lock();
     let persisted = state.build_persisted_state_blocking();
     let result = persistence::save_state(&persisted);
 

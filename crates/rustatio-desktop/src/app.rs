@@ -99,6 +99,7 @@ pub fn run() {
         should_exit: Arc::clone(&should_exit),
         close_prompt_open: Arc::clone(&close_prompt_open),
         peer_listener: Arc::new(RwLock::new(None)),
+        save_lock: Arc::default(),
         peer_listener_status: Arc::new(RwLock::new(PeerListenerStatus::default())),
     };
 
