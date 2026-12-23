@@ -2,6 +2,7 @@ use crate::json::{format_bytes, format_duration};
 use crate::runner::RunnerConfig;
 use anyhow::Result;
 use crossterm::{
+    cursor::Show,
     event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind},
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
@@ -65,7 +66,7 @@ impl App {
             port: config.port,
             target_ratio: config.stop_ratio,
             target_uploaded: config.stop_uploaded,
-            target_time: config.stop_time,
+            target_time: config.options.stop_time,
             last_announce_count: 0,
         }
     }
@@ -107,6 +108,7 @@ pub async fn run_tui_mode(config: RunnerConfig, torrent: TorrentInfo) -> Result<
 
     // Setup terminal
     enable_raw_mode()?;
+    let terminal_guard = TerminalGuard;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
     let backend = CrosstermBackend::new(stdout);
@@ -117,7 +119,6 @@ pub async fn run_tui_mode(config: RunnerConfig, torrent: TorrentInfo) -> Result<
     terminal.draw(|f| ui(f, &app))?;
 
     if let Err(e) = faker.start().await {
-        cleanup_terminal(&mut terminal)?;
         return Err(anyhow::anyhow!("Failed to start faker: {e}"));
     }
 
@@ -264,13 +265,13 @@ pub async fn run_tui_mode(config: RunnerConfig, torrent: TorrentInfo) -> Result<
         let _ = faker.stop().await;
     }
 
-    // Cleanup
-    cleanup_terminal(&mut terminal)?;
+    // Restore the terminal before printing
+    drop(terminal_guard);
 
     // Save session if enabled
     if config.save_session {
         if let Some(ref stats) = app.stats {
-            if let Err(e) = config.save_progress(stats, config.completion) {
+            if let Err(e) = config.save_progress(stats) {
                 eprintln!("Warning: Failed to save session: {e}");
             } else {
                 println!("Session saved. Use --resume to continue later.");
@@ -290,11 +291,14 @@ pub async fn run_tui_mode(config: RunnerConfig, torrent: TorrentInfo) -> Result<
     Ok(())
 }
 
-fn cleanup_terminal(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> Result<()> {
-    disable_raw_mode()?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen, DisableMouseCapture)?;
-    terminal.show_cursor()?;
-    Ok(())
+/// Restores the terminal when dropped, so an early error does not leave it unusable.
+struct TerminalGuard;
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        let _ = disable_raw_mode();
+        let _ = execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture, Show);
+    }
 }
 
 /// Render the UI

@@ -1,5 +1,6 @@
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::{generate, Shell};
+use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::PathBuf;
 
@@ -36,17 +37,17 @@ pub enum Commands {
         #[arg(long, value_name = "VERSION")]
         client_version: Option<String>,
 
-        /// Upload rate in KB/s
-        #[arg(short, long, default_value = "50.0", value_name = "KB/s")]
-        upload_rate: f64,
+        /// Upload rate in KB/s [default: from the config file, or 50]
+        #[arg(short, long, value_name = "KB/s")]
+        upload_rate: Option<f64>,
 
-        /// Download rate in KB/s
-        #[arg(short, long, default_value = "100.0", value_name = "KB/s")]
-        download_rate: f64,
+        /// Download rate in KB/s [default: from the config file, or 100]
+        #[arg(short, long, value_name = "KB/s")]
+        download_rate: Option<f64>,
 
-        /// Port to announce
-        #[arg(short, long, default_value = "6881")]
-        port: u16,
+        /// Port to announce [default: from the config file, or 6881]
+        #[arg(short, long)]
+        port: Option<u16>,
 
         /// Initial completion percentage (0-100)
         #[arg(long, default_value = "0.0", value_name = "PERCENT")]
@@ -267,7 +268,8 @@ impl From<ClientArg> for rustatio_core::torrent::ClientType {
     }
 }
 
-#[derive(Debug, Clone, Copy, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PostStopActionArg {
     /// Stay connected but stop uploading/downloading (default)
     Idle,
@@ -305,5 +307,30 @@ impl From<ShellArg> for Shell {
             ShellArg::PowerShell => Self::PowerShell,
             ShellArg::Elvish => Self::Elvish,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cli, Commands};
+    use clap::Parser;
+
+    fn start_rates(args: &[&str]) -> (Option<f64>, Option<f64>, Option<u16>) {
+        let args = ["rustatio", "start", "a.torrent"].iter().chain(args);
+        match Cli::try_parse_from(args).map(|cli| cli.command) {
+            Ok(Commands::Start { upload_rate, download_rate, port, .. }) => {
+                (upload_rate, download_rate, port)
+            }
+            other => panic!("expected the start command, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn explicit_values_equal_to_the_defaults_are_not_treated_as_omitted() {
+        assert_eq!(start_rates(&[]), (None, None, None));
+        assert_eq!(
+            start_rates(&["-u", "50", "-d", "100", "-p", "6881"]),
+            (Some(50.0), Some(100.0), Some(6881))
+        );
     }
 }

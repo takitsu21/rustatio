@@ -3,11 +3,56 @@
 //! Sessions allow users to save and restore faking progress across restarts.
 //! Session files are stored as JSON in the sessions directory.
 
+use crate::cli::PostStopActionArg;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+
+/// Run settings restored when a session is resumed.
+///
+/// Fields missing from older session files use the CLI defaults.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RunOptions {
+    /// Stop after downloading this many GB
+    pub stop_downloaded: Option<f64>,
+    /// Stop after running for this many hours
+    pub stop_time: Option<f64>,
+    pub idle_when_no_leechers: bool,
+    pub idle_when_no_seeders: bool,
+    pub post_stop_action: PostStopActionArg,
+    pub no_randomize: bool,
+    pub random_range: f64,
+    pub randomize_ratio: bool,
+    pub random_ratio_range: f64,
+    pub progressive: bool,
+    pub target_upload: Option<f64>,
+    pub target_download: Option<f64>,
+    /// Hours to reach the target rates
+    pub progressive_duration: f64,
+}
+
+impl Default for RunOptions {
+    fn default() -> Self {
+        Self {
+            stop_downloaded: None,
+            stop_time: None,
+            idle_when_no_leechers: false,
+            idle_when_no_seeders: false,
+            post_stop_action: PostStopActionArg::Idle,
+            no_randomize: false,
+            random_range: 20.0,
+            randomize_ratio: false,
+            random_ratio_range: 10.0,
+            progressive: false,
+            target_upload: None,
+            target_download: None,
+            progressive_duration: 1.0,
+        }
+    }
+}
 
 /// Session data that persists across restarts
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -66,6 +111,10 @@ pub struct Session {
 
     /// Target uploaded GB (if set)
     pub stop_at_uploaded_gb: Option<f64>,
+
+    /// Remaining run settings
+    #[serde(default)]
+    pub options: RunOptions,
 }
 
 #[derive(Debug, Clone)]
@@ -104,6 +153,7 @@ impl Session {
             updated_at: now,
             stop_at_ratio: None,
             stop_at_uploaded_gb: None,
+            options: RunOptions::default(),
         }
     }
 
@@ -316,5 +366,22 @@ mod tests {
         assert_eq!(loaded.info_hash, session.info_hash);
         assert_eq!(loaded.torrent_name, session.torrent_name);
         assert_eq!(loaded.torrent_size, session.torrent_size);
+    }
+
+    #[test]
+    fn session_files_without_options_load_with_the_cli_defaults() {
+        let session = Session::new(SessionInit {
+            info_hash: "abcdef1234567890".to_string(),
+            torrent_name: "Test Torrent".to_string(),
+            torrent_path: "/path/to/test.torrent".to_string(),
+            torrent_size: 1,
+            client: "qbittorrent".to_string(),
+            client_version: None,
+        });
+        let mut old = serde_json::to_value(&session).unwrap();
+        assert!(old.as_object_mut().unwrap().remove("options").is_some());
+
+        let loaded: Session = serde_json::from_value(old).unwrap();
+        assert_eq!(loaded.options, RunOptions::default());
     }
 }
