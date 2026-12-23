@@ -36,13 +36,6 @@ fn set_instance_label(state: &AppState, instance_id: u32, fallback: Option<&str>
     rustatio_core::logger::set_instance_context_str(Some(&label));
 }
 
-async fn faker_handle(state: &AppState, instance_id: u32) -> Result<Arc<RatioFakerHandle>, String> {
-    let fakers = state.fakers.read().await;
-    let instance =
-        fakers.get(&instance_id).ok_or_else(|| format!("Instance {instance_id} not found"))?;
-    Ok(Arc::clone(&instance.faker))
-}
-
 struct StartSetup {
     config: FakerConfig,
     tags: Vec<String>,
@@ -184,7 +177,7 @@ pub async fn stop_faker(
     set_instance_label(&state, instance_id, None);
 
     // Clone the Arc under read lock, then drop the HashMap lock
-    let faker = faker_handle(&state, instance_id).await?;
+    let faker = state.faker(instance_id).await?;
 
     // HTTP happens here (announce Stopped) — only this instance is locked
     faker.stop().await.map_err(|e| {
@@ -223,7 +216,7 @@ pub async fn stop_faker(
 pub async fn update_faker(instance_id: u32, state: State<'_, AppState>) -> Result<(), String> {
     set_instance_label(&state, instance_id, None);
 
-    let faker = faker_handle(&state, instance_id).await?;
+    let faker = state.faker(instance_id).await?;
 
     faker.update().await.map_err(|e| format!("Failed to update faker: {e}"))?;
 
@@ -237,7 +230,7 @@ pub async fn update_stats_only(
 ) -> Result<FakerStats, String> {
     set_instance_label(&state, instance_id, None);
 
-    let faker = faker_handle(&state, instance_id).await?;
+    let faker = state.faker(instance_id).await?;
 
     faker.update_stats_only().await.map_err(|e| format!("Failed to update stats: {e}"))?;
 
@@ -247,7 +240,7 @@ pub async fn update_stats_only(
 
 #[tauri::command]
 pub async fn get_stats(instance_id: u32, state: State<'_, AppState>) -> Result<FakerStats, String> {
-    let faker = faker_handle(&state, instance_id).await?;
+    let faker = state.faker(instance_id).await?;
 
     let stats = faker.stats_snapshot();
     Ok(stats)
@@ -260,7 +253,7 @@ pub async fn scrape_tracker(
 ) -> Result<(i64, i64, i64), String> {
     set_instance_label(&state, instance_id, None);
 
-    let faker = faker_handle(&state, instance_id).await?;
+    let faker = state.faker(instance_id).await?;
 
     let scrape = faker.scrape().await.map_err(|e| format!("Failed to scrape: {e}"))?;
 
@@ -276,7 +269,7 @@ pub async fn pause_faker(
     log_and_emit!(&app, instance_id, info, "Pausing faker");
     set_instance_label(&state, instance_id, None);
 
-    let faker = faker_handle(&state, instance_id).await?;
+    let faker = state.faker(instance_id).await?;
 
     faker.pause().await.map_err(|e| format!("Failed to pause faker: {e}"))?;
 
@@ -295,7 +288,7 @@ pub async fn resume_faker(
     log_and_emit!(&app, instance_id, info, "Resuming faker");
     set_instance_label(&state, instance_id, None);
 
-    let faker = faker_handle(&state, instance_id).await?;
+    let faker = state.faker(instance_id).await?;
 
     faker.resume().await.map_err(|e| format!("Failed to resume faker: {e}"))?;
 
@@ -314,7 +307,7 @@ pub async fn recover_tracker_faker(
     log_and_emit!(&app, instance_id, info, "Retrying tracker after temporary failure");
     set_instance_label(&state, instance_id, None);
 
-    let faker = faker_handle(&state, instance_id).await?;
+    let faker = state.faker(instance_id).await?;
 
     let stats =
         faker.recover_tracker().await.map_err(|e| format!("Failed to retry tracker: {e}"))?;
@@ -378,8 +371,8 @@ mod tests {
     #[tokio::test]
     async fn faker_handle_reports_missing_instance() {
         let state = app_state();
-        let result = faker_handle(&state, 7).await;
-        assert!(matches!(result, Err(ref message) if message == "Instance 7 not found"));
+        let result = state.faker(7).await;
+        assert!(matches!(result, Err(crate::error::AppError::NotFound(7))));
     }
 
     #[test]

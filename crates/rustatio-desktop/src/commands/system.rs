@@ -123,7 +123,7 @@ pub async fn set_proxy_settings(
     settings: ProxySettings,
     state: State<'_, crate::state::AppState>,
 ) -> Result<(), String> {
-    state.set_proxy_settings(settings).await
+    Ok(state.set_proxy_settings(settings).await?)
 }
 
 #[tauri::command]

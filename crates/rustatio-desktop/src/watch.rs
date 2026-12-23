@@ -1,5 +1,5 @@
 use crate::persistence::WatchSettings;
-use crate::state::{AppState, FakerInstance};
+use crate::state::AppState;
 use rustatio_core::faker::FakerConfig;
 use rustatio_watch::engine::{InstanceState, NewInstance, WatchEngine, WatchService};
 use rustatio_watch::types::{EngineConfig, InstanceSource};
@@ -41,34 +41,17 @@ impl WatchEngine for DesktopWatchEngine {
 
     async fn create_instance(&self, instance: NewInstance) -> Result<(), String> {
         let id = instance.id.parse::<u32>().map_err(|_| "Invalid instance id")?;
-        let (torrent, summary, faker) =
-            self.state.build_instance_parts(instance.info, instance.config.clone()).await?;
-
-        self.state.fakers.write().await.insert(
-            id,
-            FakerInstance {
-                faker,
-                torrent,
-                summary,
-                config: instance.config,
-                cumulative_uploaded: 0,
-                cumulative_downloaded: 0,
-                tags: vec![],
-                created_at: crate::state::now_secs(),
-                source: InstanceSource::WatchFolder,
-            },
-        );
-
+        let created = self
+            .state
+            .build_instance(instance.info, instance.config, vec![], InstanceSource::WatchFolder)
+            .await?;
+        self.state.fakers.write().await.insert(id, created);
         Ok(())
     }
 
     async fn start_instance(&self, id: &str) -> Result<(), String> {
         let instance_id = id.parse::<u32>().map_err(|_| "Invalid instance id")?;
-        let faker = {
-            let fakers = self.state.fakers.read().await;
-            let instance = fakers.get(&instance_id).ok_or("Instance not found")?;
-            Arc::clone(&instance.faker)
-        };
+        let faker = self.state.faker(instance_id).await?;
 
         faker.start().await.map_err(|e| e.to_string())
     }

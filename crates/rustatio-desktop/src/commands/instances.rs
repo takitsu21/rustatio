@@ -4,6 +4,7 @@ use rustatio_core::validation;
 use rustatio_watch::types::InstanceSource;
 use tauri::{AppHandle, State};
 
+use crate::error::AppError;
 use crate::logging::log_and_emit;
 use crate::state::{AppState, InstanceInfo};
 
@@ -23,7 +24,7 @@ pub async fn update_instance_config(
     config: FakerConfig,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    state.apply_instance_config(instance_id, config).await
+    Ok(state.apply_instance_config(instance_id, config).await?)
 }
 
 #[tauri::command]
@@ -141,15 +142,14 @@ pub async fn load_instance_torrent(
     let response_torrent = torrent.clone();
 
     if let Some(config) = existing_config {
-        let (torrent_arc, summary_arc, faker) = state.build_instance_parts(torrent, config).await?;
+        let built =
+            state.build_instance(torrent, config, Vec::new(), InstanceSource::Manual).await?;
         let mut fakers = state.fakers.write().await;
-        let instance = fakers
-            .get_mut(&instance_id)
-            .ok_or_else(|| format!("Instance {instance_id} not found"))?;
-        instance.torrent = torrent_arc;
-        instance.summary = summary_arc;
-        instance.faker = faker;
-        instance.source = InstanceSource::Manual;
+        let instance = fakers.get_mut(&instance_id).ok_or(AppError::NotFound(instance_id))?;
+        instance.torrent = built.torrent;
+        instance.summary = built.summary;
+        instance.faker = built.faker;
+        instance.source = built.source;
     } else {
         let defaults = state.default_config.read().await.clone().unwrap_or_default();
         let config = state.workflows.read().await.apply(defaults);
@@ -165,8 +165,7 @@ pub async fn get_instance_torrent(
     state: State<'_, AppState>,
 ) -> Result<TorrentInfo, String> {
     let fakers = state.fakers.read().await;
-    let instance =
-        fakers.get(&instance_id).ok_or_else(|| format!("Instance {instance_id} not found"))?;
+    let instance = fakers.get(&instance_id).ok_or(AppError::NotFound(instance_id))?;
     Ok((*instance.torrent).clone())
 }
 
@@ -176,7 +175,6 @@ pub async fn get_instance_summary(
     state: State<'_, AppState>,
 ) -> Result<TorrentSummary, String> {
     let fakers = state.fakers.read().await;
-    let instance =
-        fakers.get(&instance_id).ok_or_else(|| format!("Instance {instance_id} not found"))?;
+    let instance = fakers.get(&instance_id).ok_or(AppError::NotFound(instance_id))?;
     Ok((*instance.summary).clone())
 }

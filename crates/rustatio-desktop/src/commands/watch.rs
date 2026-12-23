@@ -124,7 +124,7 @@ pub async fn set_watch_config(
             }
         }
 
-        return state.save_state().await;
+        return Ok(state.save_state().await?);
     }
 
     let mut old_watch = {
@@ -154,7 +154,7 @@ pub async fn set_watch_config(
     let mut watch_guard = state.watch.write().await;
     *watch_guard = Some(next_watch);
 
-    state.save_state().await
+    Ok(state.save_state().await?)
 }
 
 #[tauri::command]
@@ -175,7 +175,7 @@ pub async fn set_default_config(
         let mut defaults = state.default_config.write().await;
         *defaults = Some(updated);
     }
-    state.save_state().await
+    Ok(state.save_state().await?)
 }
 
 #[tauri::command]
@@ -184,5 +184,5 @@ pub async fn clear_default_config(state: State<'_, AppState>) -> Result<(), Stri
         let mut defaults = state.default_config.write().await;
         *defaults = None;
     }
-    state.save_state().await
+    Ok(state.save_state().await?)
 }

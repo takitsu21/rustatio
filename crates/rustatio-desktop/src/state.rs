@@ -8,6 +8,7 @@ use std::sync::Arc;
 use tokio::sync::{Mutex, RwLock};
 use tokio::task::JoinSet;
 
+use crate::error::AppError;
 use crate::persistence;
 use crate::persistence::{
     CustomPreset, DefaultPreset, McpSettings, PersistedInstance, PersistedState, WatchSettings,
@@ -64,6 +65,14 @@ pub struct InstanceInfo {
     pub tags: Vec<String>,
 }
 
+#[derive(Clone, Copy)]
+enum ConfigRule {
+    /// Refuse to change an active instance.
+    StoppedOnly,
+    /// Allow active instances and pass their totals to the faker.
+    KeepTotals,
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub fakers: Arc<RwLock<HashMap<u32, FakerInstance>>>,
@@ -94,62 +103,61 @@ impl AppState {
         }
     }
 
-    pub async fn build_instance_parts(
+    pub async fn build_instance(
         &self,
         torrent: rustatio_core::torrent::TorrentInfo,
         mut config: rustatio_core::faker::FakerConfig,
-    ) -> Result<
-        (
-            Arc<rustatio_core::torrent::TorrentInfo>,
-            Arc<rustatio_core::torrent::TorrentSummary>,
-            Arc<rustatio_core::faker::RatioFakerHandle>,
-        ),
-        String,
-    > {
+        tags: Vec<String>,
+        source: rustatio_watch::types::InstanceSource,
+    ) -> Result<FakerInstance, AppError> {
         self.resolve_client_version(&mut config).await;
         let torrent = Arc::new(torrent.without_files());
         let summary = Arc::new(torrent.summary());
         let faker = rustatio_core::faker::RatioFaker::new(
             Arc::clone(&torrent),
-            config,
+            config.clone(),
             Some(self.http_client().await),
         )
-        .map_err(|error| format!("Failed to create faker: {error}"))?;
+        .map_err(AppError::Create)?;
 
-        Ok((torrent, summary, Arc::new(rustatio_core::faker::RatioFakerHandle::new(faker))))
+        Ok(FakerInstance {
+            faker: Arc::new(rustatio_core::faker::RatioFakerHandle::new(faker)),
+            torrent,
+            summary,
+            config,
+            cumulative_uploaded: 0,
+            cumulative_downloaded: 0,
+            tags,
+            created_at: now_secs(),
+            source,
+        })
     }
 
     pub async fn create_torrent_instance(
         &self,
         id: u32,
         torrent: rustatio_core::torrent::TorrentInfo,
-        mut config: rustatio_core::faker::FakerConfig,
+        config: rustatio_core::faker::FakerConfig,
         tags: Vec<String>,
-    ) -> Result<Arc<rustatio_core::faker::RatioFakerHandle>, String> {
-        self.resolve_client_version(&mut config).await;
-        let (torrent, summary, faker) = self.build_instance_parts(torrent, config.clone()).await?;
-        self.fakers.write().await.insert(
-            id,
-            FakerInstance {
-                faker: Arc::clone(&faker),
-                torrent,
-                summary,
-                config,
-                cumulative_uploaded: 0,
-                cumulative_downloaded: 0,
-                tags,
-                created_at: now_secs(),
-                source: rustatio_watch::types::InstanceSource::Manual,
-            },
-        );
+    ) -> Result<(), AppError> {
+        let source = rustatio_watch::types::InstanceSource::Manual;
+        let instance = self.build_instance(torrent, config, tags, source).await?;
+        self.fakers.write().await.insert(id, instance);
 
         if let Err(error) = self.save_state().await {
             self.fakers.write().await.remove(&id);
             return Err(error);
         }
         self.refresh_peer_listener_port().await;
+        Ok(())
+    }
 
-        Ok(faker)
+    pub async fn faker(
+        &self,
+        id: u32,
+    ) -> Result<Arc<rustatio_core::faker::RatioFakerHandle>, AppError> {
+        let fakers = self.fakers.read().await;
+        fakers.get(&id).map(|item| Arc::clone(&item.faker)).ok_or(AppError::NotFound(id))
     }
 
     pub async fn attach_peer_listener(&self, listener: PeerListenerHandle) {
@@ -181,9 +189,9 @@ impl AppState {
     pub async fn save_workflows(
         &self,
         library: rustatio_core::workflow::Library,
-    ) -> Result<(), String> {
+    ) -> Result<(), AppError> {
         let revision = library.revision.wrapping_add(1);
-        let previous = self.workflows.write().await.replace(library)?;
+        let previous = self.workflows.write().await.replace(library).map_err(AppError::Invalid)?;
         if let Err(error) = self.save_state().await {
             let mut current = self.workflows.write().await;
             if current.revision == revision {
@@ -198,7 +206,7 @@ impl AppState {
         self.custom_presets.read().await.clone()
     }
 
-    pub async fn upsert_custom_preset(&self, preset: CustomPreset) -> Result<(), String> {
+    pub async fn upsert_custom_preset(&self, preset: CustomPreset) -> Result<(), AppError> {
         let previous = self.custom_presets.read().await.clone();
         {
             let mut presets = self.custom_presets.write().await;
@@ -216,7 +224,7 @@ impl AppState {
         Ok(())
     }
 
-    pub async fn delete_custom_preset(&self, id: &str) -> Result<(), String> {
+    pub async fn delete_custom_preset(&self, id: &str) -> Result<(), AppError> {
         let previous = self.custom_presets.read().await.clone();
         self.custom_presets.write().await.retain(|preset| preset.id != id);
 
@@ -231,7 +239,7 @@ impl AppState {
         self.default_preset.read().await.clone()
     }
 
-    pub async fn set_default_preset(&self, preset: Option<DefaultPreset>) -> Result<(), String> {
+    pub async fn set_default_preset(&self, preset: Option<DefaultPreset>) -> Result<(), AppError> {
         let previous_preset = self.default_preset.read().await.clone();
         let previous_config = self.default_config.read().await.clone();
         *self.default_config.write().await =
@@ -251,11 +259,11 @@ impl AppState {
     pub async fn set_proxy_settings(
         &self,
         settings: rustatio_core::proxy::ProxySettings,
-    ) -> Result<(), String> {
-        settings.validate()?;
+    ) -> Result<(), AppError> {
+        settings.validate().map_err(AppError::Invalid)?;
 
         let proxy = settings.is_configured().then_some(&settings);
-        let client = rustatio_core::proxy::build_client(proxy)?;
+        let client = rustatio_core::proxy::build_client(proxy).map_err(AppError::Invalid)?;
 
         // Persist first: if saving fails nothing is applied and the previous
         // settings stay active.
@@ -350,10 +358,10 @@ impl AppState {
         build_persisted_snapshot(&fakers, next_id, meta, persistence::now_timestamp())
     }
 
-    pub async fn save_state(&self) -> Result<(), String> {
+    pub async fn save_state(&self) -> Result<(), AppError> {
         let _saving = self.save_lock.lock().await;
         let persisted = self.build_persisted_state().await;
-        persistence::save_state(&persisted)
+        persistence::save_state(&persisted).map_err(AppError::Persistence)
     }
 
     /// Save a change that is already applied. The periodic save retries on failure.
@@ -363,13 +371,8 @@ impl AppState {
         }
     }
 
-    pub async fn set_tags(&self, id: u32, tags: Vec<String>) -> Result<(), String> {
-        self.fakers
-            .write()
-            .await
-            .get_mut(&id)
-            .ok_or_else(|| format!("Instance {id} not found"))?
-            .tags = tags;
+    pub async fn set_tags(&self, id: u32, tags: Vec<String>) -> Result<(), AppError> {
+        self.fakers.write().await.get_mut(&id).ok_or(AppError::NotFound(id))?.tags = tags;
         self.save_applied_change().await;
         Ok(())
     }
@@ -420,59 +423,79 @@ impl AppState {
         (deleted, missing)
     }
 
+    /// Change the config of a stopped instance and save it. Restores the old one if saving fails.
     pub async fn apply_instance_config(
         &self,
-        instance_id: u32,
-        mut config: rustatio_core::faker::FakerConfig,
-    ) -> Result<(), String> {
-        self.resolve_client_version(&mut config).await;
-        let old_config = {
-            let mut fakers = self.fakers.write().await;
-            let instance = fakers
-                .get_mut(&instance_id)
-                .ok_or_else(|| format!("Instance {instance_id} not found"))?;
+        id: u32,
+        config: rustatio_core::faker::FakerConfig,
+    ) -> Result<(), AppError> {
+        let old_config = self.replace_config(id, config, ConfigRule::StoppedOnly).await?;
 
-            let stats = instance.faker.stats_snapshot();
-            if stats.state.is_active() {
-                return Err("Cannot update config while faker is running".to_string());
-            }
-
-            let old_config = instance.config.clone();
-            instance
-                .faker
-                .update_config(config.clone(), Some(self.http_client().await))
-                .await
-                .map_err(|e| format!("Failed to update faker config: {e}"))?;
-            instance.config = config.clone();
-            old_config
-        };
-
-        if let Err(err) = self.save_state().await {
-            let mut fakers = self.fakers.write().await;
-            if let Some(instance) = fakers.get_mut(&instance_id) {
+        if let Err(error) = self.save_state().await {
+            if let Some(instance) = self.fakers.write().await.get_mut(&id) {
                 instance.config = old_config.clone();
-                instance
-                    .faker
-                    .update_config(old_config, Some(self.http_client().await))
-                    .await
-                    .map_err(|e| {
-                        format!("{err}; rollback failed while restoring previous config: {e}")
-                    })?;
+                let client = self.http_client().await;
+                if let Err(restore) = instance.faker.update_config(old_config, Some(client)).await {
+                    return Err(AppError::Persistence(format!(
+                        "{error}; rollback failed while restoring previous config: {restore}"
+                    )));
+                }
             }
-
-            return Err(err);
+            return Err(error);
         }
 
         self.refresh_peer_listener_port().await;
-
         Ok(())
+    }
+
+    /// Change the config of an instance even while it runs. The caller saves and
+    /// refreshes the peer port once for the whole batch.
+    pub async fn apply_live_config(
+        &self,
+        id: u32,
+        config: rustatio_core::faker::FakerConfig,
+    ) -> Result<(), AppError> {
+        self.replace_config(id, config, ConfigRule::KeepTotals).await.map(|_| ())
+    }
+
+    /// Returns the previous config.
+    async fn replace_config(
+        &self,
+        id: u32,
+        mut config: rustatio_core::faker::FakerConfig,
+        rule: ConfigRule,
+    ) -> Result<rustatio_core::faker::FakerConfig, AppError> {
+        self.resolve_client_version(&mut config).await;
+        let client = self.http_client().await;
+        let mut fakers = self.fakers.write().await;
+        let instance = fakers.get_mut(&id).ok_or(AppError::NotFound(id))?;
+
+        let mut faker_config = config.clone();
+        match rule {
+            ConfigRule::StoppedOnly => {
+                if instance.faker.stats_snapshot().state.is_active() {
+                    return Err(AppError::Running);
+                }
+            }
+            ConfigRule::KeepTotals => {
+                faker_config.initial_uploaded = instance.cumulative_uploaded;
+                faker_config.initial_downloaded = instance.cumulative_downloaded;
+            }
+        }
+
+        instance
+            .faker
+            .update_config(faker_config, Some(client))
+            .await
+            .map_err(AppError::UpdateConfig)?;
+        Ok(std::mem::replace(&mut instance.config, config))
     }
 
     pub async fn delete_instance(
         &self,
         instance_id: u32,
         force: bool,
-    ) -> Result<(bool, Option<String>), String> {
+    ) -> Result<(bool, Option<String>), AppError> {
         let removed = {
             let mut fakers = self.fakers.write().await;
             match fakers.get(&instance_id) {
@@ -482,10 +505,7 @@ impl AppState {
                         rustatio_watch::types::InstanceSource::WatchFolder
                     ) && !force =>
                 {
-                    return Err(
-                        "Cannot delete watch folder instance. Delete the torrent file from the watch folder instead."
-                            .to_string(),
-                    );
+                    return Err(AppError::WatchProtected);
                 }
                 Some(_) => fakers.remove(&instance_id),
                 None => None,
@@ -592,20 +612,40 @@ pub fn test_app_state() -> AppState {
     }
 }
 
+/// Points the state file at a temporary folder for one test.
+#[cfg(test)]
+pub struct StateFile {
+    _lock: tokio::sync::MutexGuard<'static, ()>,
+    _temp: tempfile::TempDir,
+}
+
+#[cfg(test)]
+impl StateFile {
+    pub async fn new() -> std::io::Result<Self> {
+        let lock = persistence::test_state_path_lock().lock().await;
+        let temp = tempfile::tempdir()?;
+        persistence::set_test_state_file_path(Some(temp.path().join("desktop-state.json")));
+        Ok(Self { _lock: lock, _temp: temp })
+    }
+}
+
+#[cfg(test)]
+impl Drop for StateFile {
+    fn drop(&mut self) {
+        persistence::set_test_state_file_path(None);
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use crate::error::AppError;
     use crate::persistence;
     use crate::persistence::{CustomPreset, DefaultPreset};
-    use crate::state::{AppState, FakerInstance, InstanceInfo};
+    use crate::state::{AppState, FakerInstance, InstanceInfo, StateFile};
     use rustatio_core::faker::{FakerConfig, PresetSettings};
     use rustatio_core::proxy::ProxySettings;
     use rustatio_watch::types::InstanceSource;
     use std::sync::Arc;
-    use tokio::sync::Mutex;
-
-    fn state_path_test_lock() -> &'static Mutex<()> {
-        crate::persistence::test_state_path_lock()
-    }
 
     fn torrent() -> rustatio_core::torrent::TorrentInfo {
         rustatio_core::torrent::TorrentInfo {
@@ -851,7 +891,7 @@ mod tests {
 
     #[tokio::test]
     async fn presets_persist_to_state_file() {
-        let _guard = state_path_test_lock().lock().await;
+        let _guard = persistence::test_state_path_lock().lock().await;
         let temp = tempfile::tempdir();
         assert!(temp.is_ok());
         let temp = temp.unwrap_or_else(|_| unreachable!());
@@ -892,7 +932,7 @@ mod tests {
 
     #[tokio::test]
     async fn apply_instance_config_saves_updated_state_immediately() {
-        let _guard = state_path_test_lock().lock().await;
+        let _guard = persistence::test_state_path_lock().lock().await;
         let temp = tempfile::tempdir();
         assert!(temp.is_ok());
         let temp = temp.unwrap_or_else(|_| unreachable!());
@@ -926,7 +966,7 @@ mod tests {
 
     #[tokio::test]
     async fn apply_instance_config_rolls_back_when_save_fails() {
-        let _guard = state_path_test_lock().lock().await;
+        let _guard = persistence::test_state_path_lock().lock().await;
         let temp = tempfile::tempdir();
         assert!(temp.is_ok());
         let temp = temp.unwrap_or_else(|_| unreachable!());
@@ -966,7 +1006,7 @@ mod tests {
 
     #[tokio::test]
     async fn save_state_persists_bulk_style_config_changes() {
-        let _guard = state_path_test_lock().lock().await;
+        let _guard = persistence::test_state_path_lock().lock().await;
         let temp = tempfile::tempdir();
         assert!(temp.is_ok());
         let temp = temp.unwrap_or_else(|_| unreachable!());
@@ -1005,26 +1045,6 @@ mod tests {
         persistence::set_test_state_file_path(None);
     }
 
-    struct StateFile {
-        _lock: tokio::sync::MutexGuard<'static, ()>,
-        _temp: tempfile::TempDir,
-    }
-
-    impl StateFile {
-        async fn new() -> std::io::Result<Self> {
-            let lock = state_path_test_lock().lock().await;
-            let temp = tempfile::tempdir()?;
-            persistence::set_test_state_file_path(Some(temp.path().join("desktop-state.json")));
-            Ok(Self { _lock: lock, _temp: temp })
-        }
-    }
-
-    impl Drop for StateFile {
-        fn drop(&mut self) {
-            persistence::set_test_state_file_path(None);
-        }
-    }
-
     #[tokio::test]
     async fn tag_changes_are_saved_immediately() -> std::io::Result<()> {
         let _file = StateFile::new().await?;
@@ -1036,9 +1056,9 @@ mod tests {
         assert_eq!(updated, 1);
         assert_eq!(persistence::load_state().instances[&5].tags, ["beta"]);
 
-        assert_eq!(state.set_tags(5, vec!["gamma".to_string()]).await, Ok(()));
+        assert!(state.set_tags(5, vec!["gamma".to_string()]).await.is_ok());
         assert_eq!(persistence::load_state().instances[&5].tags, ["gamma"]);
-        assert_eq!(state.set_tags(9, vec![]).await, Err("Instance 9 not found".to_string()));
+        assert!(matches!(state.set_tags(9, vec![]).await, Err(AppError::NotFound(9))));
         Ok(())
     }
 
@@ -1048,7 +1068,7 @@ mod tests {
         let state = app_state();
         insert_instance(&state, 5, FakerConfig::default()).await;
         insert_instance(&state, 6, FakerConfig::default()).await;
-        assert_eq!(state.save_state().await, Ok(()));
+        assert!(state.save_state().await.is_ok());
 
         assert_eq!(state.delete_instances(vec![5, 9]).await, (vec![5], vec![9]));
         let saved = persistence::load_state();
@@ -1108,7 +1128,7 @@ mod tests {
         insert_instance(&state, 5, rustatio_core::faker::FakerConfig::default()).await;
 
         let result = state.delete_instance(5, false).await;
-        assert!(matches!(result, Err(message) if message.contains("watch folder")));
+        assert!(matches!(result, Err(AppError::WatchProtected)));
         assert!(state.fakers.read().await.contains_key(&5));
 
         let result = state.delete_instance(5, true).await;
