@@ -100,6 +100,24 @@ function isTrustedRedirect(from, to) {
 }
 
 /**
+ * Ask the server at `url` for its version. No token is needed or sent.
+ * @returns {Promise<{online: boolean, version: string|null}>} `version` is null for
+ * servers too old to report it
+ */
+export async function getServerVersion(url, fetcher = remoteFetch) {
+  try {
+    const response = await fetcher(`${url}/api/auth/status`, {
+      signal: AbortSignal.timeout(10000),
+    });
+    const { data } = await response.json();
+    if (typeof data?.auth_enabled !== 'boolean') return { online: false, version: null };
+    return { online: true, version: typeof data.version === 'string' ? data.version : null };
+  } catch {
+    return { online: false, version: null };
+  }
+}
+
+/**
  * Check that a Rustatio server answers at `url` and accepts `token`.
  * Redirects are resolved here, because following them on every request would
  * drop the token and turn POST into GET.

@@ -1,7 +1,7 @@
 <script>
   import { tick } from 'svelte';
   import { Loader2, Monitor, Pencil, Plus, Server, Trash2, X } from '@lucide/svelte';
-  import { getRemoteServer, testServer } from '$lib/api.js';
+  import { getRemoteServer, getServerVersion, testServer } from '$lib/api.js';
   import {
     listServers,
     normalizeServerUrl,
@@ -16,6 +16,8 @@
   import BaseModal from '../common/BaseModal.svelte';
   import ConfirmDialog from '../common/ConfirmDialog.svelte';
 
+  /* global __APP_VERSION__ */
+
   let { isOpen = $bindable(false) } = $props();
 
   const activeId = getRemoteServer()?.id ?? null;
@@ -25,6 +27,8 @@
   const ROW = 'flex items-center gap-1 rounded-md pr-2';
 
   let servers = $state(listServers());
+  // Version answers by server address; missing while the first check runs
+  let versions = $state({});
   // Server being added ({}) or edited, null while the list shows
   let editing = $state(null);
   let name = $state('');
@@ -37,10 +41,24 @@
   let attempt = 0;
 
   $effect(() => {
-    if (isOpen) servers = listServers();
+    if (isOpen) refreshServers();
     // Also on close, so a test still running cannot save and connect afterwards
     closeForm();
   });
+
+  function refreshServers() {
+    const saved = listServers();
+    servers = saved;
+    for (const { url } of saved) {
+      getServerVersion(url).then(result => (versions[url] = result));
+    }
+  }
+
+  function versionLabel(result) {
+    if (!result) return '';
+    if (!result.online) return 'Unreachable';
+    return result.version ? `v${result.version}` : 'Unknown version';
+  }
 
   // A fresh page load guarantees nothing from one backend leaks into the next.
   // Instances of this computer live in the Rust process and keep running.
@@ -121,7 +139,7 @@
     } else if (id === activeId) {
       window.location.reload();
     } else {
-      servers = listServers();
+      refreshServers();
       backToList();
     }
   }
@@ -134,12 +152,12 @@
       window.location.reload();
       return;
     }
-    servers = listServers();
+    refreshServers();
     backToList();
   }
 </script>
 
-{#snippet summary(current, Icon, label, detail)}
+{#snippet summary(current, Icon, label, detail, version)}
   <span
     class={cn(
       'flex h-8 w-8 shrink-0 items-center justify-center rounded-md',
@@ -149,7 +167,10 @@
     <Icon size={15} aria-hidden="true" />
   </span>
   <span class="min-w-0 flex-1">
-    <span class="block truncate text-xs font-medium text-foreground">{label}</span>
+    <span class="flex items-baseline gap-1.5 text-xs">
+      <span class="truncate font-medium text-foreground">{label}</span>
+      <span class="shrink-0 text-[0.6875rem] text-muted-foreground tabular-nums">{version}</span>
+    </span>
     <span class="block truncate text-[0.6875rem] text-muted-foreground" title={detail}>
       {detail}
     </span>
@@ -164,10 +185,10 @@
   </span>
 {/snippet}
 
-{#snippet backend(id, Icon, label, detail)}
+{#snippet backend(id, Icon, label, detail, version)}
   {#if id === activeId}
     <div aria-current="true" class="flex min-w-0 flex-1 items-center gap-2.5 p-2">
-      {@render summary(true, Icon, label, detail)}
+      {@render summary(true, Icon, label, detail, version)}
     </div>
   {:else}
     <button
@@ -175,7 +196,7 @@
       class="group flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-md p-2 text-left -outline-offset-2 transition-colors hover:bg-muted/60"
       onclick={() => connect(id)}
     >
-      {@render summary(false, Icon, label, detail)}
+      {@render summary(false, Icon, label, detail, version)}
     </button>
   {/if}
 {/snippet}
@@ -273,7 +294,13 @@
   {:else}
     <ul class="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-2">
       <li class={cn(ROW, activeId === null && 'bg-selected')}>
-        {@render backend(null, Monitor, 'This computer', 'Instances run in this app')}
+        {@render backend(
+          null,
+          Monitor,
+          'This computer',
+          'Instances run in this app',
+          `v${__APP_VERSION__}`
+        )}
         {#if servers.length > 0}
           <!-- Keeps the status column aligned with the rows that can be edited -->
           <span class="w-15 shrink-0"></span>
@@ -281,7 +308,13 @@
       </li>
       {#each servers as server (server.id)}
         <li class={cn(ROW, server.id === activeId && 'bg-selected')}>
-          {@render backend(server.id, Server, server.name, server.url)}
+          {@render backend(
+            server.id,
+            Server,
+            server.name,
+            server.url,
+            versionLabel(versions[server.url])
+          )}
           <button
             type="button"
             class={ICON_BUTTON}

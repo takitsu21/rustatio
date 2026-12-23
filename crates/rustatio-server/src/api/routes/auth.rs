@@ -12,6 +12,8 @@ use crate::api::{
 #[derive(Serialize, ToSchema)]
 pub struct AuthStatusResponse {
     pub auth_enabled: bool,
+    /// Version of the running server
+    pub version: &'static str,
 }
 
 /// Check if authentication is enabled (no auth required)
@@ -20,13 +22,16 @@ pub struct AuthStatusResponse {
     path = "/auth/status",
     tag = "auth",
     summary = "Check authentication status",
-    description = "Returns whether authentication is enabled on the server. This endpoint does not require authentication.",
+    description = "Returns whether authentication is enabled on the server, and the server version. This endpoint does not require authentication.",
     responses(
         (status = 200, description = "Auth status retrieved", body = ApiSuccess<AuthStatusResponse>)
     )
 )]
 pub async fn auth_status() -> Response {
-    ApiSuccess::response(AuthStatusResponse { auth_enabled: middleware::is_auth_enabled() })
+    ApiSuccess::response(AuthStatusResponse {
+        auth_enabled: middleware::is_auth_enabled(),
+        version: env!("CARGO_PKG_VERSION"),
+    })
 }
 
 /// Verify authentication token
@@ -52,4 +57,19 @@ pub fn public_router() -> Router<ServerState> {
 
 pub fn router() -> Router<ServerState> {
     Router::new().route("/auth/verify", get(verify_auth))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::auth_status;
+
+    #[tokio::test]
+    async fn status_reports_the_server_version() -> Result<(), Box<dyn std::error::Error>> {
+        let body = axum::body::to_bytes(auth_status().await.into_body(), usize::MAX).await?;
+        let status: serde_json::Value = serde_json::from_slice(&body)?;
+
+        assert_eq!(status["data"]["version"], env!("CARGO_PKG_VERSION"));
+        assert!(status["data"]["auth_enabled"].is_boolean());
+        Ok(())
+    }
 }
