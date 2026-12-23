@@ -432,7 +432,9 @@ pub async fn list_summaries(
         fakers
             .iter()
             .map(|(id, instance)| {
-                instance.faker.with_stats(|stats| crate::state::build_summary(*id, instance, stats))
+                instance
+                    .faker
+                    .with_stats(|stats| crate::instance::build_summary(*id, instance, stats))
             })
             .collect::<Vec<_>>()
     };
@@ -444,7 +446,7 @@ pub async fn list_summaries(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::FakerInstance;
+    use crate::instance::FakerInstance;
     use rustatio_core::faker::{FakerConfig, FakerState, RatioFaker};
     use rustatio_core::peer_listener::{PeerListenerService, PeerListenerStatus};
     use rustatio_core::torrent::TorrentInfo;

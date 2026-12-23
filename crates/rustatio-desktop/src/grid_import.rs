@@ -1,6 +1,7 @@
 //! Imports a batch of torrents: skips duplicates, creates the instances, then saves once.
 
-use crate::state::{AppState, FakerInstance};
+use crate::instance::FakerInstance;
+use crate::state::AppState;
 use rustatio_core::grid::GridImportSettings;
 use rustatio_core::torrent::{hex_info_hash, TorrentInfo};
 use rustatio_watch::types::InstanceSource;
@@ -127,7 +128,7 @@ async fn build_instances(
     let mut instances = Vec::new();
     for torrent in torrents {
         let name = torrent.name.clone();
-        let config = settings.faker_config(&*state.workflows.read().await);
+        let config = settings.faker_config(&*state.settings.workflows.read().await);
         match state
             .build_instance(torrent, config, settings.tags.clone(), InstanceSource::Manual)
             .await

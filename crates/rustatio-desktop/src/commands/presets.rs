@@ -7,7 +7,7 @@ use crate::state::AppState;
 pub async fn get_workflows(
     state: State<'_, AppState>,
 ) -> Result<rustatio_core::workflow::Library, String> {
-    Ok(state.workflows.read().await.clone())
+    Ok(state.settings.workflows.read().await.clone())
 }
 
 #[tauri::command]

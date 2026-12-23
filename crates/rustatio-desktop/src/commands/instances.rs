@@ -5,8 +5,9 @@ use rustatio_watch::types::InstanceSource;
 use tauri::{AppHandle, State};
 
 use crate::error::AppError;
+use crate::instance::InstanceInfo;
 use crate::logging::log_and_emit;
-use crate::state::{AppState, InstanceInfo};
+use crate::state::AppState;
 
 #[tauri::command]
 pub async fn create_instance(state: State<'_, AppState>, app: AppHandle) -> Result<u32, String> {
@@ -63,7 +64,7 @@ pub async fn list_instances(state: State<'_, AppState>) -> Result<Vec<InstanceIn
             config: instance.config.clone(),
             stats,
             created_at: instance.created_at,
-            source: crate::state::source_label(instance.source).to_string(),
+            source: crate::instance::source_label(instance.source).to_string(),
             tags: instance.tags.clone(),
         });
     }
@@ -151,8 +152,8 @@ pub async fn load_instance_torrent(
         instance.faker = built.faker;
         instance.source = built.source;
     } else {
-        let defaults = state.default_config.read().await.clone().unwrap_or_default();
-        let config = state.workflows.read().await.apply(defaults);
+        let defaults = state.settings.default_config.read().await.clone().unwrap_or_default();
+        let config = state.settings.workflows.read().await.apply(defaults);
         state.create_torrent_instance(instance_id, torrent, config, Vec::new()).await?;
     }
 

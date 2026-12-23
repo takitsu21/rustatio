@@ -1,5 +1,6 @@
 use crate::error::AppError;
-use crate::state::{build_summary, AppState, FakerInstance};
+use crate::instance::{build_summary, FakerInstance};
+use crate::state::AppState;
 use rustatio_core::grid::InstanceSummary;
 use rustatio_core::torrent::{ClientType, TorrentInfo};
 use rustatio_core::validation;
@@ -9,7 +10,7 @@ use tauri::{AppHandle, Manager, Wry};
 use tauri_plugin_mcp_commands::McpServer;
 
 async fn ensure_writable(state: &AppState) -> Result<(), String> {
-    if state.mcp_settings.read().await.read_only {
+    if state.settings.mcp.read().await.read_only {
         return Err("MCP is running in read-only mode".to_string());
     }
 
@@ -26,7 +27,7 @@ fn detail_value(id: u32, instance: &FakerInstance) -> Result<Value, String> {
         "config": instance.config,
         "stats": stats,
         "created_at": instance.created_at,
-        "source": crate::state::source_label(instance.source),
+        "source": crate::instance::source_label(instance.source),
         "tags": instance.tags,
     }))
 }
@@ -86,8 +87,8 @@ async fn add_torrent(
         return Err("A torrent with the same info hash already exists".to_string());
     }
 
-    let defaults = state.default_config.read().await.clone().unwrap_or_default();
-    let mut config = state.workflows.read().await.apply(defaults);
+    let defaults = state.settings.default_config.read().await.clone().unwrap_or_default();
+    let mut config = state.settings.workflows.read().await.apply(defaults);
     if let Some(settings) = input.settings.as_ref() {
         settings.apply(&mut config).map_err(|error| error.to_string())?;
     }
@@ -361,7 +362,7 @@ async fn server_status(app: &AppHandle<Wry>) -> Result<Value, String> {
         }
     };
     let proxy = state.proxy_settings().await;
-    let settings = state.mcp_settings.read().await.clone();
+    let settings = state.settings.mcp.read().await.clone();
     let mcp = app.state::<McpServer<Wry>>().status();
 
     Ok(json!({
@@ -386,7 +387,7 @@ async fn watch_status(app: &AppHandle<Wry>) -> Result<Value, String> {
     let status = if let Some(watch) = watch.as_ref() {
         watch.get_status().await
     } else {
-        let settings = state.watch_settings.read().await.clone().unwrap_or_default();
+        let settings = state.settings.watch.read().await.clone().unwrap_or_default();
         let watch_dir = crate::watch::default_watch_dir(Some(&settings));
         rustatio_watch::types::WatchStatus {
             enabled: false,
@@ -402,7 +403,7 @@ async fn watch_status(app: &AppHandle<Wry>) -> Result<Value, String> {
 
 async fn get_watch_config(app: &AppHandle<Wry>) -> Result<Value, String> {
     let state = app.state::<AppState>();
-    let settings = state.watch_settings.read().await.clone().unwrap_or_default();
+    let settings = state.settings.watch.read().await.clone().unwrap_or_default();
     let watch_dir = crate::watch::default_watch_dir(Some(&settings));
     let enabled = {
         let watch = state.watch.read().await;
@@ -427,7 +428,7 @@ async fn update_watch_config(
     let state = app.state::<AppState>();
     ensure_writable(&state).await?;
 
-    let mut settings = state.watch_settings.read().await.clone().unwrap_or_default();
+    let mut settings = state.settings.watch.read().await.clone().unwrap_or_default();
     if let Some(max_depth) = input.max_depth {
         settings.max_depth = max_depth;
     }
@@ -491,8 +492,8 @@ async fn delete_watch_file(
 
 async fn get_default_config(app: &AppHandle<Wry>) -> Result<Value, String> {
     let state = app.state::<AppState>();
-    let defaults = state.default_config.read().await.clone().unwrap_or_default();
-    let config = state.workflows.read().await.apply(defaults);
+    let defaults = state.settings.default_config.read().await.clone().unwrap_or_default();
+    let config = state.settings.workflows.read().await.apply(defaults);
     Ok(json!({ "config": config }))
 }
 
@@ -506,13 +507,13 @@ async fn update_default_config(
         return Err("Tags cannot be set on the default configuration".to_string());
     }
 
-    let previous = state.default_config.read().await.clone();
+    let previous = state.settings.default_config.read().await.clone();
     let mut config = previous.clone().unwrap_or_default();
     input.settings.apply(&mut config).map_err(|error| error.to_string())?;
-    *state.default_config.write().await = Some(config.clone());
+    *state.settings.default_config.write().await = Some(config.clone());
 
     if let Err(error) = state.save_state().await {
-        *state.default_config.write().await = previous;
+        *state.settings.default_config.write().await = previous;
         return Err(error.into());
     }
 
@@ -749,7 +750,7 @@ pub async fn call(app: &AppHandle<Wry>, name: &str, input: Value) -> Result<Valu
         "list_clients" => list_clients(),
         "list_workflows" => {
             let state = app.state::<AppState>();
-            let library = state.workflows.read().await;
+            let library = state.settings.workflows.read().await;
             Ok(json!(&*library))
         }
         "save_workflows" => {

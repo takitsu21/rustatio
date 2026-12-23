@@ -14,7 +14,7 @@ pub async fn get_watch_status(state: State<'_, AppState>) -> Result<WatchStatus,
         return Ok(status);
     }
 
-    let settings = state.watch_settings.read().await.clone().unwrap_or_default();
+    let settings = state.settings.watch.read().await.clone().unwrap_or_default();
     let watch_dir = crate::watch::default_watch_dir(Some(&settings));
     Ok(WatchStatus {
         enabled: false,
@@ -62,7 +62,7 @@ pub async fn reload_all_watch_files(state: State<'_, AppState>) -> Result<u32, S
 
 #[tauri::command]
 pub async fn get_watch_config(state: State<'_, AppState>) -> Result<WatchSettings, String> {
-    let settings = state.watch_settings.read().await;
+    let settings = state.settings.watch.read().await;
     let mut config = settings.clone().unwrap_or_default();
     if config.watch_dir.as_ref().is_none_or(|v| v.trim().is_empty()) {
         let path = crate::watch::default_watch_dir(Some(&config));
@@ -76,7 +76,7 @@ pub async fn set_watch_config(
     config: WatchSettings,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let prior = state.watch_settings.read().await.clone().unwrap_or_default();
+    let prior = state.settings.watch.read().await.clone().unwrap_or_default();
     let prior_watch_dir = prior.watch_dir.clone();
 
     let merged_watch_dir = config.watch_dir.map_or(prior_watch_dir, |path| {
@@ -94,10 +94,10 @@ pub async fn set_watch_config(
         watch_dir: merged_watch_dir,
     };
 
-    let defaults = Arc::clone(&state.default_config);
+    let defaults = Arc::clone(&state.settings.default_config);
 
     {
-        let mut settings = state.watch_settings.write().await;
+        let mut settings = state.settings.watch.write().await;
         *settings = Some(merged.clone());
     }
 
@@ -159,7 +159,7 @@ pub async fn set_watch_config(
 
 #[tauri::command]
 pub async fn get_default_config(state: State<'_, AppState>) -> Result<Option<FakerConfig>, String> {
-    let config = state.default_config.read().await;
+    let config = state.settings.default_config.read().await;
     let result = config.clone();
     Ok(result)
 }
@@ -172,7 +172,7 @@ pub async fn set_default_config(
     let mut updated: FakerConfig = config.into();
     state.resolve_client_version(&mut updated).await;
     {
-        let mut defaults = state.default_config.write().await;
+        let mut defaults = state.settings.default_config.write().await;
         *defaults = Some(updated);
     }
     Ok(state.save_state().await?)
@@ -181,7 +181,7 @@ pub async fn set_default_config(
 #[tauri::command]
 pub async fn clear_default_config(state: State<'_, AppState>) -> Result<(), String> {
     {
-        let mut defaults = state.default_config.write().await;
+        let mut defaults = state.settings.default_config.write().await;
         *defaults = None;
     }
     Ok(state.save_state().await?)

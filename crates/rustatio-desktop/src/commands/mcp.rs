@@ -19,7 +19,7 @@ fn server(app: &AppHandle<Wry>) -> Result<McpServer<Wry>, String> {
 }
 
 async fn status_view(app: &AppHandle<Wry>, state: &AppState) -> Result<McpStatusView, String> {
-    let settings = state.mcp_settings.read().await.clone();
+    let settings = state.settings.mcp.read().await.clone();
     let status = server(app)?.status();
 
     Ok(McpStatusView { enabled: settings.enabled, read_only: settings.read_only, status })
@@ -40,7 +40,7 @@ pub async fn set_mcp_enabled(
     state: State<'_, AppState>,
 ) -> Result<McpStatusView, String> {
     let server = server(&app)?;
-    let previous = state.mcp_settings.read().await.clone();
+    let previous = state.settings.mcp.read().await.clone();
 
     if enabled {
         server.start().await.map_err(|error| format!("Failed to start MCP server: {error}"))?;
@@ -48,10 +48,10 @@ pub async fn set_mcp_enabled(
         server.stop().await;
     }
 
-    state.mcp_settings.write().await.enabled = enabled;
+    state.settings.mcp.write().await.enabled = enabled;
 
     if let Err(error) = state.save_state().await {
-        state.mcp_settings.write().await.enabled = previous.enabled;
+        state.settings.mcp.write().await.enabled = previous.enabled;
         if enabled {
             server.stop().await;
         } else if previous.enabled {
@@ -71,11 +71,11 @@ pub async fn set_mcp_read_only(
     app: AppHandle<Wry>,
     state: State<'_, AppState>,
 ) -> Result<McpStatusView, String> {
-    let previous = state.mcp_settings.read().await.clone();
-    state.mcp_settings.write().await.read_only = read_only;
+    let previous = state.settings.mcp.read().await.clone();
+    state.settings.mcp.write().await.read_only = read_only;
 
     if let Err(error) = state.save_state().await {
-        state.mcp_settings.write().await.read_only = previous.read_only;
+        state.settings.mcp.write().await.read_only = previous.read_only;
         return Err(error.into());
     }
 
