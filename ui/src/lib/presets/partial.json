@@ -1,7 +1,7 @@
 {
   "id": "partial",
   "name": "Partial Download",
-  "description": "Simulates downloading while also uploading",
+  "description": "Finishes a partial download, then seeds it",
   "icon": "download",
   "recommended": false,
   "settings": {
@@ -13,17 +13,62 @@
     "updateIntervalSeconds": 5,
     "completionPercent": 85,
     "selectedClient": "deluge",
-    "stopAtRatioEnabled": false,
+    "stopAtRatioEnabled": true,
+    "stopAtRatio": 1.5,
     "stopAtUploadedEnabled": false,
-    "stopAtDownloadedEnabled": true,
-    "stopAtDownloadedGB": 5,
+    "stopAtDownloadedEnabled": false,
     "stopAtSeedTimeEnabled": false,
-    "idleWhenNoLeechers": false
+    "idleWhenNoLeechers": false,
+    "workflow": {
+      "name": "Download then seed",
+      "blocks": [
+        {
+          "kind": "update",
+          "x": 0,
+          "y": 0,
+          "next": 1
+        },
+        {
+          "kind": "condition",
+          "metric": "completion",
+          "op": ">=",
+          "value": 100,
+          "x": 270,
+          "y": 0,
+          "next": 2
+        },
+        {
+          "kind": "condition",
+          "metric": "target",
+          "op": ">=",
+          "value": 1.5,
+          "x": 560,
+          "y": -70,
+          "next": 3,
+          "otherwise": 4
+        },
+        {
+          "kind": "stop",
+          "x": 850,
+          "y": -140
+        },
+        {
+          "kind": "cycle",
+          "seed_min": 3,
+          "seed_max": 6,
+          "pause_min": 1,
+          "pause_max": 3,
+          "x": 850,
+          "y": 10
+        }
+      ]
+    }
   },
   "tips": [
-    "3:1 upload to download ratio builds ratio while \"downloading\"",
-    "Set completion to 85% to simulate partial download",
-    "Stops after 5 GB downloaded - simulates completing a download",
-    "Upload should always exceed download to gain ratio"
+    "Starts at 85% and downloads the rest at 100 KB/s",
+    "Uploads at 300 KB/s, so ratio also grows while downloading",
+    "Never pauses before the download is complete",
+    "Once complete, alternates 3 to 6 hours of seeding with 1 to 3 hour breaks",
+    "Stops at ratio 1.5"
   ]
 }

@@ -56,7 +56,7 @@ Rustatio can monitor a directory and automatically load new `.torrent` files as 
 
 ### 🔀 Workflows
 
-Build custom automation visually with branching conditions, AND/OR logic groups, rate controls, and actions. Built-in workflows show basic rules alongside a nested **Ratio safety net** example that combines ratio, uploaded amount, and seed-time conditions.
+Build custom automation visually with branching conditions, AND/OR logic groups, rate controls, and actions. Alternate between seeding and pausing for random durations. Built-in workflows show basic rules alongside a nested **Ratio safety net** example that combines ratio, uploaded amount, and seed-time conditions.
 
 <p align="center">
   <img src="screenshots/workflow-safety-net.png" alt="Rustatio visual workflow editor showing the Ratio safety net workflow">

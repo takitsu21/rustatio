@@ -385,9 +385,26 @@ example, replace block 1 above with this block to stop at either threshold:
 Uploaded and downloaded amounts are in GiB. A preset can store a workflow
 snapshot in `settings.workflow`. Editing the library does not edit the preset.
 
-Action blocks are `stop`, `idle`, `delete`, and `delete_file`. `delete`
-removes the instance and keeps any watch-folder file, which can be imported
-again if it changes or the watch folder is rescanned. `delete_file` removes
+Action blocks are `cycle`, `stop`, `idle`, `delete`, and `delete_file`. `stop`
+and `idle` are final. To pause only while a condition matches, lead it to an
+`upload` block followed by a `download` block, both with a value of 0. `cycle`
+alternates between seeding and pausing, with a random length for each phase:
+
+```json
+{ "kind": "cycle", "seed_min": 3, "seed_max": 6, "pause_min": 1, "pause_max": 3 }
+```
+
+Values are hours from 0.1 to 8760. Paused instances keep announcing and
+scraping, and session time keeps counting. The schedule starts with seeding when
+the session starts, even if the block is reached later, so a cycle behind a
+condition can begin partway through a pause. Starting an instance again restarts
+the schedule, and so does automatic recovery after a tracker failure. Stopping
+the server normally stops every instance, so its schedules restart too. They
+continue only after a crash or a one-click server update. The desktop app always
+restarts them. Each torrent has its own schedule.
+
+`delete` removes the instance and keeps any watch-folder file, which can be
+imported again if it changes or the watch folder is rescanned. `delete_file` removes
 the associated `.torrent` file from the watch folder and always removes the
 instance as well; downloaded content is never touched. File deletion applies
 only to watch-folder instances and runs automatically without a confirmation

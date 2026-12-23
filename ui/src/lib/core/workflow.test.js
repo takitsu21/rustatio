@@ -5,6 +5,7 @@ import {
   activeFlow,
   changeBlock,
   convert,
+  defaultCycle,
   describe,
   graph,
   impact,
@@ -181,6 +182,28 @@ test('validate rejects invalid groups and terminal outputs while delete_file sta
       blocks: [file.blocks[0], { ...file.blocks[1], next: 2 }, { kind: 'stop' }],
     })
   );
+});
+
+test('cycle is terminal and its ranges are validated', () => {
+  const flow = block => ({ name: 'Cycle', blocks: [{ kind: 'update', next: 1 }, block] });
+  const cycle = { kind: 'cycle', ...defaultCycle };
+  assert.equal(validate(flow(cycle)), '');
+  assert.equal(label(cycle), 'Seed 3–6 h, pause 1–3 h');
+  assert.equal(label({ ...cycle, seed_max: 3 }), 'Seed 3 h, pause 1–3 h');
+  assert.match(preview(flow(cycle), {}, 1), /Seed 3–6 h, pause 1–3 h$/);
+  for (const invalid of [
+    { seed_min: 7 },
+    { pause_min: 0 },
+    { pause_max: 8761 },
+    { seed_min: NaN },
+    { seed_max: undefined },
+  ])
+    assert.match(validate(flow({ ...cycle, ...invalid })), /From no higher than To/);
+  const linked = flow({ ...cycle, next: 2 });
+  linked.blocks.push({ kind: 'stop' });
+  assert.equal(validate(linked), 'Invalid connection.');
+  const { nodes, edges } = graph(flow(cycle));
+  assert.equal(serialize('Cycle', nodes, edges).blocks[1].pause_max, 3);
 });
 
 test('activeFlow and changeBlock keep converted workflows independent', () => {

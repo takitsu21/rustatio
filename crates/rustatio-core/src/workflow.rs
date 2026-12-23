@@ -1,5 +1,6 @@
 use crate::faker::{FakerConfig, FakerStats, PostStopAction};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "Graph")]
@@ -81,14 +82,85 @@ struct Block {
 enum Kind {
     Update,
     Condition(Rule),
-    And { conditions: Vec<Rule> },
-    Or { conditions: Vec<Rule> },
-    Upload { value: f64 },
-    Download { value: f64 },
+    And {
+        conditions: Vec<Rule>,
+    },
+    Or {
+        conditions: Vec<Rule>,
+    },
+    Upload {
+        value: f64,
+    },
+    Download {
+        value: f64,
+    },
     Stop,
     Delete,
     DeleteFile,
     Idle,
+    /// Alternate between seeding and pausing for random durations.
+    Cycle(Cycle),
+}
+
+/// Phase lengths in hours. Each phase picks a random length between its min and max.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
+pub(crate) struct Cycle {
+    seed_min: f64,
+    seed_max: f64,
+    pause_min: f64,
+    pause_max: f64,
+}
+
+impl Cycle {
+    const MIN_HOURS: f64 = 0.1;
+    const MAX_HOURS: f64 = 8760.0;
+
+    fn is_valid(self) -> bool {
+        [(self.seed_min, self.seed_max), (self.pause_min, self.pause_max)]
+            .iter()
+            .all(|&(min, max)| Self::MIN_HOURS <= min && min <= max && max <= Self::MAX_HOURS)
+    }
+
+    /// Returns how long the cycle paused between two session times, and whether it is paused at `to`.
+    ///
+    /// Phase lengths derive from the torrent, so the persisted session time is
+    /// enough to resume the same schedule after a restart.
+    pub(crate) fn paused_between(
+        self,
+        from: Duration,
+        to: Duration,
+        info_hash: &[u8; 20],
+    ) -> (Duration, bool) {
+        let mut seed =
+            info_hash.iter().fold(0_u64, |acc, &byte| acc.rotate_left(8) ^ u64::from(byte));
+        let mut start = Duration::ZERO;
+        let mut total = Duration::ZERO;
+        loop {
+            for (min, max, paused) in
+                [(self.seed_min, self.seed_max, false), (self.pause_min, self.pause_max, true)]
+            {
+                let hours = (max - min).mul_add(next_fraction(&mut seed), min);
+                let end = start + Duration::from_secs_f64(hours * 3600.0);
+                if paused {
+                    total += end.min(to).saturating_sub(start.max(from));
+                }
+                if to < end {
+                    return (total, paused);
+                }
+                start = end;
+            }
+        }
+    }
+}
+
+/// `SplitMix64` step scaled to `0..1`. Unlike `rand`, its output never changes between versions.
+fn next_fraction(state: &mut u64) -> f64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    (z ^ (z >> 31)) as f64 / u64::MAX as f64
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -193,8 +265,13 @@ impl Block {
             {
                 Err("Groups require 2–32 valid conditions")
             }
-            Kind::Stop | Kind::Idle | Kind::Delete | Kind::DeleteFile if self.next.is_some() => {
+            Kind::Stop | Kind::Idle | Kind::Delete | Kind::DeleteFile | Kind::Cycle(_)
+                if self.next.is_some() =>
+            {
                 Err("Terminal actions have no output")
+            }
+            Kind::Cycle(cycle) if !cycle.is_valid() => {
+                Err("Cycle phases need 0.1–8760 hours, with min no greater than max")
             }
             Kind::Condition(Rule { value, .. })
             | Kind::Upload { value }
@@ -217,6 +294,7 @@ pub(crate) struct Decision {
     pub upload: Option<f64>,
     pub download: Option<f64>,
     pub delete_file: bool,
+    pub cycle: Option<Cycle>,
 }
 
 impl Metric {
@@ -263,6 +341,7 @@ impl Workflow {
                     result.action = Some(PostStopAction::DeleteInstance);
                 }
                 Kind::Idle => result.action = Some(PostStopAction::Idle),
+                Kind::Cycle(cycle) => result.cycle = Some(cycle),
                 Kind::Upload { value } => result.upload = Some(value),
                 Kind::Download { value } => result.download = Some(value),
             }
@@ -276,7 +355,6 @@ mod tests {
     use super::*;
     use crate::RatioFaker;
     use serde_json::json;
-    use std::time::Duration;
 
     const GIB: u64 = 1_073_741_824;
 
@@ -561,6 +639,39 @@ mod tests {
     }
 
     #[test]
+    fn cycle_alternates_within_bounds_and_varies() -> Result<(), serde_json::Error> {
+        let cycle: Cycle = serde_json::from_value(
+            json!({"seed_min": 3, "seed_max": 6, "pause_min": 1, "pause_max": 3}),
+        )?;
+        let hash = [7; 20];
+        let is_paused = |elapsed, hash| cycle.paused_between(elapsed, elapsed, hash).1;
+        let mut phases = Vec::new();
+        let mut paused = false;
+        let mut minutes = 0;
+        for minute in 0..60 * 24 * 60_u64 {
+            let next = is_paused(Duration::from_secs(minute * 60), &hash);
+            if next != paused {
+                phases.push((paused, minute - minutes));
+                (paused, minutes) = (next, minute);
+            }
+        }
+        assert!(phases.len() > 100);
+        for (index, &(paused, length)) in phases.iter().enumerate() {
+            assert_eq!(paused, index % 2 == 1, "a session starts by seeding, then alternates");
+            let (min, max) = if paused { (60, 180) } else { (180, 360) };
+            assert!((min - 1..=max + 1).contains(&length), "{paused} lasted {length} min");
+        }
+        assert!(phases.iter().any(|&(paused, length)| !paused && length < 240));
+        assert!(phases.iter().any(|&(paused, length)| !paused && length > 300));
+        let differs = (0..60 * 24_u64).any(|minute| {
+            let elapsed = Duration::from_secs(minute * 60);
+            is_paused(elapsed, &hash) != is_paused(elapsed, &[8; 20])
+        });
+        assert!(differs, "torrents should not switch together");
+        Ok(())
+    }
+
+    #[test]
     fn accepts_256_blocks_and_rejects_more() {
         let mut blocks = vec![json!({"kind": "update", "next": 1})];
         for index in 1..255 {
@@ -615,6 +726,18 @@ mod tests {
             (
                 "rate too high",
                 json!([{"kind":"update","next":1},{"kind":"upload","value":1_000_000.1}]),
+            ),
+            (
+                "cycle output",
+                json!([{"kind":"update","next":1},{"kind":"cycle","seed_min":1,"seed_max":2,"pause_min":1,"pause_max":2,"next":2},{"kind":"stop"}]),
+            ),
+            (
+                "cycle min above max",
+                json!([{"kind":"update","next":1},{"kind":"cycle","seed_min":3,"seed_max":2,"pause_min":1,"pause_max":2}]),
+            ),
+            (
+                "cycle too short",
+                json!([{"kind":"update","next":1},{"kind":"cycle","seed_min":0,"seed_max":0,"pause_min":0,"pause_max":0}]),
             ),
             (
                 "unknown metric",

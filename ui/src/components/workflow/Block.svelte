@@ -51,7 +51,7 @@
       {/each}
       {#if data.conditions.length > 3}<div>+{data.conditions.length - 3} more</div>{/if}
     </div>
-  {:else if edit && (data.value != null || data.kind === 'delete_file')}
+  {:else if edit && (data.value != null || ['delete_file', 'cycle'].includes(data.kind))}
     <button class="text-left font-bold hover:underline" onclick={() => edit(id, data)}>
       {text}
     </button>

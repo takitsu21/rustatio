@@ -1149,6 +1149,8 @@ impl RatioFaker {
                 if inputs.left == 0 { 0.0 } else { decision.download.unwrap_or(download_rate) },
             );
 
+        let (paused_time, paused) = self.cycle_pause(&decision, now, elapsed);
+
         // Preserve idling state if stop condition was met with post_stop_action=Idle
         let (is_idling, idling_reason) = if self.stats.stop_condition_met
             && self.stats.post_stop_action == PostStopAction::Idle
@@ -1156,6 +1158,8 @@ impl RatioFaker {
             upload_rate = 0.0;
             download_rate = 0.0;
             (true, Some("stop_condition_met".to_string()))
+        } else if paused {
+            (true, Some("workflow_cycle".to_string()))
         } else {
             (is_idling, idling_reason)
         };
@@ -1167,7 +1171,8 @@ impl RatioFaker {
             &mut self.stats,
             upload_rate,
             download_rate,
-            inputs.elapsed,
+            inputs.elapsed.saturating_sub(paused_time),
+            paused,
         );
 
         Self::apply_derived_updates(&mut self.stats, now, &inputs);
@@ -1282,16 +1287,20 @@ impl RatioFaker {
         stats: &mut FakerStats,
         upload_rate: f64,
         download_rate: f64,
-        elapsed: Duration,
+        active: Duration,
+        paused: bool,
     ) -> bool {
-        Self::update_rate_stats(stats, upload_rate, download_rate);
+        // A tick can end in a pause and still owe the transfers made before it.
+        let (current_upload, current_download) =
+            if paused { (0.0, 0.0) } else { (upload_rate, download_rate) };
+        Self::update_rate_stats(stats, current_upload, current_download);
 
-        let upload_delta = (upload_rate * 1024.0 * elapsed.as_secs_f64()) as u64;
-        let download_delta = (download_rate * 1024.0 * elapsed.as_secs_f64()) as u64;
+        let upload_delta = (upload_rate * 1024.0 * active.as_secs_f64()) as u64;
+        let download_delta = (download_rate * 1024.0 * active.as_secs_f64()) as u64;
 
         log_trace!(
-            "Update: elapsed={:.2}s, upload_rate={:.2} KB/s, download_rate={:.2} KB/s, upload_delta={} bytes",
-            elapsed.as_secs_f64(),
+            "Update: active={:.2}s, upload_rate={:.2} KB/s, download_rate={:.2} KB/s, upload_delta={} bytes",
+            active.as_secs_f64(),
             upload_rate,
             download_rate,
             upload_delta
@@ -1674,6 +1683,20 @@ impl RatioFaker {
             self.stats.delete_torrent_file = true;
         }
         decision
+    }
+
+    /// Time the cycle paused during a tick, and whether it is paused now.
+    /// Unlike a stop condition, a cycle pause ends by itself.
+    fn cycle_pause(
+        &self,
+        decision: &crate::workflow::Decision,
+        now: Instant,
+        elapsed: Duration,
+    ) -> (Duration, bool) {
+        let to = now.duration_since(self.start_time);
+        decision.cycle.map_or((Duration::ZERO, false), |cycle| {
+            cycle.paused_between(to.saturating_sub(elapsed), to, &self.torrent.info_hash)
+        })
     }
 
     fn check_stop_conditions(&self, stats: &FakerStats) -> bool {
@@ -2518,6 +2541,73 @@ mod tests {
         assert_eq!(faker.stats.current_upload_rate, 0.0);
         assert_eq!(faker.stats.current_download_rate, 0.0);
         assert!(faker.stats.is_idling);
+        Ok(())
+    }
+
+    #[test]
+    fn workflow_cycle_alternates_and_survives_restore(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let (mut faker, now) = running_faker(
+            [11; 20],
+            serde_json::json!({
+                "name": "Cycle",
+                "blocks": [
+                    {"kind": "update", "next": 1},
+                    {"kind": "cycle", "seed_min": 2, "seed_max": 2, "pause_min": 1, "pause_max": 1}
+                ]
+            }),
+            FakerConfig { completion_percent: 100.0, ..FakerConfig::default() },
+        )?;
+        faker.start_time = now;
+        for (minutes, paused) in [(60, false), (150, true), (210, false), (330, true)] {
+            let outcome = faker.tick(now + Duration::from_secs(minutes * 60));
+            assert!(!outcome.stop);
+            assert_eq!(faker.stats.is_idling, paused, "at {minutes} minutes");
+            assert_eq!(faker.stats.idling_reason.as_deref(), paused.then_some("workflow_cycle"));
+        }
+        let saved = faker.stats_snapshot();
+        let mut restored = RatioFaker::new(torrent([11; 20]), faker.config.clone(), None)?;
+        restored.restore_runtime(saved);
+        restored.tick(restored.last_update + Duration::from_secs(1));
+        assert_eq!(restored.stats.idling_reason.as_deref(), Some("workflow_cycle"));
+        Ok(())
+    }
+
+    #[test]
+    fn workflow_cycle_only_counts_active_time_within_a_tick(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let (mut faker, now) = running_faker(
+            [11; 20],
+            serde_json::json!({
+                "name": "Cycle",
+                "blocks": [
+                    {"kind": "update", "next": 1},
+                    {"kind": "upload", "value": 1, "next": 2},
+                    {"kind": "cycle", "seed_min": 0.5, "seed_max": 0.5, "pause_min": 0.5, "pause_max": 0.5}
+                ]
+            }),
+            FakerConfig { completion_percent: 100.0, ..FakerConfig::default() },
+        )?;
+        faker.start_time = now;
+        // Seeding covers minutes 0-30, 60-90, 120-150, 180-210 and 240-270.
+        for (minutes, active_minutes, paused) in [
+            (25, 25, false),
+            (45, 30, true),
+            (55, 30, true),
+            (65, 35, false),
+            (120, 60, false),
+            (180, 90, false),
+            (285, 150, true),
+        ] {
+            faker.tick(now + Duration::from_secs(minutes * 60));
+            assert_eq!(
+                faker.stats.session_uploaded,
+                active_minutes * 60 * 1024,
+                "at {minutes} minutes"
+            );
+            assert_eq!(faker.stats.is_idling, paused, "at {minutes} minutes");
+            assert_eq!(faker.stats.current_upload_rate, if paused { 0.0 } else { 1.0 });
+        }
         Ok(())
     }
 

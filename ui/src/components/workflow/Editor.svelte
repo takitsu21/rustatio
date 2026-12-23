@@ -28,6 +28,7 @@
   import {
     actions,
     convert,
+    defaultCycle,
     graph,
     label,
     logic,
@@ -41,6 +42,7 @@
   } from '$lib/core/workflow.js';
   import Dropdown from '../common/Dropdown.svelte';
   import Block from './Block.svelte';
+  import Cycle from './Cycle.svelte';
   import Group from './Group.svelte';
 
   let { instance, count, save, close, busy = $bindable() } = $props();
@@ -120,7 +122,10 @@
         { metric: 'uploaded', op: '>=', value: 50 },
       ],
     })),
-    ...Object.keys(actions).map(kind => (outputs(kind).length ? { kind, value: 100 } : { kind })),
+    ...Object.keys(actions).map(kind => {
+      if (kind === 'cycle') return { kind, ...defaultCycle };
+      return outputs(kind).length ? { kind, value: 100 } : { kind };
+    }),
   ];
 
   function remember() {
@@ -532,6 +537,13 @@
                 oninput={e => edit({ value: e.currentTarget.valueAsNumber })}
               />
             </label>
+          {/if}
+          {#if data.kind === 'cycle'}<Cycle {data} {edit} />{/if}
+          {#if data.kind === 'idle'}
+            <p>
+              Stops transfers for good. To pause only while a condition matches, use Set upload and
+              Set download, both with a rate of 0.
+            </p>
           {/if}
           {#if data.kind === 'delete_file'}
             <p>

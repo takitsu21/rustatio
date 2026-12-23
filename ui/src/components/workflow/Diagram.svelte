@@ -9,6 +9,7 @@
   import Label from '$lib/components/ui/label.svelte';
   import Select from '$lib/components/ui/select.svelte';
   import Block from './Block.svelte';
+  import Cycle from './Cycle.svelte';
   import Group from './Group.svelte';
 
   let { flow, goal, apply } = $props();
@@ -25,12 +26,13 @@
   let block = $derived(flow.blocks[index]);
   let op = $state('>=');
   let value = $state(0);
-  let group = $state.raw(null);
+  let draft = $state.raw(null);
 
   setContext('selectedBlock', () => (index === null ? null : String(index)));
   setContext('editBlock', (id, data) => {
     index = Number(id);
-    group = data.conditions ? { kind: data.kind, conditions: data.conditions } : null;
+    if (data.conditions) draft = { kind: data.kind, conditions: data.conditions };
+    else draft = data.kind === 'cycle' ? { ...flow.blocks[index] } : null;
     op = data.op;
     value = data.goal ?? data.value;
     dialog.showModal();
@@ -38,10 +40,10 @@
 
   function submit(event) {
     event.preventDefault();
-    const next = group
+    const next = draft
       ? {
           ...flow,
-          blocks: flow.blocks.map((item, i) => (i === index ? { ...item, ...group } : item)),
+          blocks: flow.blocks.map((item, i) => (i === index ? { ...item, ...draft } : item)),
         }
       : block?.kind === 'delete_file'
         ? flow
@@ -81,8 +83,8 @@
     <form class="flex max-h-[85dvh] flex-col text-xs" onsubmit={submit}>
       <div class="flex flex-shrink-0 items-center justify-between border-b border-border px-3 py-2">
         <h2 id="{id}-title" class="text-sm font-semibold text-foreground">
-          {#if group}
-            Edit conditions
+          {#if draft}
+            {draft.conditions ? 'Edit conditions' : actions.cycle}
           {:else if block.kind === 'condition'}
             {metrics[block.metric === 'target' ? 'ratio' : block.metric]}
           {:else}
@@ -99,8 +101,10 @@
         </button>
       </div>
       <div class="grid min-h-0 flex-1 gap-3 overflow-y-auto p-3">
-        {#if group}
-          <Group data={group} edit={changes => (group = { ...group, ...changes })} />
+        {#if draft?.kind === 'cycle'}
+          <Cycle data={draft} edit={changes => (draft = { ...draft, ...changes })} />
+        {:else if draft}
+          <Group data={draft} edit={changes => (draft = { ...draft, ...changes })} />
         {:else if block.kind === 'delete_file'}
           <p class="text-muted-foreground">
             Removes the .torrent file from the watch folder and the instance. Downloaded content is

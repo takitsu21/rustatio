@@ -21,13 +21,58 @@
     "stopAtUploadedEnabled": false,
     "stopAtDownloadedEnabled": false,
     "stopAtSeedTimeEnabled": true,
-    "stopAtSeedTimeHours": 48,
-    "idleWhenNoLeechers": true
+    "stopAtSeedTimeHours": 96,
+    "idleWhenNoLeechers": true,
+    "workflow": {
+      "name": "Stealth seeding",
+      "blocks": [
+        {
+          "kind": "update",
+          "x": 0,
+          "y": 0,
+          "next": 1
+        },
+        {
+          "kind": "or",
+          "conditions": [
+            {
+              "metric": "target",
+              "op": ">=",
+              "value": 1.5
+            },
+            {
+              "metric": "hours",
+              "op": ">=",
+              "value": 96
+            }
+          ],
+          "x": 270,
+          "y": 0,
+          "next": 2,
+          "otherwise": 3
+        },
+        {
+          "kind": "stop",
+          "x": 560,
+          "y": -70
+        },
+        {
+          "kind": "cycle",
+          "seed_min": 2,
+          "seed_max": 5,
+          "pause_min": 2,
+          "pause_max": 6,
+          "x": 560,
+          "y": 80
+        }
+      ]
+    }
   },
   "tips": [
     "Gradual ramp-up from 100 to 300 KB/s looks natural",
     "High randomization (25%) mimics real network variance",
-    "Conservative ratio limit (1.5) avoids suspicion",
-    "Stops when no leechers or after 48 hours - mimics real behavior"
+    "Seeds for 2 to 5 hours, then pauses for 2 to 6 hours",
+    "Stops at ratio 1.5 or after 96 hours, pauses included",
+    "Idles while there are no leechers"
   ]
 }

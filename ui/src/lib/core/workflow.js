@@ -12,6 +12,7 @@ export const metrics = {
 export const actions = {
   upload: 'Set upload',
   download: 'Set download',
+  cycle: 'Seed/pause cycle',
   idle: 'Idle',
   stop: 'Stop seeding',
   delete: 'Delete instance',
@@ -19,6 +20,13 @@ export const actions = {
 };
 
 export const logic = { and: 'AND — All match', or: 'OR — Any match' };
+
+export const defaultCycle = { seed_min: 3, seed_max: 6, pause_min: 1, pause_max: 3 };
+
+function span(min, max) {
+  const [from, to] = [min, max].map(hours => (Number.isFinite(hours) ? hours : '?'));
+  return `${from === to ? from : `${from}–${to}`} h`;
+}
 
 export function label(data) {
   if (logic[data.kind])
@@ -28,6 +36,8 @@ export function label(data) {
       )
       .join(` ${data.kind.toUpperCase()} `);
   if (data.kind === 'update') return 'On each update';
+  if (data.kind === 'cycle')
+    return `Seed ${span(data.seed_min, data.seed_max)}, pause ${span(data.pause_min, data.pause_max)}`;
   if (data.kind === 'condition') {
     if (data.metric === 'target') {
       const target = data.mixedTarget
@@ -291,6 +301,16 @@ function validRule(rule) {
   );
 }
 
+function validCycle(block) {
+  return [
+    [block.seed_min, block.seed_max],
+    [block.pause_min, block.pause_max],
+  ].every(
+    ([min, max]) =>
+      Number.isFinite(min) && Number.isFinite(max) && min >= 0.1 && min <= max && max <= 8760
+  );
+}
+
 export function validate({ name, blocks }) {
   if (typeof name !== 'string' || !name.trim()) return 'Name your workflow.';
   if (!Array.isArray(blocks) || blocks[0]?.kind !== 'update') return 'Start with On each update.';
@@ -313,6 +333,9 @@ export function validate({ name, blocks }) {
         return `Enter 2–32 valid conditions for block ${index + 1}.`;
     } else if (block.kind === 'condition') {
       if (!validRule(block)) return `Enter a valid condition for block ${index + 1}.`;
+    } else if (block.kind === 'cycle') {
+      if (!validCycle(block))
+        return `Enter 0.1–8760 hours for block ${index + 1}, with From no higher than To.`;
     } else if (['upload', 'download'].includes(block.kind)) {
       if (!Number.isFinite(block.value) || block.value < 0)
         return `Enter a valid value for block ${index + 1}.`;
