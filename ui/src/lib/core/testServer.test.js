@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { testServer } from '../api.js';
+import { getServerVersion, testServer } from '../api.js';
 
 const server =
   (enabled, verify = 200) =>
@@ -57,4 +57,24 @@ test('refuses to follow a redirect to another server', async () => {
   assert.deepEqual(await redirect('http://nas', 'http://nas:9000'), refused);
   assert.equal((await redirect('http://nas:8080', 'https://nas')).field, undefined);
   assert.equal((await redirect('http://nas', 'http://nas/app')).field, undefined);
+});
+
+test('reads the version of current, older and unreachable servers', async () => {
+  const version = body => getServerVersion('http://nas', async () => new Response(body));
+  const offline = { online: false, version: null };
+
+  assert.deepEqual(await version('{"data":{"auth_enabled":true,"version":"1.2.3"}}'), {
+    online: true,
+    version: '1.2.3',
+  });
+  assert.deepEqual(await version('{"data":{"auth_enabled":true}}'), {
+    online: true,
+    version: null,
+  });
+  assert.deepEqual(await version('<html>'), offline);
+  assert.deepEqual(await version('null'), offline);
+  assert.deepEqual(
+    await getServerVersion('http://nas', () => Promise.reject(new Error('refused'))),
+    offline
+  );
 });
