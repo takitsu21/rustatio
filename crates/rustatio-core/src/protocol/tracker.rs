@@ -109,11 +109,13 @@ pub struct AnnounceResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tracker_id: Option<String>,
 
-    /// Number of seeders
-    pub complete: i64,
+    /// Number of seeders. Older trackers only send it in scrapes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub complete: Option<i64>,
 
-    /// Number of leechers
-    pub incomplete: i64,
+    /// Number of leechers. Older trackers only send it in scrapes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub incomplete: Option<i64>,
 
     /// Warning message
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -303,8 +305,16 @@ impl<C: HttpClient> TrackerClient<C> {
 
     #[allow(clippy::unused_self)]
     fn build_scrape_url(&self, tracker_url: &str, info_hash: &[u8; 20]) -> String {
-        // Convert announce URL to scrape URL
-        let scrape_url = tracker_url.replace("/announce", "/scrape");
+        // Convert announce URL to scrape URL. Only the path changes: the host can
+        // start with "announce" and the query can hold anything.
+        let path_end = tracker_url.find('?').unwrap_or(tracker_url.len());
+        let host_start = tracker_url.find("://").map_or(0, |index| index + 3);
+        let mut scrape_url = tracker_url.to_string();
+        if let Some(index) = tracker_url[..path_end].rfind("/announce") {
+            if index >= host_start {
+                scrape_url.replace_range(index..index + "/announce".len(), "/scrape");
+            }
+        }
 
         // URL encode info_hash (same format as announce)
         let info_hash_encoded = Self::encode_info_hash(info_hash);
@@ -340,11 +350,11 @@ impl<C: HttpClient> TrackerClient<C> {
 
         // Extract required fields
         let interval = bencode::get_int(&dict, "interval")?;
-        let complete = bencode::get_int(&dict, "complete").unwrap_or(0);
-        let incomplete = bencode::get_int(&dict, "incomplete").unwrap_or(0);
+        let complete = dict.get(b"complete".as_ref()).and_then(bencode::as_int);
+        let incomplete = dict.get(b"incomplete".as_ref()).and_then(bencode::as_int);
 
         log_debug!(
-            "Parsed response: interval={}s, seeders={}, leechers={}",
+            "Parsed response: interval={}s, seeders={:?}, leechers={:?}",
             interval,
             complete,
             incomplete
@@ -583,6 +593,35 @@ mod tests {
     }
 
     #[test]
+    fn test_build_scrape_url_only_changes_the_path() -> Result<()> {
+        let client = client()?;
+        for (announce, scrape) in [
+            ("https://announce.test/announce.php?pid=1", "https://announce.test/scrape.php?pid=1&"),
+            ("https://announce.test/key/announce", "https://announce.test/key/scrape?"),
+            ("https://tracker.test/announce/key", "https://tracker.test/scrape/key?"),
+            ("https://t.test/announce?ref=/announce", "https://t.test/scrape?ref=/announce&"),
+            ("https://announce.test/other", "https://announce.test/other?"),
+        ] {
+            let url = client.build_scrape_url(announce, &hash());
+            assert!(url.starts_with(&format!("{scrape}info_hash=")), "{announce} -> {url}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_announce_response_without_peer_counts() -> Result<()> {
+        let client = client()?;
+        // Format of TBDev and xbtit trackers.
+        let data = b"d8:intervali1800e12:min intervali900e5:peers6:\x01\x02\x03\x04\x1a\xe1e";
+        let res = client.parse_announce_response(data)?;
+
+        assert_eq!(res.interval, 1800);
+        assert_eq!(res.complete, None);
+        assert_eq!(res.incomplete, None);
+        Ok(())
+    }
+
+    #[test]
     fn test_parse_announce_response_ok() -> Result<()> {
         let client = client()?;
         let data = b"d8:completei5e10:incompletei3e8:intervali1800e12:min intervali900e10:tracker id6:abc12315:warning message7:be caree";
@@ -591,8 +630,8 @@ mod tests {
         assert_eq!(res.interval, 1800);
         assert_eq!(res.min_interval, Some(900));
         assert_eq!(res.tracker_id.as_deref(), Some("abc123"));
-        assert_eq!(res.complete, 5);
-        assert_eq!(res.incomplete, 3);
+        assert_eq!(res.complete, Some(5));
+        assert_eq!(res.incomplete, Some(3));
         assert_eq!(res.warning.as_deref(), Some("be care"));
         Ok(())
     }
@@ -718,8 +757,8 @@ mod tests {
         let res = client.announce("https://tracker.test/announce", &req(hash())).await?;
 
         assert_eq!(res.interval, 1800);
-        assert_eq!(res.complete, 5);
-        assert_eq!(res.incomplete, 2);
+        assert_eq!(res.complete, Some(5));
+        assert_eq!(res.incomplete, Some(2));
         Ok(())
     }
 

@@ -22,6 +22,10 @@ const DEFAULT_ANNOUNCE_INTERVAL: Duration = Duration::from_mins(30);
 /// Longest interval accepted from a tracker.
 const MAX_ANNOUNCE_INTERVAL: Duration = Duration::from_hours(24);
 
+/// Shortest base and longest wait between scrapes that keep failing.
+const MIN_SCRAPE_RETRY_SECS: u64 = 60;
+const MAX_SCRAPE_RETRY_SECS: u64 = 3600;
+
 /// Turn the interval sent by a tracker into a safe duration.
 fn announce_interval(seconds: i64) -> Duration {
     match u64::try_from(seconds) {
@@ -50,8 +54,9 @@ pub struct RatioFaker {
     announce_interval: Duration,
 
     // Scrape
-    last_scrape: Instant,
-    scrape_supported: bool,
+    /// `None` when a scrape is due right away.
+    last_scrape: Option<Instant>,
+    scrape_failures: u32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -102,7 +107,8 @@ struct TickInputs {
     left: u64,
     seeders: i64,
     leechers: i64,
-    announce_count: u32,
+    seeders_known: bool,
+    leechers_known: bool,
     torrent_size: u64,
     start_time: Instant,
     config: FakerConfig,
@@ -321,8 +327,8 @@ impl RatioFaker {
             start_time: Instant::now(),
             last_update: Instant::now(),
             announce_interval: DEFAULT_ANNOUNCE_INTERVAL,
-            last_scrape: Instant::now(),
-            scrape_supported: true,
+            last_scrape: Some(Instant::now()),
+            scrape_failures: 0,
         })
     }
 
@@ -373,6 +379,8 @@ impl RatioFaker {
         self.stats.last_announce = None;
         self.stats.next_announce = None;
         self.stats.announce_count = 0;
+        self.stats.seeders_known = false;
+        self.stats.leechers_known = false;
         self.stats.stop_condition_met = false;
         self.stats.delete_torrent_file = false;
         self.stats.is_idling = false;
@@ -410,8 +418,8 @@ impl RatioFaker {
         self.rebase_timers_from_elapsed(now);
         self.tracker_id = None;
         self.announce_interval = DEFAULT_ANNOUNCE_INTERVAL;
-        self.last_scrape = now;
-        self.scrape_supported = true;
+        self.last_scrape = Some(now);
+        self.scrape_failures = 0;
     }
 
     pub(super) fn begin_restore_running(&mut self) -> AnnouncePlan {
@@ -433,8 +441,19 @@ impl RatioFaker {
     }
 
     const fn record_announce_peers(&mut self, response: &AnnounceResponse) {
-        self.stats.seeders = response.complete;
-        self.stats.leechers = response.incomplete;
+        if let Some(seeders) = response.complete {
+            self.stats.seeders = seeders;
+            self.stats.seeders_known = true;
+        }
+        if let Some(leechers) = response.incomplete {
+            self.stats.leechers = leechers;
+            self.stats.leechers_known = true;
+        }
+        let peers_known = self.stats.seeders_known && self.stats.leechers_known;
+        if !peers_known && self.scrape_failures == 0 {
+            // Only a scrape can tell: do not wait for the next one.
+            self.last_scrape = None;
+        }
         self.stats.announce_count += 1;
     }
 
@@ -464,8 +483,8 @@ impl RatioFaker {
 
                 log_info!(
                     "Started successfully. Seeders: {}, Leechers: {}, Interval: {}s",
-                    response.complete,
-                    response.incomplete,
+                    self.stats.seeders,
+                    self.stats.leechers,
                     response.interval
                 );
             }
@@ -585,7 +604,7 @@ impl RatioFaker {
         // Move the due times now, so a tick that runs while these requests are
         // still pending does not send them again.
         let scrape = if outcome.scrape_due {
-            self.last_scrape = now;
+            self.last_scrape = Some(now);
             Some(self.build_scrape_plan())
         } else {
             None
@@ -718,7 +737,8 @@ impl RatioFaker {
             left: stats.left,
             seeders: stats.seeders,
             leechers: stats.leechers,
-            announce_count: stats.announce_count,
+            seeders_known: stats.seeders_known,
+            leechers_known: stats.leechers_known,
             torrent_size: self.torrent.total_size,
             start_time: self.start_time,
             config: self.config.clone(),
@@ -778,12 +798,8 @@ impl RatioFaker {
 
         let config = &inputs.config;
 
-        if config.idle_when_no_leechers && inputs.leechers == 0 && inputs.announce_count > 0 {
-            log_debug!(
-                "Idling: no leechers to upload to (leechers={}, announce_count={})",
-                inputs.leechers,
-                inputs.announce_count
-            );
+        if config.idle_when_no_leechers && inputs.leechers == 0 && inputs.leechers_known {
+            log_debug!("Idling: no leechers to upload to");
             upload = 0.0;
             is_idling = true;
             idling_reason = Some("no_leechers".to_string());
@@ -792,14 +808,9 @@ impl RatioFaker {
         if config.idle_when_no_seeders
             && inputs.seeders == 0
             && inputs.left > 0
-            && inputs.announce_count > 0
+            && inputs.seeders_known
         {
-            log_debug!(
-                "Idling: no seeders to download from (seeders={}, left={}, announce_count={})",
-                inputs.seeders,
-                inputs.left,
-                inputs.announce_count
-            );
+            log_debug!("Idling: no seeders to download from (left={})", inputs.left);
             download = 0.0;
             if !is_idling {
                 is_idling = true;
@@ -853,13 +864,25 @@ impl RatioFaker {
         completed: bool,
         stop: bool,
     ) -> UpdateOutcome {
-        let scrape_due = self.scrape_supported
-            && now.duration_since(self.last_scrape).as_secs() >= inputs.config.scrape_interval;
+        let scrape_wait = self.scrape_wait_secs(inputs.config.scrape_interval);
+        let scrape_due = self
+            .last_scrape
+            .is_none_or(|last_scrape| now.duration_since(last_scrape).as_secs() >= scrape_wait);
 
         let announce_due =
             self.stats.next_announce.is_some_and(|next_announce| now >= next_announce);
 
         UpdateOutcome { completed, stop, scrape_due, announce_due }
+    }
+
+    /// Seconds between scrapes, doubling after each failure in a row.
+    fn scrape_wait_secs(&self, interval: u64) -> u64 {
+        if self.scrape_failures == 0 {
+            return interval;
+        }
+        let factor = 1 << self.scrape_failures.min(6);
+        let wait = interval.max(MIN_SCRAPE_RETRY_SECS).saturating_mul(factor);
+        wait.min(MAX_SCRAPE_RETRY_SECS).max(interval)
     }
 
     fn announce_plan(&self, event: TrackerEvent) -> AnnouncePlan {
@@ -885,7 +908,10 @@ impl RatioFaker {
             Ok(scrape_response) => {
                 self.stats.seeders = scrape_response.complete;
                 self.stats.leechers = scrape_response.incomplete;
-                self.last_scrape = now;
+                self.stats.seeders_known = true;
+                self.stats.leechers_known = true;
+                self.last_scrape = Some(now);
+                self.scrape_failures = 0;
                 log_debug!(
                     "Scrape updated peer counts: seeders={}, leechers={}",
                     scrape_response.complete,
@@ -893,8 +919,13 @@ impl RatioFaker {
                 );
             }
             Err(e) => {
-                log_warn!("Scrape failed, disabling periodic scrape: {}", e);
-                self.scrape_supported = false;
+                self.scrape_failures = self.scrape_failures.saturating_add(1);
+                self.last_scrape = Some(now);
+                log_warn!(
+                    "Scrape failed, next one in {}s at the earliest: {}",
+                    self.scrape_wait_secs(self.config.scrape_interval),
+                    e
+                );
             }
         }
     }
@@ -905,8 +936,8 @@ impl RatioFaker {
                 self.apply_announce_success(&response);
                 log_info!(
                     "Periodic announce complete. Seeders: {}, Leechers: {}",
-                    response.complete,
-                    response.incomplete
+                    self.stats.seeders,
+                    self.stats.leechers
                 );
             }
             Err(e) => {

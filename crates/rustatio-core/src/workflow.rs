@@ -172,16 +172,43 @@ struct Rule {
 }
 
 impl Rule {
-    fn matches(self, stats: &FakerStats, config: &FakerConfig) -> bool {
+    /// `None` when the rule needs peer counts the tracker has not sent yet.
+    fn matches(self, stats: &FakerStats, config: &FakerConfig) -> Option<bool> {
+        let known = match self.metric {
+            Metric::Seeders => stats.seeders_known,
+            Metric::Leechers => stats.leechers_known,
+            _ => true,
+        };
+        if !known {
+            return None;
+        }
         let current = self.metric.read(stats);
         let target = self.metric == Metric::Target;
         let value = if target { config.stop_at_ratio.unwrap_or(self.value) } else { self.value };
-        match self.op {
+        Some(match self.op {
             Operator::AtLeast => current >= if target { value - 0.001 } else { value },
             Operator::AtMost => current <= value,
             Operator::Below => current < value,
             Operator::Above => current > value,
+        })
+    }
+
+    /// Whether any rule gives `wanted`. `None` when it depends on an unknown one.
+    fn any_is(
+        rules: &[Self],
+        wanted: bool,
+        stats: &FakerStats,
+        config: &FakerConfig,
+    ) -> Option<bool> {
+        let mut unknown = false;
+        for rule in rules {
+            match rule.matches(stats, config) {
+                Some(matched) if matched == wanted => return Some(true),
+                Some(_) => {}
+                None => unknown = true,
+            }
         }
+        (!unknown).then_some(false)
     }
 }
 
@@ -288,7 +315,7 @@ impl Block {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub(crate) struct Decision {
     pub action: Option<PostStopAction>,
     pub upload: Option<f64>,
@@ -313,27 +340,49 @@ impl Metric {
 
 impl Workflow {
     pub(crate) fn evaluate(&self, stats: &FakerStats, config: &FakerConfig) -> Decision {
-        let mut result = Decision::default();
-        let mut cursor = Some(0);
+        self.evaluate_from(Some(0), Decision::default(), stats, config)
+    }
+
+    fn evaluate_from(
+        &self,
+        mut cursor: Option<usize>,
+        mut result: Decision,
+        stats: &FakerStats,
+        config: &FakerConfig,
+    ) -> Decision {
         while let Some(block) = cursor.and_then(|i| self.0.blocks.get(i)) {
             cursor = block.next;
-            match block.kind {
-                Kind::Update => {}
-                Kind::Condition(rule) => {
-                    if !rule.matches(stats, config) {
-                        cursor = block.otherwise;
-                    }
-                }
+            let matched = match block.kind {
+                Kind::Condition(rule) => rule.matches(stats, config),
                 Kind::And { ref conditions } => {
-                    if !conditions.iter().all(|rule| rule.matches(stats, config)) {
-                        cursor = block.otherwise;
-                    }
+                    Rule::any_is(conditions, false, stats, config).map(|failed| !failed)
                 }
-                Kind::Or { ref conditions } => {
-                    if !conditions.iter().any(|rule| rule.matches(stats, config)) {
-                        cursor = block.otherwise;
+                Kind::Or { ref conditions } => Rule::any_is(conditions, true, stats, config),
+                _ => Some(true),
+            };
+            match matched {
+                Some(true) => {}
+                Some(false) => cursor = block.otherwise,
+                None => {
+                    // Actions are final, so only act when both answers lead to the same one.
+                    let no = self.evaluate_from(block.otherwise, result, stats, config);
+                    if no.action.is_none() {
+                        return no;
                     }
+                    let yes = self.evaluate_from(block.next, result, stats, config);
+                    if yes.action.is_none() {
+                        return yes;
+                    }
+                    let same = yes.action == no.action && yes.delete_file == no.delete_file;
+                    if same {
+                        return no;
+                    }
+                    // Both answers end the transfers: hold them until the counts tell which.
+                    return Decision { upload: Some(0.0), download: Some(0.0), ..result };
                 }
+            }
+            match block.kind {
+                Kind::Update | Kind::Condition(_) | Kind::And { .. } | Kind::Or { .. } => {}
                 Kind::Stop => result.action = Some(PostStopAction::StopSeeding),
                 Kind::Delete => result.action = Some(PostStopAction::DeleteInstance),
                 Kind::DeleteFile => {
@@ -362,6 +411,8 @@ mod tests {
     fn grouped_conditions_route_both_outputs() -> Result<(), serde_json::Error> {
         let config = FakerConfig::default();
         let mut stats = RatioFaker::stats_from_config(&config);
+        stats.seeders_known = true;
+        stats.leechers_known = true;
         for kind in ["and", "or"] {
             let graph = json!({"name":"Group","blocks":[
                 {"kind":"update","next":1},
@@ -382,6 +433,89 @@ mod tests {
                 let expected =
                     if matched { PostStopAction::StopSeeding } else { PostStopAction::Idle };
                 assert_eq!(group.evaluate(&stats, &config).action, Some(expected));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unknown_peer_counts_do_not_trigger_actions() -> Result<(), serde_json::Error> {
+        let low = json!({"metric":"seeders","op":"<","value":5});
+        let ratio = json!({"metric":"ratio","op":">=","value":2});
+        let stop = Some(PostStopAction::StopSeeding);
+        let idle = Some(PostStopAction::Idle);
+        let delete = Some(PostStopAction::DeleteInstance);
+        // Blocks after the trigger, then the action below and above ratio 2.
+        for (blocks, below, above) in [
+            (
+                json!([{"kind":"condition","metric":"seeders","op":"<","value":5,"next":2},
+                {"kind":"stop"}]),
+                None,
+                None,
+            ),
+            (
+                json!([{"kind":"condition","metric":"seeders","op":">=","value":5,"next":2,"otherwise":3},
+                {"kind":"upload","value":9}, {"kind":"stop"}]),
+                None,
+                None,
+            ),
+            // A later ratio limit holds transfers, but the action waits for the counts.
+            (
+                json!([{"kind":"condition","metric":"seeders","op":"<","value":5,"next":2,"otherwise":3},
+                {"kind":"idle"}, {"kind":"condition","metric":"ratio","op":">=","value":2,"next":4},
+                {"kind":"stop"}]),
+                None,
+                None,
+            ),
+            // The known rule settles the group when it can.
+            (
+                json!([{"kind":"or","conditions":[low, ratio],"next":2}, {"kind":"stop"}]),
+                None,
+                stop,
+            ),
+            (
+                json!([{"kind":"and","conditions":[low, ratio],"next":2,"otherwise":3},
+                {"kind":"upload","value":9}, {"kind":"idle"}]),
+                idle,
+                None,
+            ),
+            // The answers lead to different actions: wait for the counts.
+            (
+                json!([{"kind":"condition","metric":"seeders","op":"<","value":5,"next":2,"otherwise":3},
+                {"kind":"idle"}, {"kind":"stop"}]),
+                None,
+                None,
+            ),
+            // Only one answer deletes, or deletes the file: wait for the counts.
+            (
+                json!([{"kind":"condition","metric":"seeders","op":"<","value":5,"next":2,"otherwise":3},
+                {"kind":"idle"}, {"kind":"delete_file"}]),
+                None,
+                None,
+            ),
+            (
+                json!([{"kind":"condition","metric":"seeders","op":"<","value":5,"next":2,"otherwise":3},
+                {"kind":"delete"}, {"kind":"delete_file"}]),
+                None,
+                None,
+            ),
+            (
+                json!([{"kind":"condition","metric":"seeders","op":"<","value":5,"next":2,"otherwise":3},
+                {"kind":"delete"}, {"kind":"delete"}]),
+                delete,
+                delete,
+            ),
+        ] {
+            let mut all = vec![json!({"kind":"update","next":1})];
+            all.extend(blocks.as_array().cloned().unwrap_or_default());
+            let flow: Workflow = serde_json::from_value(json!({"name":"Unknown","blocks":all}))?;
+            let config = FakerConfig::default();
+            let mut stats = RatioFaker::stats_from_config(&config);
+            for (ratio, want) in [(1.0, below), (2.0, above)] {
+                stats.ratio = ratio;
+                let decision = flow.evaluate(&stats, &config);
+                assert_eq!(decision.action, want, "{blocks} at {ratio}");
+                assert!(!decision.delete_file, "{blocks} at {ratio}");
             }
         }
         Ok(())
@@ -418,6 +552,8 @@ mod tests {
     ) -> Result<(FakerConfig, FakerStats), Box<dyn std::error::Error>> {
         let mut config = FakerConfig::default();
         let mut stats = RatioFaker::stats_from_config(&config);
+        stats.seeders_known = true;
+        stats.leechers_known = true;
         let step = f64::from(offset);
         match metric {
             "ratio" => stats.ratio = step.mul_add(0.01, 2.0),

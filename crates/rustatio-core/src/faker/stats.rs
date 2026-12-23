@@ -70,6 +70,12 @@ pub struct FakerStats {
     pub torrent_completion: f64, // 0-100% of torrent downloaded
     pub seeders: i64,            // Seeders from tracker
     pub leechers: i64,           // Leechers from tracker
+    /// Whether the tracker sent each count since the start or restore. Until
+    /// then, `seeders` and `leechers` say nothing about the swarm.
+    #[serde(skip)]
+    pub seeders_known: bool,
+    #[serde(skip)]
+    pub leechers_known: bool,
     pub state: FakerState,
 
     // === IDLE STATE ===
@@ -149,6 +155,8 @@ impl FakerStats {
             torrent_completion: config.completion_percent.clamp(0.0, 100.0),
             seeders: 0,
             leechers: 0,
+            seeders_known: false,
+            leechers_known: false,
             state: FakerState::Stopped,
             is_idling: false,
             idling_reason: None,
