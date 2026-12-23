@@ -4370,6 +4370,7 @@ dependencies = [
  "sha2 0.11.3",
  "tar",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
  "tower",

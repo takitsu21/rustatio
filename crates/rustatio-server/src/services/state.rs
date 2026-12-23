@@ -1,3 +1,4 @@
+use super::error::ServiceError;
 use super::events::{EventBroadcaster, InstanceConfigUpdate, InstanceEvent, LogEvent};
 use super::instance::{FakerInstance, InstanceInfo};
 use super::persistence::{
@@ -178,11 +179,11 @@ impl AppState {
     pub async fn set_proxy_settings(
         &self,
         settings: rustatio_core::ProxySettings,
-    ) -> Result<(), String> {
-        settings.validate()?;
+    ) -> Result<(), ServiceError> {
+        settings.validate().map_err(ServiceError::Invalid)?;
 
         let proxy = settings.is_configured().then_some(&settings);
-        let client = rustatio_core::proxy::build_client(proxy)?;
+        let client = rustatio_core::proxy::build_client(proxy).map_err(ServiceError::Invalid)?;
 
         // Persist first: if saving fails nothing is applied and the previous
         // settings stay active.
@@ -340,13 +341,16 @@ impl AppState {
     pub async fn set_default_config(
         &self,
         config: Option<rustatio_core::FakerConfig>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ServiceError> {
         *self.default_config.write().await = config.clone();
         *self.default_preset.write().await = None;
         self.save_state().await
     }
 
-    pub async fn set_default_preset(&self, preset: Option<DefaultPreset>) -> Result<(), String> {
+    pub async fn set_default_preset(
+        &self,
+        preset: Option<DefaultPreset>,
+    ) -> Result<(), ServiceError> {
         *self.default_preset.write().await = preset.clone();
         *self.default_config.write().await = preset.clone().map(|value| value.settings.into());
         self.save_state().await
@@ -359,9 +363,10 @@ impl AppState {
     pub async fn save_workflows(
         &self,
         library: rustatio_core::workflow::Library,
-    ) -> Result<(), String> {
+    ) -> Result<(), ServiceError> {
         let revision = library.revision.wrapping_add(1);
-        let previous = self.workflows.write().await.replace(library)?;
+        let previous =
+            self.workflows.write().await.replace(library).map_err(ServiceError::Invalid)?;
         if let Err(error) = self.save_state().await {
             let mut current = self.workflows.write().await;
             if current.revision == revision {
@@ -376,7 +381,7 @@ impl AppState {
         self.custom_presets.read().await.clone()
     }
 
-    pub async fn upsert_custom_preset(&self, preset: CustomPreset) -> Result<(), String> {
+    pub async fn upsert_custom_preset(&self, preset: CustomPreset) -> Result<(), ServiceError> {
         let mut presets = self.custom_presets.write().await;
 
         if let Some(existing) = presets.iter_mut().find(|item| item.id == preset.id) {
@@ -389,7 +394,7 @@ impl AppState {
         self.save_state().await
     }
 
-    pub async fn delete_custom_preset(&self, id: &str) -> Result<(), String> {
+    pub async fn delete_custom_preset(&self, id: &str) -> Result<(), ServiceError> {
         let mut presets = self.custom_presets.write().await;
         let original_len = presets.len();
         presets.retain(|preset| preset.id != id);
@@ -403,7 +408,7 @@ impl AppState {
         Ok(())
     }
 
-    pub async fn set_watch_settings(&self, settings: WatchSettings) -> Result<(), String> {
+    pub async fn set_watch_settings(&self, settings: WatchSettings) -> Result<(), ServiceError> {
         *self.watch_settings.write().await = Some(settings.clone());
         self.save_state().await
     }
@@ -564,10 +569,10 @@ impl AppState {
         self.refresh_peer_listener_port().await;
     }
 
-    pub async fn save_state(&self) -> Result<(), String> {
+    pub async fn save_state(&self) -> Result<(), ServiceError> {
         let _saving = self.save_lock.lock().await;
         let persisted = self.build_persisted_state().await;
-        self.persistence.save(&persisted).await
+        self.persistence.save(&persisted).await.map_err(ServiceError::Persistence)
     }
 
     async fn build_persisted_state(&self) -> PersistedState {
@@ -651,13 +656,9 @@ impl AppState {
         &self,
         instance: &mut FakerInstance,
         config: rustatio_core::FakerConfig,
-    ) -> Result<(), String> {
+    ) -> Result<(), ServiceError> {
         let faker_config = Self::faker_config_for_instance(instance, &config);
-        instance
-            .faker
-            .update_config(faker_config, Some(self.http_client().await))
-            .await
-            .map_err(|e| e.to_string())?;
+        instance.faker.update_config(faker_config, Some(self.http_client().await)).await?;
         instance.config = config;
         Ok(())
     }
@@ -666,11 +667,11 @@ impl AppState {
         &self,
         id: &str,
         config: rustatio_core::FakerConfig,
-    ) -> Result<(), String> {
+    ) -> Result<(), ServiceError> {
         let config = self.prepare_config(config).await;
         {
             let mut instances = self.instances.write().await;
-            let instance = instances.get_mut(id).ok_or("Instance not found")?;
+            let instance = instances.get_mut(id).ok_or(ServiceError::NotFound)?;
             self.apply_instance_config(instance, config).await?;
         }
 
@@ -688,14 +689,14 @@ impl AppState {
         &self,
         id: &str,
         config: rustatio_core::FakerConfig,
-    ) -> Result<(), String> {
+    ) -> Result<(), ServiceError> {
         self.update_instance_config(id, config).await
     }
 
     pub async fn bulk_update_configs(
         &self,
         entries: Vec<(String, rustatio_core::FakerConfig)>,
-    ) -> (Vec<String>, Vec<(String, String)>) {
+    ) -> (Vec<String>, Vec<(String, ServiceError)>) {
         let mut prepared = Vec::with_capacity(entries.len());
         for (id, config) in entries {
             prepared.push((id, self.prepare_config(config).await));
@@ -711,7 +712,7 @@ impl AppState {
                         Ok(()) => succeeded.push(id),
                         Err(e) => failed.push((id, e)),
                     },
-                    None => failed.push((id.clone(), format!("Instance {id} not found"))),
+                    None => failed.push((id, ServiceError::NotFound)),
                 }
             }
         }
@@ -733,7 +734,7 @@ impl AppState {
         id: &str,
         torrent: rustatio_core::TorrentInfo,
         config: rustatio_core::FakerConfig,
-    ) -> Result<(), String> {
+    ) -> Result<(), ServiceError> {
         let context = InstanceBuildContext::new(id, torrent, config, InstanceSource::Manual);
         self.create_instance_internal(context, Vec::new(), false).await
     }
@@ -742,7 +743,7 @@ impl AppState {
         &self,
         id: &str,
         torrent: rustatio_core::TorrentInfo,
-    ) -> Result<(), String> {
+    ) -> Result<(), ServiceError> {
         let config = self.get_effective_default_config().await;
         let config = self.workflows.read().await.apply(config);
         let context = InstanceBuildContext::new(id, torrent, config, InstanceSource::Manual);
@@ -755,7 +756,7 @@ impl AppState {
         torrent: rustatio_core::TorrentInfo,
         config: rustatio_core::FakerConfig,
         auto_started: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), ServiceError> {
         let context = InstanceBuildContext::new(id, torrent, config, InstanceSource::WatchFolder);
         self.create_instance_internal(context, Vec::new(), auto_started).await
     }
@@ -765,7 +766,7 @@ impl AppState {
         mut context: InstanceBuildContext,
         tags: Vec<String>,
         auto_started: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), ServiceError> {
         rustatio_core::logger::set_instance_context_str(Some(context.summary.name.as_str()));
         self.apply_forwarded_port_to_config(&mut context.config);
         self.resolve_client_version(&mut context.config).await;
@@ -773,9 +774,7 @@ impl AppState {
         if let Some(existing_id) =
             self.duplicate_instance_id(&context.id, &context.torrent.info_hash).await
         {
-            return Err(format!(
-                "Duplicate torrent skipped: already imported as instance {existing_id}"
-            ));
+            return Err(ServiceError::Duplicate { existing_id });
         }
 
         let id = context.id.clone();
@@ -806,10 +805,10 @@ impl AppState {
         Ok(())
     }
 
-    pub async fn get_stats(&self, id: &str) -> Result<rustatio_core::FakerStats, String> {
+    pub async fn get_stats(&self, id: &str) -> Result<rustatio_core::FakerStats, ServiceError> {
         let faker = {
             let instances = self.instances.read().await;
-            let instance = instances.get(id).ok_or("Instance not found")?;
+            let instance = instances.get(id).ok_or(ServiceError::NotFound)?;
             Arc::clone(&instance.faker)
         };
         let stats = faker.stats_snapshot();
@@ -819,23 +818,23 @@ impl AppState {
     pub async fn get_instance_torrent(
         &self,
         id: &str,
-    ) -> Result<rustatio_core::TorrentInfo, String> {
+    ) -> Result<rustatio_core::TorrentInfo, ServiceError> {
         let instances = self.instances.read().await;
-        let instance = instances.get(id).ok_or("Instance not found")?;
+        let instance = instances.get(id).ok_or(ServiceError::NotFound)?;
         Ok((*instance.torrent).clone())
     }
 
     pub async fn get_instance_summary(
         &self,
         id: &str,
-    ) -> Result<rustatio_core::TorrentSummary, String> {
+    ) -> Result<rustatio_core::TorrentSummary, ServiceError> {
         let instances = self.instances.read().await;
-        let instance = instances.get(id).ok_or("Instance not found")?;
+        let instance = instances.get(id).ok_or(ServiceError::NotFound)?;
         Ok((*instance.summary).clone())
     }
 
     #[allow(dead_code)] // Kept for callers that only need success/failure.
-    pub async fn delete_instance(&self, id: &str, force: bool) -> Result<(), String> {
+    pub async fn delete_instance(&self, id: &str, force: bool) -> Result<(), ServiceError> {
         self.delete_instance_with_metadata(id, force).await.map(|_| ())
     }
 
@@ -844,7 +843,7 @@ impl AppState {
         &self,
         id: &str,
         force: bool,
-    ) -> Result<Option<DeletedInstance>, String> {
+    ) -> Result<Option<DeletedInstance>, ServiceError> {
         let deleted = self.remove_instance_inner(id, force).await?;
 
         if let Err(e) = self.save_state().await {
@@ -867,7 +866,7 @@ impl AppState {
         &self,
         ids: &[String],
         force: bool,
-    ) -> (Vec<String>, Vec<(String, String)>) {
+    ) -> (Vec<String>, Vec<(String, ServiceError)>) {
         let (deleted, failed) = self.delete_instances_with_metadata(ids, force).await;
         (deleted.into_iter().map(|item| item.id).collect(), failed)
     }
@@ -877,14 +876,14 @@ impl AppState {
         &self,
         ids: &[String],
         force: bool,
-    ) -> (Vec<DeletedInstance>, Vec<(String, String)>) {
+    ) -> (Vec<DeletedInstance>, Vec<(String, ServiceError)>) {
         let mut deleted = Vec::new();
         let mut failed = Vec::new();
 
         for id in ids {
             match self.remove_instance_inner(id, force).await {
                 Ok(Some(item)) => deleted.push(item),
-                Ok(None) => failed.push((id.clone(), format!("Instance {id} not found"))),
+                Ok(None) => failed.push((id.clone(), ServiceError::NotFound)),
                 Err(e) => failed.push((id.clone(), e)),
             }
         }
@@ -907,7 +906,7 @@ impl AppState {
         &self,
         id: &str,
         force: bool,
-    ) -> Result<Option<DeletedInstance>, String> {
+    ) -> Result<Option<DeletedInstance>, ServiceError> {
         let existing = {
             let instances = self.instances.read().await;
             instances.get(id).map(|instance| {
@@ -918,10 +917,7 @@ impl AppState {
             return Ok(None);
         };
         if !force && source == InstanceSource::WatchFolder {
-            return Err(
-                "Cannot delete watch folder instance. Delete the torrent file from the watch folder instead, or use force delete."
-                    .to_string(),
-            );
+            return Err(ServiceError::WatchProtected);
         }
 
         // Stop the faker if running before removing
@@ -960,7 +956,7 @@ impl AppState {
         result
     }
 
-    pub async fn apply_vpn_forwarded_port(&self, port: u16) -> Result<usize, String> {
+    pub async fn apply_vpn_forwarded_port(&self, port: u16) -> Result<usize, ServiceError> {
         self.set_current_forwarded_port(Some(port));
 
         let mut instances = self.instances.write().await;
@@ -987,9 +983,7 @@ impl AppState {
                 instance.faker.set_runtime_port(port).await;
                 instance.config = config;
             } else {
-                self.apply_instance_config(instance, config)
-                    .await
-                    .map_err(|e| format!("Failed to update synced port: {e}"))?;
+                self.apply_instance_config(instance, config).await?;
             }
 
             updated.push(id.clone());
@@ -1026,10 +1020,10 @@ impl AppState {
         &self,
         id: &str,
         source: InstanceSource,
-    ) -> Result<(), String> {
+    ) -> Result<(), ServiceError> {
         {
             let mut instances = self.instances.write().await;
-            let instance = instances.get_mut(id).ok_or("Instance not found")?;
+            let instance = instances.get_mut(id).ok_or(ServiceError::NotFound)?;
             if instance.source == source {
                 return Ok(());
             }
@@ -1047,7 +1041,7 @@ impl AppState {
         &self,
         info_hash: &[u8; 20],
         source: InstanceSource,
-    ) -> Result<(), String> {
+    ) -> Result<(), ServiceError> {
         let Some(id) = self.find_instance_by_info_hash(info_hash).await else {
             return Ok(());
         };
@@ -1059,7 +1053,7 @@ impl AppState {
         &self,
         info_hashes: &[[u8; 20]],
         source: InstanceSource,
-    ) -> Result<(), String> {
+    ) -> Result<(), ServiceError> {
         if info_hashes.is_empty() {
             return Ok(());
         }
@@ -1084,9 +1078,13 @@ impl AppState {
         Ok(())
     }
 
-    pub async fn update_instance_tags(&self, id: &str, tags: Vec<String>) -> Result<(), String> {
+    pub async fn update_instance_tags(
+        &self,
+        id: &str,
+        tags: Vec<String>,
+    ) -> Result<(), ServiceError> {
         let mut instances = self.instances.write().await;
-        let instance = instances.get_mut(id).ok_or("Instance not found")?;
+        let instance = instances.get_mut(id).ok_or(ServiceError::NotFound)?;
         instance.tags = tags;
         drop(instances);
 
@@ -1102,7 +1100,7 @@ impl AppState {
         ids: &[String],
         add_tags: &[String],
         remove_tags: &[String],
-    ) -> Result<usize, String> {
+    ) -> Result<usize, ServiceError> {
         let mut instances = self.instances.write().await;
         let mut updated = 0;
         let mut updated_ids = Vec::new();
@@ -1193,7 +1191,7 @@ impl AppState {
         context: InstanceBuildContext,
         tags: Vec<String>,
         auto_started: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), ServiceError> {
         self.create_instance_internal(context, tags, auto_started).await
     }
 
@@ -1248,14 +1246,13 @@ impl AppState {
         context: InstanceBuildContext,
         faker_config: rustatio_core::FakerConfig,
         existing: ExistingInstanceState,
-    ) -> Result<FakerInstance, String> {
+    ) -> Result<FakerInstance, ServiceError> {
         let torrent_info_hash = context.torrent.info_hash;
         let faker = rustatio_core::RatioFaker::new(
             Arc::clone(&context.torrent),
             faker_config,
             Some(self.http_client().await),
-        )
-        .map_err(|e| e.to_string())?;
+        )?;
 
         Ok(FakerInstance {
             faker: Arc::new(rustatio_core::RatioFakerHandle::new(faker)),
@@ -1271,7 +1268,10 @@ impl AppState {
         })
     }
 
-    pub async fn delete_instance_by_info_hash(&self, info_hash: &[u8; 20]) -> Result<(), String> {
+    pub async fn delete_instance_by_info_hash(
+        &self,
+        info_hash: &[u8; 20],
+    ) -> Result<(), ServiceError> {
         let Some(id) = self.find_instance_by_info_hash(info_hash).await else {
             return Ok(());
         };
@@ -1978,6 +1978,12 @@ mod tests {
 
         let other = state.duplicate_instance_id("two", &[7u8; 20]).await;
         assert_eq!(other.as_deref(), Some("one"));
+
+        let created =
+            state.create_instance("two", torrent(), rustatio_core::FakerConfig::default()).await;
+        assert!(
+            matches!(created, Err(ServiceError::Duplicate { existing_id }) if existing_id == "one")
+        );
     }
 
     #[tokio::test]
@@ -2330,9 +2336,7 @@ mod tests {
         insert_test_instance(&state, "watch", torrent_with_hash(2), InstanceSource::WatchFolder)
             .await;
         let blocked = state.delete_instance_with_metadata("watch", false).await;
-        assert!(
-            matches!(blocked, Err(ref error) if error.contains("Cannot delete watch folder instance"))
-        );
+        assert!(matches!(blocked, Err(ServiceError::WatchProtected)));
         assert!(state.instance_exists("watch").await);
         Ok(())
     }

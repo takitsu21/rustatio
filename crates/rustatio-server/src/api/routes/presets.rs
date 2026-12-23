@@ -96,7 +96,7 @@ pub async fn save_workflows(
 ) -> Response {
     match state.app.save_workflows(library).await {
         Ok(()) => ApiSuccess::response(EmptyData {}),
-        Err(e) => ApiError::response(workflow_error_status(&e), e),
+        Err(e) => ApiError::response(workflow_error_status(&e.to_string()), e),
     }
 }
 

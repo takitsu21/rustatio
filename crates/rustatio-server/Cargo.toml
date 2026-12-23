@@ -44,6 +44,7 @@ nanoid = "0.5"
 urlencoding = "2.1"
 hex = "0.4"
 anyhow = "1"
+thiserror = "2.0"
 semver = "1"
 flate2 = "1"
 tar = { version = "0.4", default-features = false }

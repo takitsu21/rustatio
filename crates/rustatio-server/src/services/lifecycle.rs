@@ -1,3 +1,4 @@
+use super::error::ServiceError;
 use super::state::AppState;
 use async_trait::async_trait;
 use rustatio_core::logger::set_instance_context_str;
@@ -14,19 +15,22 @@ fn resolve_label(id: &str, name: &str) -> String {
 
 #[async_trait]
 pub trait InstanceLifecycle {
-    async fn start_instance(&self, id: &str) -> Result<(), String>;
-    async fn recover_tracker_instance(&self, id: &str) -> Result<FakerStats, String>;
-    async fn stop_instance(&self, id: &str) -> Result<FakerStats, String>;
-    async fn pause_instance(&self, id: &str) -> Result<(), String>;
-    async fn resume_instance(&self, id: &str) -> Result<(), String>;
-    async fn update_instance(&self, id: &str) -> Result<FakerStats, String>;
-    async fn update_stats_only(&self, id: &str) -> Result<FakerStats, String>;
+    async fn start_instance(&self, id: &str) -> Result<(), ServiceError>;
+    async fn recover_tracker_instance(&self, id: &str) -> Result<FakerStats, ServiceError>;
+    async fn stop_instance(&self, id: &str) -> Result<FakerStats, ServiceError>;
+    async fn pause_instance(&self, id: &str) -> Result<(), ServiceError>;
+    async fn resume_instance(&self, id: &str) -> Result<(), ServiceError>;
+    async fn update_instance(&self, id: &str) -> Result<FakerStats, ServiceError>;
+    async fn update_stats_only(&self, id: &str) -> Result<FakerStats, ServiceError>;
 }
 
 impl AppState {
-    async fn context_faker(&self, id: &str) -> Result<(String, Arc<RatioFakerHandle>), String> {
+    async fn context_faker(
+        &self,
+        id: &str,
+    ) -> Result<(String, Arc<RatioFakerHandle>), ServiceError> {
         let instances = self.instances.read().await;
-        let instance = instances.get(id).ok_or("Instance not found")?;
+        let instance = instances.get(id).ok_or(ServiceError::NotFound)?;
         let label = resolve_label(id, &instance.summary.name);
         Ok((label, Arc::clone(&instance.faker)))
     }
@@ -49,21 +53,27 @@ impl AppState {
     }
 
     /// Recover a tracker without persisting or emitting; callers batch those side effects.
-    pub(crate) async fn recover_tracker_runtime(&self, id: &str) -> Result<FakerStats, String> {
+    pub(crate) async fn recover_tracker_runtime(
+        &self,
+        id: &str,
+    ) -> Result<FakerStats, ServiceError> {
         let (label, faker) = self.context_faker(id).await?;
         set_instance_context_str(Some(&label));
 
-        let stats = faker.recover_tracker().await.map_err(|e| e.to_string())?;
+        let stats = faker.recover_tracker().await?;
         self.record_runtime(id, &stats).await;
         Ok(stats)
     }
 
     /// Run an update tick without persisting or emitting; callers batch those side effects.
-    pub(crate) async fn update_instance_runtime(&self, id: &str) -> Result<FakerStats, String> {
+    pub(crate) async fn update_instance_runtime(
+        &self,
+        id: &str,
+    ) -> Result<FakerStats, ServiceError> {
         let (label, faker) = self.context_faker(id).await?;
         set_instance_context_str(Some(&label));
 
-        faker.update().await.map_err(|e| e.to_string())?;
+        faker.update().await?;
         let stats = faker.stats_snapshot();
         self.record_runtime(id, &stats).await;
         Ok(stats)
@@ -72,10 +82,10 @@ impl AppState {
 
 #[async_trait]
 impl InstanceLifecycle for AppState {
-    async fn start_instance(&self, id: &str) -> Result<(), String> {
+    async fn start_instance(&self, id: &str) -> Result<(), ServiceError> {
         let (label, faker, restore) = {
             let instances = self.instances.read().await;
-            let instance = instances.get(id).ok_or("Instance not found")?;
+            let instance = instances.get(id).ok_or(ServiceError::NotFound)?;
             let label = resolve_label(id, &instance.summary.name);
             let restore = instance.faker.with_stats(|stats| {
                 matches!(stats.state, FakerState::Running | FakerState::Starting)
@@ -86,26 +96,26 @@ impl InstanceLifecycle for AppState {
         set_instance_context_str(Some(&label));
 
         if restore {
-            faker.restore_running().await.map_err(|e| e.to_string())?;
+            faker.restore_running().await?;
         } else {
-            faker.start().await.map_err(|e| e.to_string())?;
+            faker.start().await?;
         }
         self.finish_action(id, "Failed to save state after starting instance").await;
 
         Ok(())
     }
 
-    async fn recover_tracker_instance(&self, id: &str) -> Result<FakerStats, String> {
+    async fn recover_tracker_instance(&self, id: &str) -> Result<FakerStats, ServiceError> {
         let stats = self.recover_tracker_runtime(id).await?;
         self.finish_action(id, "Failed to save state after tracker recovery attempt").await;
         Ok(stats)
     }
 
-    async fn stop_instance(&self, id: &str) -> Result<FakerStats, String> {
+    async fn stop_instance(&self, id: &str) -> Result<FakerStats, ServiceError> {
         let (label, faker) = self.context_faker(id).await?;
         set_instance_context_str(Some(&label));
 
-        faker.stop().await.map_err(|e| e.to_string())?;
+        faker.stop().await?;
         let stats = faker.stats_snapshot();
         self.record_runtime(id, &stats).await;
         self.finish_action(id, "Failed to save state after stopping instance").await;
@@ -113,35 +123,35 @@ impl InstanceLifecycle for AppState {
         Ok(stats)
     }
 
-    async fn pause_instance(&self, id: &str) -> Result<(), String> {
+    async fn pause_instance(&self, id: &str) -> Result<(), ServiceError> {
         let (label, faker) = self.context_faker(id).await?;
         set_instance_context_str(Some(&label));
 
-        faker.pause().await.map_err(|e| e.to_string())?;
+        faker.pause().await?;
         self.finish_action(id, "Failed to save state after pausing instance").await;
 
         Ok(())
     }
 
-    async fn resume_instance(&self, id: &str) -> Result<(), String> {
+    async fn resume_instance(&self, id: &str) -> Result<(), ServiceError> {
         let (label, faker) = self.context_faker(id).await?;
         set_instance_context_str(Some(&label));
 
-        faker.resume().await.map_err(|e| e.to_string())?;
+        faker.resume().await?;
         self.finish_action(id, "Failed to save state after resuming instance").await;
 
         Ok(())
     }
 
-    async fn update_instance(&self, id: &str) -> Result<FakerStats, String> {
+    async fn update_instance(&self, id: &str) -> Result<FakerStats, ServiceError> {
         self.update_instance_runtime(id).await
     }
 
-    async fn update_stats_only(&self, id: &str) -> Result<FakerStats, String> {
+    async fn update_stats_only(&self, id: &str) -> Result<FakerStats, ServiceError> {
         let (label, faker) = self.context_faker(id).await?;
         set_instance_context_str(Some(&label));
 
-        faker.update_stats_only().await.map_err(|e| e.to_string())?;
+        faker.update_stats_only().await?;
         let stats = faker.stats_snapshot();
         self.record_runtime(id, &stats).await;
 

@@ -17,7 +17,7 @@ use crate::api::{
     ServerState,
 };
 use crate::services::persistence::InstanceSource;
-use crate::services::{AppState, InstanceBuildContext, InstanceLifecycle};
+use crate::services::{AppState, InstanceBuildContext, InstanceLifecycle, ServiceError};
 
 #[derive(Deserialize)]
 pub struct GridIdsRequest {
@@ -78,6 +78,11 @@ pub struct GridActionResponse {
 pub struct GridActionError {
     pub id: String,
     pub error: String,
+}
+
+fn named_error((id, error): (String, ServiceError)) -> GridActionError {
+    let error = error.message_for(&id);
+    GridActionError { id, error }
 }
 
 fn is_torrent_upload_field(name: Option<&str>, file_name: Option<&str>) -> bool {
@@ -141,13 +146,10 @@ async fn import_grid_torrents(
                 name: summary.name.clone(),
                 info_hash: hex::encode(summary.info_hash),
             }),
-            Err(e) => {
-                if e.starts_with("Duplicate torrent skipped:") {
-                    duplicates.push(format!("{}: {}", summary.name, e));
-                } else {
-                    errors.push(format!("{}: {}", summary.name, e));
-                }
+            Err(e @ ServiceError::Duplicate { .. }) => {
+                duplicates.push(format!("{}: {}", summary.name, e));
             }
+            Err(e) => errors.push(format!("{}: {}", summary.name, e)),
         }
     }
     imported
@@ -360,7 +362,7 @@ pub async fn grid_delete(
 ) -> Response {
     let (deleted, failed) = state.delete_instances(&request.ids, true).await;
     let succeeded = deleted.into_iter().map(|item| item.id).collect();
-    let failed = failed.into_iter().map(|(id, error)| GridActionError { id, error }).collect();
+    let failed = failed.into_iter().map(named_error).collect();
     ApiSuccess::response(GridActionResponse { succeeded, failed })
 }
 
@@ -386,14 +388,7 @@ pub async fn grid_update_config(
     let (succeeded, failed_pairs) = state.app.bulk_update_configs(entries).await;
     let failed = failed_pairs
         .into_iter()
-        .map(|(id, error)| {
-            let error = if error == format!("Instance {id} not found") {
-                "Instance not found".to_string()
-            } else {
-                error
-            };
-            GridActionError { id, error }
-        })
+        .map(|(id, error)| GridActionError { id, error: error.to_string() })
         .collect();
     ApiSuccess::response(GridActionResponse { succeeded, failed })
 }
@@ -436,8 +431,7 @@ pub async fn grid_bulk_update_configs(
     let pairs: Vec<(String, FakerConfig)> = entries.into_iter().map(|e| (e.id, e.config)).collect();
     let (succeeded, failed_pairs) = state.app.bulk_update_configs(pairs).await;
 
-    let failed =
-        failed_pairs.into_iter().map(|(id, error)| GridActionError { id, error }).collect();
+    let failed = failed_pairs.into_iter().map(named_error).collect();
 
     ApiSuccess::response(GridActionResponse { succeeded, failed })
 }
@@ -460,7 +454,7 @@ impl GridAction {
         }
     }
 
-    async fn run(self, app: &AppState, id: &str) -> Result<(), String> {
+    async fn run(self, app: &AppState, id: &str) -> Result<(), ServiceError> {
         match self {
             Self::Start => app.start_instance(id).await,
             Self::Stop => app.stop_instance(id).await.map(|_| ()),
@@ -502,7 +496,7 @@ async fn grid_action_concurrent(
     while let Some(join_result) = set.join_next().await {
         match join_result {
             Ok((id, Ok(()))) => succeeded.push(id),
-            Ok((id, Err(e))) => failed.push(GridActionError { id, error: e }),
+            Ok((id, Err(e))) => failed.push(GridActionError { id, error: e.to_string() }),
             Err(e) => {
                 tracing::warn!("Grid action task panicked: {}", e);
             }

@@ -90,14 +90,15 @@ impl WatchEngine for ServerWatchEngine {
                 instance.auto_start,
             )
             .await
+            .map_err(Into::into)
     }
 
     async fn start_instance(&self, id: &str) -> Result<(), String> {
-        self.state.start_instance(id).await
+        self.state.start_instance(id).await.map_err(Into::into)
     }
 
     async fn delete_instance_by_info_hash(&self, info_hash: &[u8; 20]) -> Result<(), String> {
-        self.state.delete_instance_by_info_hash(info_hash).await
+        self.state.delete_instance_by_info_hash(info_hash).await.map_err(Into::into)
     }
 
     async fn update_instance_source_by_info_hash(
@@ -105,7 +106,7 @@ impl WatchEngine for ServerWatchEngine {
         info_hash: &[u8; 20],
         source: InstanceSource,
     ) -> Result<(), String> {
-        self.state.update_instance_source_by_info_hash(info_hash, source).await
+        self.state.update_instance_source_by_info_hash(info_hash, source).await.map_err(Into::into)
     }
 
     async fn update_instance_sources_by_info_hash(
@@ -113,7 +114,10 @@ impl WatchEngine for ServerWatchEngine {
         info_hashes: &[[u8; 20]],
         source: InstanceSource,
     ) -> Result<(), String> {
-        self.state.update_instance_sources_by_info_hash(info_hashes, source).await
+        self.state
+            .update_instance_sources_by_info_hash(info_hashes, source)
+            .await
+            .map_err(Into::into)
     }
 
     async fn default_config(&self) -> Option<rustatio_core::FakerConfig> {

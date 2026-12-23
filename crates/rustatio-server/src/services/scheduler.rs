@@ -272,7 +272,7 @@ async fn finish_deletions(
         }
     }
     for (id, error) in failures {
-        tracing::warn!("Workflow could not delete instance {id}: {error}");
+        tracing::warn!("Workflow could not delete instance {id}: {}", error.message_for(&id));
         batch.updated.push(id);
         batch.dirty = true;
     }

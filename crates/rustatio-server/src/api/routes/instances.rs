@@ -16,7 +16,7 @@ use crate::api::{
     routes::torrents::LoadTorrentResponse,
     ServerState,
 };
-use crate::services::InstanceInfo;
+use crate::services::{InstanceInfo, ServiceError};
 
 #[derive(serde::Serialize, ToSchema)]
 pub struct CreateInstanceResponse {
@@ -122,7 +122,7 @@ pub async fn load_instance_torrent(
     if let Some(existing_id) = state.app.duplicate_instance_id(&id, &summary.info_hash).await {
         return ApiError::response(
             StatusCode::BAD_REQUEST,
-            format!("Duplicate torrent skipped: already imported as instance {existing_id}"),
+            ServiceError::Duplicate { existing_id },
         );
     }
 
