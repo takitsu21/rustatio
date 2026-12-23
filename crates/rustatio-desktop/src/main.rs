@@ -2,6 +2,8 @@
 
 mod app;
 mod commands;
+mod error;
+mod grid_import;
 mod logging;
 mod mcp;
 mod persistence;

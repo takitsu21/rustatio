@@ -1,3 +1,4 @@
+use crate::error::AppError;
 use crate::state::{build_summary, AppState, FakerInstance};
 use rustatio_core::grid::InstanceSummary;
 use rustatio_core::torrent::{ClientType, TorrentInfo};
@@ -158,7 +159,7 @@ async fn run_batch(
             fakers.get(&id).map(|instance| Arc::clone(&instance.faker))
         };
         let Some(faker) = faker else {
-            results.push(json!({"id": id.to_string(), "ok": false, "error": format!("Instance {id} not found")}));
+            results.push(json!({"id": id.to_string(), "ok": false, "error": AppError::NotFound(id).to_string()}));
             continue;
         };
 
@@ -223,7 +224,8 @@ async fn run_batch(
         state.refresh_peer_listener_port().await;
     }
 
-    let save_error = if cumulative_changed { state.save_state().await.err() } else { None };
+    let save_error =
+        if cumulative_changed { state.save_state().await.err().map(String::from) } else { None };
 
     Ok(json!({
         "action": action.name(),
@@ -250,7 +252,7 @@ async fn update_instances(
             fakers.get(&id).map(|instance| (instance.config.clone(), Arc::clone(&instance.faker)))
         };
         let Some((mut config, faker)) = current else {
-            results.push(json!({"id": id.to_string(), "ok": false, "error": format!("Instance {id} not found")}));
+            results.push(json!({"id": id.to_string(), "ok": false, "error": AppError::NotFound(id).to_string()}));
             continue;
         };
 
@@ -279,7 +281,7 @@ async fn update_instances(
                 instance.tags.clone_from(tags);
             }
         } else {
-            results.push(json!({"id": id.to_string(), "ok": false, "error": format!("Instance {id} not found")}));
+            results.push(json!({"id": id.to_string(), "ok": false, "error": AppError::NotFound(id).to_string()}));
             continue;
         }
 
@@ -297,7 +299,8 @@ async fn update_instances(
         state.refresh_peer_listener_port().await;
     }
 
-    let save_error = if changed_any { state.save_state().await.err() } else { None };
+    let save_error =
+        if changed_any { state.save_state().await.err().map(String::from) } else { None };
 
     Ok(json!({"results": results, "save_error": save_error}))
 }
@@ -324,15 +327,17 @@ async fn delete_instances(
                 results.push(json!({"id": id.to_string(), "ok": true, "warning": warning}));
             }
             Ok((false, _)) => {
-                results.push(json!({"id": id.to_string(), "ok": false, "error": format!("Instance {id} not found")}));
+                results.push(json!({"id": id.to_string(), "ok": false, "error": AppError::NotFound(id).to_string()}));
             }
             Err(error) => {
-                results.push(json!({"id": id.to_string(), "ok": false, "error": error}));
+                results
+                    .push(json!({"id": id.to_string(), "ok": false, "error": error.to_string()}));
             }
         }
     }
 
-    let save_error = if deleted.is_empty() { None } else { state.save_state().await.err() };
+    let save_error =
+        if deleted.is_empty() { None } else { state.save_state().await.err().map(String::from) };
 
     Ok(json!({"deleted": deleted, "results": results, "save_error": save_error}))
 }
@@ -508,7 +513,7 @@ async fn update_default_config(
 
     if let Err(error) = state.save_state().await {
         *state.default_config.write().await = previous;
-        return Err(error);
+        return Err(error.into());
     }
 
     Ok(json!({ "config": config }))
@@ -548,11 +553,11 @@ impl rustatio_mcp::presets::PresetStore for DesktopPresetStore {
     }
 
     async fn upsert(&self, preset: rustatio_mcp::presets::PresetRecord) -> Result<(), String> {
-        self.state.upsert_custom_preset(preset).await
+        Ok(self.state.upsert_custom_preset(preset).await?)
     }
 
     async fn delete(&self, id: &str) -> Result<(), String> {
-        self.state.delete_custom_preset(id).await
+        Ok(self.state.delete_custom_preset(id).await?)
     }
 
     async fn get_default(&self) -> Option<rustatio_mcp::presets::DefaultRecord> {
@@ -563,7 +568,7 @@ impl rustatio_mcp::presets::PresetStore for DesktopPresetStore {
         &self,
         preset: Option<rustatio_mcp::presets::DefaultRecord>,
     ) -> Result<(), String> {
-        self.state.set_default_preset(preset).await
+        Ok(self.state.set_default_preset(preset).await?)
     }
 }
 
@@ -633,7 +638,7 @@ pub async fn call(app: &AppHandle<Wry>, name: &str, input: Value) -> Result<Valu
                 .ok_or_else(|| "`id` must not be empty".to_string())?;
             let state = app.state::<AppState>();
             let fakers = state.fakers.read().await;
-            let instance = fakers.get(&id).ok_or_else(|| format!("Instance {id} not found"))?;
+            let instance = fakers.get(&id).ok_or(AppError::NotFound(id))?;
             detail_value(id, instance)
         }
         "add_torrent" => {

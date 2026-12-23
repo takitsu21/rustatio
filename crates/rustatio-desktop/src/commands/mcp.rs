@@ -59,7 +59,7 @@ pub async fn set_mcp_enabled(
                 log::error!("Failed to restore MCP server after save error: {start_error}");
             }
         }
-        return Err(error);
+        return Err(error.into());
     }
 
     status_view(&app, &state).await
@@ -76,7 +76,7 @@ pub async fn set_mcp_read_only(
 
     if let Err(error) = state.save_state().await {
         state.mcp_settings.write().await.read_only = previous.read_only;
-        return Err(error);
+        return Err(error.into());
     }
 
     status_view(&app, &state).await
