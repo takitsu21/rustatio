@@ -187,6 +187,12 @@ impl Persistence {
         }
     }
 
+    /// Block every write until the returned guard is dropped.
+    #[cfg(test)]
+    pub async fn block_writes(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.write_lock.lock().await
+    }
+
     pub async fn load(&self) -> PersistedState {
         let path = Path::new(&self.state_file);
         let read_path = path.to_path_buf();
