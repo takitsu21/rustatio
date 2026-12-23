@@ -1,4 +1,4 @@
-use rustatio_core::proxy::ProxySettings;
+use rustatio_core::proxy::{self, ProxySettings};
 use serde::Serialize;
 use std::sync::atomic::Ordering;
 use tauri::{Manager, State};
@@ -104,6 +104,16 @@ pub async fn get_network_status(
         proxy_enabled: proxy.is_configured(),
         proxy_url: proxy.is_configured().then(|| proxy.url.clone()),
     })
+}
+
+/// Look up the public IP from this process, so a proxy or a per-app VPN rule
+/// applies to it the same way as to tracker traffic.
+#[tauri::command]
+pub async fn lookup_public_ip(
+    state: State<'_, crate::state::AppState>,
+) -> Result<serde_json::Value, String> {
+    let client = state.http_client().await;
+    proxy::lookup_public_ip(&client, &proxy::IP_LOOKUP_URLS).await
 }
 
 #[derive(Serialize)]

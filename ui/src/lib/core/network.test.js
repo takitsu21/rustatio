@@ -9,6 +9,7 @@ import {
   getProxyStatus,
   isNetworkConfigured,
   maskIp,
+  networkStatusFromLookup,
 } from './network.js';
 
 test('network getters support snake_case and camelCase payloads', () => {
@@ -63,4 +64,30 @@ test('getProxyStatus reads snake_case and camelCase payloads', () => {
     url: 'http://proxy:8080',
     address: 'proxy:8080',
   });
+});
+
+test('networkStatusFromLookup reads every IP service reply', () => {
+  assert.deepEqual(
+    networkStatusFromLookup({
+      query: '203.0.113.7',
+      countryCode: 'CH',
+      country: 'Switzerland',
+      city: 'Zurich',
+      isp: 'Proton AG',
+    }),
+    {
+      ip: '203.0.113.7',
+      country: 'CH',
+      city: 'Zurich',
+      org: 'Proton AG',
+      is_vpn: true,
+      vpn_provider: 'ProtonVPN',
+      detection_method: 'heuristic',
+    }
+  );
+  const ipinfo = networkStatusFromLookup({ ip: '203.0.113.8', country: 'FR', org: 'AS1 Home ISP' });
+  assert.equal(ipinfo.country, 'FR');
+  assert.equal(ipinfo.is_vpn, false);
+  assert.equal(networkStatusFromLookup({ ip: '203.0.113.9' }).org, null);
+  assert.equal(networkStatusFromLookup({ status: 'fail' }), null);
 });

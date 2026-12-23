@@ -153,6 +153,7 @@ fn command_handler() -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
         commands::get_client_infos,
         commands::refresh_client_infos,
         commands::get_network_status,
+        commands::lookup_public_ip,
         commands::get_proxy_settings,
         commands::set_proxy_settings,
         commands::test_proxy,
