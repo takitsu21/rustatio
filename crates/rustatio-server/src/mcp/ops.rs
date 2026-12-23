@@ -5,7 +5,7 @@
 //! report which ids succeeded without dropping the response.
 
 use crate::api::{middleware, ServerState};
-use crate::services::persistence::{CustomPreset, DefaultPreset, InstanceSource, WatchSettings};
+use crate::services::persistence::{InstanceSource, WatchSettings};
 use crate::services::{
     AppState, InstanceBuildContext, InstanceInfo, InstanceLifecycle, ServiceError,
 };
@@ -171,42 +171,6 @@ pub fn preset_guidelines() -> Value {
     rustatio_mcp::guidelines_value()
 }
 
-fn preset_record(preset: &CustomPreset) -> rustatio_mcp::PresetRecord {
-    rustatio_mcp::PresetRecord {
-        id: preset.id.clone(),
-        name: preset.name.clone(),
-        description: preset.description.clone(),
-        icon: preset.icon.clone(),
-        custom: preset.custom,
-        created_at: preset.created_at.clone(),
-        settings: preset.settings.clone(),
-    }
-}
-
-fn custom_preset(record: rustatio_mcp::PresetRecord) -> CustomPreset {
-    CustomPreset {
-        id: record.id,
-        name: record.name,
-        description: record.description,
-        icon: record.icon,
-        custom: record.custom,
-        created_at: record.created_at,
-        settings: record.settings,
-    }
-}
-
-fn default_record(preset: &DefaultPreset) -> rustatio_mcp::DefaultRecord {
-    rustatio_mcp::DefaultRecord {
-        id: preset.id.clone(),
-        name: preset.name.clone(),
-        settings: preset.settings.clone(),
-    }
-}
-
-fn default_preset(record: rustatio_mcp::DefaultRecord) -> DefaultPreset {
-    DefaultPreset { id: record.id, name: record.name, settings: record.settings }
-}
-
 struct ServerPresetStore<'a> {
     state: &'a ServerState,
 }
@@ -214,11 +178,11 @@ struct ServerPresetStore<'a> {
 #[async_trait::async_trait]
 impl rustatio_mcp::PresetStore for ServerPresetStore<'_> {
     async fn list(&self) -> Vec<rustatio_mcp::PresetRecord> {
-        self.state.app.list_custom_presets().await.iter().map(preset_record).collect()
+        self.state.app.list_custom_presets().await
     }
 
     async fn upsert(&self, preset: rustatio_mcp::PresetRecord) -> Result<(), String> {
-        self.state.app.upsert_custom_preset(custom_preset(preset)).await.map_err(Into::into)
+        self.state.app.upsert_custom_preset(preset).await.map_err(Into::into)
     }
 
     async fn delete(&self, id: &str) -> Result<(), String> {
@@ -226,11 +190,11 @@ impl rustatio_mcp::PresetStore for ServerPresetStore<'_> {
     }
 
     async fn get_default(&self) -> Option<rustatio_mcp::DefaultRecord> {
-        self.state.app.get_default_preset().await.as_ref().map(default_record)
+        self.state.app.get_default_preset().await
     }
 
     async fn set_default(&self, preset: Option<rustatio_mcp::DefaultRecord>) -> Result<(), String> {
-        self.state.app.set_default_preset(preset.map(default_preset)).await.map_err(Into::into)
+        self.state.app.set_default_preset(preset).await.map_err(Into::into)
     }
 }
 

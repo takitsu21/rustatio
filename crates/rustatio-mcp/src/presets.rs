@@ -22,23 +22,31 @@ pub fn now_iso8601() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
-/// Host-independent preset data used to build persisted records.
+/// Custom preset as stored in the state files and sent to the UI.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema), schema(as = CustomPreset))]
 pub struct PresetRecord {
     pub id: String,
     pub name: String,
+    #[serde(default)]
     pub description: String,
+    #[serde(default)]
     pub icon: String,
+    #[serde(default)]
     pub custom: bool,
+    #[serde(alias = "createdAt")]
     pub created_at: String,
+    #[cfg_attr(feature = "utoipa", schema(value_type = Object))]
     pub settings: PresetSettings,
 }
 
-/// Host-independent default-preset data.
+/// Default preset as stored in the state files and sent to the UI.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema), schema(as = DefaultPreset))]
 pub struct DefaultRecord {
     pub id: String,
     pub name: String,
+    #[cfg_attr(feature = "utoipa", schema(value_type = Object))]
     pub settings: PresetSettings,
 }
 
@@ -300,6 +308,28 @@ mod tests {
             icon: None,
             settings,
         }
+    }
+
+    #[test]
+    fn preset_record_reads_presets_already_on_disk() -> Result<(), serde_json::Error> {
+        let saved = serde_json::json!({
+            "id": "custom-one", "name": "One", "description": "Mine", "icon": "star",
+            "custom": true, "created_at": "2026-03-24T00:00:00Z", "settings": {}
+        });
+        let record: PresetRecord = serde_json::from_value(saved.clone())?;
+        let written = serde_json::to_value(&record)?;
+        for key in ["id", "name", "description", "icon", "custom", "created_at"] {
+            assert_eq!(written[key], saved[key], "{key} must keep its name and value");
+        }
+
+        // Presets exported by the UI use camelCase and may leave fields out.
+        let minimal: PresetRecord = serde_json::from_value(serde_json::json!({
+            "id": "custom-two", "name": "Two", "createdAt": "2026-03-24T00:00:00Z", "settings": {}
+        }))?;
+        assert_eq!(minimal.created_at, "2026-03-24T00:00:00Z");
+        assert_eq!(minimal.description, "");
+        assert!(!minimal.custom);
+        Ok(())
     }
 
     #[test]
