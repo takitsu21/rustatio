@@ -1,439 +1,426 @@
-use crate::cli::{self, Cli, Commands};
+use crate::cli::{
+    self, Cli, ClientsArgs, Commands, ConfigArgs, InfoArgs, ResumeArgs, SessionsArgs, StartArgs,
+};
 use crate::json::{self, format_bytes, ClientsOutput, TorrentInfoOutput};
 use crate::runner::{self, RunnerConfig};
-use crate::session::{RunOptions, Session};
+use crate::session::{RunOptions, Session, SessionSummary};
 use crate::tui;
 use anyhow::Result;
+use comfy_table::{presets::UTF8_FULL_CONDENSED, Cell, Color, ContentArrangement, Table};
+use std::path::{Path, PathBuf};
 
 pub async fn run(cli: Cli) -> Result<()> {
     match cli.command {
-        Commands::Start {
-            torrent,
-            client,
-            client_version,
-            upload_rate,
-            download_rate,
-            port,
-            completion,
-            initial_uploaded,
-            initial_downloaded,
-            stop_ratio,
-            stop_uploaded,
+        Commands::Start(args) => start(*args).await,
+        Commands::Resume(args) => resume(args).await,
+        Commands::Info(args) => info(&args),
+        Commands::Clients(args) => clients(&args),
+        Commands::Config(args) => config(&args),
+        Commands::Sessions(args) => sessions(args),
+        Commands::Completions { shell } => {
+            Cli::generate_completions(shell.into());
+            Ok(())
+        }
+    }
+}
+
+/// Report an error as a JSON event, or as text on stderr, then exit.
+fn fail(json: bool, error: String, text: &str) -> ! {
+    if json {
+        json::OutputEvent::error(error).emit();
+    } else {
+        eprintln!("{text}");
+    }
+    std::process::exit(1);
+}
+
+fn require_torrent(path: &Path, json: bool) {
+    if !path.exists() {
+        let error = format!("Torrent file not found: {}", path.display());
+        let text = format!("Error: {error}");
+        fail(json, error, &text);
+    }
+}
+
+async fn start(args: StartArgs) -> Result<()> {
+    let StartArgs {
+        torrent,
+        client,
+        client_version,
+        upload_rate,
+        download_rate,
+        port,
+        completion,
+        initial_uploaded,
+        initial_downloaded,
+        stop_ratio,
+        stop_uploaded,
+        stop_downloaded,
+        stop_time,
+        idle_when_no_leechers,
+        idle_when_no_seeders,
+        no_randomize,
+        random_range,
+        randomize_ratio,
+        random_ratio_range,
+        post_stop_action,
+        progressive,
+        target_upload,
+        target_download,
+        progressive_duration,
+        config: config_file,
+        json,
+        interval,
+        resume,
+        save_session,
+        no_save_session,
+    } = args;
+
+    require_torrent(&torrent, json);
+
+    // Load config file (if specified) or use defaults
+    let app_config = load_config(config_file.as_ref(), json);
+
+    // Load torrent to get info_hash for session lookup
+    let torrent_info = runner::load_torrent(&torrent)?;
+    let info_hash = torrent_info.info_hash_hex();
+
+    // Try to load existing session if --resume is set
+    let existing_session = if resume { Session::load_for_hash(&info_hash) } else { None };
+
+    // Determine initial values: session > CLI args > config defaults
+    let (effective_uploaded, effective_downloaded) =
+        existing_session.as_ref().map_or((initial_uploaded, initial_downloaded), |session| {
+            if !json {
+                eprintln!(
+                    "Resuming session: {} uploaded, ratio {:.3}",
+                    format_bytes(session.uploaded),
+                    session.ratio()
+                );
+            }
+            (session.uploaded, session.downloaded)
+        });
+
+    let config = RunnerConfig {
+        torrent_path: torrent,
+        client,
+        client_version: client_version.or_else(|| app_config.client.default_version.clone()),
+        upload_rate: upload_rate.unwrap_or(app_config.faker.default_upload_rate),
+        download_rate: download_rate.unwrap_or(app_config.faker.default_download_rate),
+        port: port.unwrap_or(app_config.client.default_port),
+        completion,
+        initial_uploaded: effective_uploaded,
+        initial_downloaded: effective_downloaded,
+        stop_ratio,
+        stop_uploaded,
+        options: RunOptions {
             stop_downloaded,
             stop_time,
             idle_when_no_leechers,
             idle_when_no_seeders,
+            post_stop_action,
             no_randomize,
             random_range,
             randomize_ratio,
             random_ratio_range,
-            post_stop_action,
             progressive,
             target_upload,
             target_download,
             progressive_duration,
-            config: config_file,
+        },
+        stats_interval: interval,
+        save_session: save_session && !no_save_session,
+        info_hash: info_hash.clone(),
+        torrent_name: torrent_info.name.clone(),
+        torrent_size: torrent_info.total_size,
+    };
+
+    launch(config, torrent_info, json).await
+}
+
+async fn resume(args: ResumeArgs) -> Result<()> {
+    let ResumeArgs {
+        info_hash,
+        upload_rate,
+        download_rate,
+        stop_ratio,
+        stop_uploaded,
+        json,
+        interval,
+        no_save_session,
+    } = args;
+
+    let Some(session) = Session::load_for_hash(&info_hash) else {
+        fail(
             json,
-            interval,
-            resume,
-            save_session,
-            no_save_session,
-        } => {
-            // Validate torrent file exists
-            if !torrent.exists() {
-                if json {
-                    json::OutputEvent::error(format!(
-                        "Torrent file not found: {}",
-                        torrent.display()
-                    ))
-                    .emit();
-                } else {
-                    eprintln!("Error: Torrent file not found: {}", torrent.display());
-                }
-                std::process::exit(1);
+            format!("Session not found: {info_hash}"),
+            &format!(
+                "Error: No saved session found for hash: {info_hash}\n\nRun `rustatio sessions` to list available sessions."
+            ),
+        );
+    };
+
+    let torrent_path = PathBuf::from(&session.torrent_path);
+    if !torrent_path.exists() {
+        let error = format!("Torrent file no longer exists: {}", session.torrent_path);
+        let text = format!(
+            "Error: {error}\n\nThe session was saved but the torrent file has been moved or deleted."
+        );
+        fail(json, error, &text);
+    }
+
+    if !json {
+        eprintln!(
+            "Resuming session: {} uploaded, ratio {}",
+            format_bytes(session.uploaded),
+            if session.ratio().is_infinite() {
+                "inf".to_string()
+            } else {
+                format!("{:.3}", session.ratio())
             }
+        );
+    }
 
-            // Load config file (if specified) or use defaults
-            let app_config = load_config(config_file.as_ref(), json);
+    let torrent_info = runner::load_torrent(&torrent_path)?;
+    let config = RunnerConfig {
+        torrent_path,
+        client: client_arg(&session.client),
+        client_version: session.client_version.clone(),
+        upload_rate: upload_rate.unwrap_or(session.upload_rate),
+        download_rate: download_rate.unwrap_or(session.download_rate),
+        port: session.port,
+        completion: session.completion_percent,
+        initial_uploaded: session.uploaded,
+        initial_downloaded: session.downloaded,
+        stop_ratio: stop_ratio.or(session.stop_at_ratio),
+        stop_uploaded: stop_uploaded.or(session.stop_at_uploaded_gb),
+        stats_interval: interval,
+        save_session: !no_save_session,
+        info_hash: session.info_hash.clone(),
+        torrent_name: session.torrent_name.clone(),
+        torrent_size: session.torrent_size,
+        options: session.options,
+    };
 
-            // Load torrent to get info_hash for session lookup
-            let torrent_info = runner::load_torrent(&torrent)?;
-            let info_hash = torrent_info.info_hash_hex();
+    launch(config, torrent_info, json).await
+}
 
-            // Try to load existing session if --resume is set
-            let existing_session = if resume { Session::load_for_hash(&info_hash) } else { None };
+/// Client saved in a session. Unknown names fall back to qBittorrent.
+fn client_arg(name: &str) -> cli::ClientArg {
+    match name.to_lowercase().as_str() {
+        "utorrent" => cli::ClientArg::Utorrent,
+        "transmission" => cli::ClientArg::Transmission,
+        "deluge" => cli::ClientArg::Deluge,
+        "bittorrent" => cli::ClientArg::Bittorrent,
+        "rtorrent" => cli::ClientArg::Rtorrent,
+        _ => cli::ClientArg::Qbittorrent,
+    }
+}
 
-            // Determine initial values: session > CLI args > config defaults
-            let (effective_uploaded, effective_downloaded) = existing_session.as_ref().map_or(
-                (initial_uploaded, initial_downloaded),
-                |session| {
-                    if !json {
-                        eprintln!(
-                            "Resuming session: {} uploaded, ratio {:.3}",
-                            format_bytes(session.uploaded),
-                            session.ratio()
-                        );
-                    }
-                    (session.uploaded, session.downloaded)
-                },
+fn info(args: &InfoArgs) -> Result<()> {
+    require_torrent(&args.torrent, args.json);
+
+    let torrent_info = rustatio_core::torrent::TorrentInfo::from_file(&args.torrent)?;
+
+    if args.json {
+        let output = TorrentInfoOutput::from(&torrent_info);
+        println!("{}", serde_json::to_string_pretty(&output)?);
+    } else {
+        print_torrent_info(&torrent_info);
+    }
+    Ok(())
+}
+
+fn clients(args: &ClientsArgs) -> Result<()> {
+    let clients = ClientsOutput::new();
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&clients)?);
+    } else {
+        println!("Supported BitTorrent Clients:");
+        println!();
+        for client in &clients.clients {
+            println!("  {:14} {} (default: {})", client.id, client.name, client.default_version);
+        }
+        println!();
+        println!("Use --client <id> to select a client.");
+    }
+    Ok(())
+}
+
+fn config(args: &ConfigArgs) -> Result<()> {
+    let config_path = rustatio_core::config::AppConfig::default_path();
+
+    if args.path {
+        if args.json {
+            println!("{}", serde_json::json!({ "path": config_path.display().to_string() }));
+        } else {
+            println!("{}", config_path.display());
+        }
+    } else if args.init {
+        if config_path.exists() {
+            fail(
+                args.json,
+                "Config file already exists".to_string(),
+                &format!(
+                    "Config file already exists at: {}\nUse --show to view current config.",
+                    config_path.display()
+                ),
             );
-
-            let config = RunnerConfig {
-                torrent_path: torrent,
-                client,
-                client_version: client_version
-                    .or_else(|| app_config.client.default_version.clone()),
-                upload_rate: upload_rate.unwrap_or(app_config.faker.default_upload_rate),
-                download_rate: download_rate.unwrap_or(app_config.faker.default_download_rate),
-                port: port.unwrap_or(app_config.client.default_port),
-                completion,
-                initial_uploaded: effective_uploaded,
-                initial_downloaded: effective_downloaded,
-                stop_ratio,
-                stop_uploaded,
-                options: RunOptions {
-                    stop_downloaded,
-                    stop_time,
-                    idle_when_no_leechers,
-                    idle_when_no_seeders,
-                    post_stop_action,
-                    no_randomize,
-                    random_range,
-                    randomize_ratio,
-                    random_ratio_range,
-                    progressive,
-                    target_upload,
-                    target_download,
-                    progressive_duration,
-                },
-                stats_interval: interval,
-                save_session: save_session && !no_save_session,
-                info_hash: info_hash.clone(),
-                torrent_name: torrent_info.name.clone(),
-                torrent_size: torrent_info.total_size,
-            };
-
-            launch(config, torrent_info, json).await?;
         }
 
-        Commands::Resume {
-            info_hash,
-            upload_rate,
-            download_rate,
-            stop_ratio,
-            stop_uploaded,
-            json,
-            interval,
-            no_save_session,
-        } => {
-            // Look up the session
-            let Some(session) = Session::load_for_hash(&info_hash) else {
-                if json {
-                    json::OutputEvent::error(format!("Session not found: {info_hash}")).emit();
-                } else {
-                    eprintln!("Error: No saved session found for hash: {info_hash}");
-                    eprintln!();
-                    eprintln!("Run `rustatio sessions` to list available sessions.");
-                }
-                std::process::exit(1);
-            };
-
-            // Check if torrent file still exists
-            let torrent_path = std::path::PathBuf::from(&session.torrent_path);
-            if !torrent_path.exists() {
-                if json {
-                    json::OutputEvent::error(format!(
-                        "Torrent file no longer exists: {}",
-                        session.torrent_path
-                    ))
-                    .emit();
-                } else {
-                    eprintln!("Error: Torrent file no longer exists: {}", session.torrent_path);
-                    eprintln!();
-                    eprintln!(
-                        "The session was saved but the torrent file has been moved or deleted."
-                    );
-                }
-                std::process::exit(1);
-            }
-
-            if !json {
-                eprintln!(
-                    "Resuming session: {} uploaded, ratio {}",
-                    format_bytes(session.uploaded),
-                    if session.ratio().is_infinite() {
-                        "inf".to_string()
-                    } else {
-                        format!("{:.3}", session.ratio())
-                    }
-                );
-            }
-
-            // Parse client type from session
-            let client = match session.client.to_lowercase().as_str() {
-                "utorrent" => cli::ClientArg::Utorrent,
-                "transmission" => cli::ClientArg::Transmission,
-                "deluge" => cli::ClientArg::Deluge,
-                "bittorrent" => cli::ClientArg::Bittorrent,
-                "rtorrent" => cli::ClientArg::Rtorrent,
-                _ => cli::ClientArg::Qbittorrent,
-            };
-
-            let torrent_info = runner::load_torrent(&torrent_path)?;
-            let config = RunnerConfig {
-                torrent_path,
-                client,
-                client_version: session.client_version.clone(),
-                upload_rate: upload_rate.unwrap_or(session.upload_rate),
-                download_rate: download_rate.unwrap_or(session.download_rate),
-                port: session.port,
-                completion: session.completion_percent,
-                initial_uploaded: session.uploaded,
-                initial_downloaded: session.downloaded,
-                stop_ratio: stop_ratio.or(session.stop_at_ratio),
-                stop_uploaded: stop_uploaded.or(session.stop_at_uploaded_gb),
-                stats_interval: interval,
-                save_session: !no_save_session,
-                info_hash: session.info_hash.clone(),
-                torrent_name: session.torrent_name.clone(),
-                torrent_size: session.torrent_size,
-                options: session.options,
-            };
-
-            launch(config, torrent_info, json).await?;
+        // Create parent directory
+        if let Some(parent) = config_path.parent() {
+            std::fs::create_dir_all(parent)?;
         }
 
-        Commands::Info { torrent, json } => {
-            if !torrent.exists() {
-                if json {
-                    json::OutputEvent::error(format!(
-                        "Torrent file not found: {}",
-                        torrent.display()
-                    ))
-                    .emit();
-                } else {
-                    eprintln!("Error: Torrent file not found: {}", torrent.display());
-                }
-                std::process::exit(1);
-            }
+        // Write default config
+        let config = rustatio_core::config::AppConfig::default();
+        config.save(&config_path)?;
 
-            let torrent_info = rustatio_core::torrent::TorrentInfo::from_file(&torrent)?;
+        if args.json {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "created": true,
+                    "path": config_path.display().to_string()
+                })
+            );
+        } else {
+            println!("Created default config at: {}", config_path.display());
+        }
+    } else if args.show {
+        if !config_path.exists() {
+            fail(
+                args.json,
+                "No config file found".to_string(),
+                &format!(
+                    "No config file found at: {}\nUse --init to create one.",
+                    config_path.display()
+                ),
+            );
+        }
 
-            if json {
-                let output = TorrentInfoOutput::from(&torrent_info);
-                println!("{}", serde_json::to_string_pretty(&output)?);
-            } else {
-                print_torrent_info(&torrent_info);
+        let content = std::fs::read_to_string(&config_path)?;
+
+        if args.json {
+            let config = rustatio_core::config::AppConfig::load(&config_path)?;
+            println!("{}", serde_json::to_string_pretty(&config)?);
+        } else {
+            println!("# Config file: {}", config_path.display());
+            println!();
+            println!("{content}");
+        }
+    } else {
+        // Show help if no subcommand
+        println!("Config management commands:");
+        println!();
+        println!("  rustatio config --path   Show config file path");
+        println!("  rustatio config --init   Create default config file");
+        println!("  rustatio config --show   Show current configuration");
+    }
+    Ok(())
+}
+
+fn sessions(args: SessionsArgs) -> Result<()> {
+    if args.path {
+        let sessions_dir = Session::sessions_dir();
+        if args.json {
+            println!("{}", serde_json::json!({ "path": sessions_dir.display().to_string() }));
+        } else {
+            println!("{}", sessions_dir.display());
+        }
+    } else if args.clear {
+        let sessions = Session::list_all()?;
+        let count = sessions.len();
+
+        for summary in sessions {
+            if let Some(session) = Session::load_for_hash(&summary.info_hash) {
+                let _ = session.delete();
             }
         }
 
-        Commands::Clients { json } => {
-            let clients = ClientsOutput::new();
-
-            if json {
-                println!("{}", serde_json::to_string_pretty(&clients)?);
-            } else {
-                println!("Supported BitTorrent Clients:");
-                println!();
-                for client in &clients.clients {
-                    println!(
-                        "  {:14} {} (default: {})",
-                        client.id, client.name, client.default_version
-                    );
-                }
-                println!();
-                println!("Use --client <id> to select a client.");
-            }
+        if args.json {
+            println!("{}", serde_json::json!({ "deleted": count }));
+        } else {
+            println!("Deleted {count} session(s)");
         }
-
-        Commands::Config { init, path, show, json: json_output } => {
-            let config_path = rustatio_core::config::AppConfig::default_path();
-
-            if path {
-                if json_output {
-                    println!(
-                        "{}",
-                        serde_json::json!({ "path": config_path.display().to_string() })
-                    );
-                } else {
-                    println!("{}", config_path.display());
-                }
-            } else if init {
-                if config_path.exists() {
-                    if json_output {
-                        json::OutputEvent::error("Config file already exists").emit();
-                    } else {
-                        eprintln!("Config file already exists at: {}", config_path.display());
-                        eprintln!("Use --show to view current config.");
-                    }
-                    std::process::exit(1);
-                }
-
-                // Create parent directory
-                if let Some(parent) = config_path.parent() {
-                    std::fs::create_dir_all(parent)?;
-                }
-
-                // Write default config
-                let config = rustatio_core::config::AppConfig::default();
-                config.save(&config_path)?;
-
-                if json_output {
-                    println!(
-                        "{}",
-                        serde_json::json!({
-                            "created": true,
-                            "path": config_path.display().to_string()
-                        })
-                    );
-                } else {
-                    println!("Created default config at: {}", config_path.display());
-                }
-            } else if show {
-                if !config_path.exists() {
-                    if json_output {
-                        json::OutputEvent::error("No config file found").emit();
-                    } else {
-                        eprintln!("No config file found at: {}", config_path.display());
-                        eprintln!("Use --init to create one.");
-                    }
-                    std::process::exit(1);
-                }
-
-                let content = std::fs::read_to_string(&config_path)?;
-
-                if json_output {
-                    let config = rustatio_core::config::AppConfig::load(&config_path)?;
-                    println!("{}", serde_json::to_string_pretty(&config)?);
-                } else {
-                    println!("# Config file: {}", config_path.display());
-                    println!();
-                    println!("{content}");
-                }
-            } else {
-                // Show help if no subcommand
-                println!("Config management commands:");
-                println!();
-                println!("  rustatio config --path   Show config file path");
-                println!("  rustatio config --init   Create default config file");
-                println!("  rustatio config --show   Show current configuration");
-            }
+    } else if let Some(hash) = args.delete {
+        let Some(session) = Session::load_for_hash(&hash) else {
+            let error = format!("Session not found: {hash}");
+            let text = error.clone();
+            fail(args.json, error, &text);
+        };
+        session.delete()?;
+        if args.json {
+            println!("{}", serde_json::json!({ "deleted": true, "info_hash": hash }));
+        } else {
+            println!("Deleted session for {hash}");
         }
+    } else {
+        // List all sessions
+        let sessions = Session::list_all()?;
 
-        Commands::Sessions { delete, clear, path, json: json_output } => {
-            if path {
-                let sessions_dir = Session::sessions_dir();
-                if json_output {
-                    println!(
-                        "{}",
-                        serde_json::json!({ "path": sessions_dir.display().to_string() })
-                    );
-                } else {
-                    println!("{}", sessions_dir.display());
-                }
-            } else if clear {
-                let sessions = Session::list_all()?;
-                let count = sessions.len();
-
-                for summary in sessions {
-                    if let Some(session) = Session::load_for_hash(&summary.info_hash) {
-                        let _ = session.delete();
-                    }
-                }
-
-                if json_output {
-                    println!("{}", serde_json::json!({ "deleted": count }));
-                } else {
-                    println!("Deleted {count} session(s)");
-                }
-            } else if let Some(hash) = delete {
-                if let Some(session) = Session::load_for_hash(&hash) {
-                    session.delete()?;
-                    if json_output {
-                        println!("{}", serde_json::json!({ "deleted": true, "info_hash": hash }));
-                    } else {
-                        println!("Deleted session for {hash}");
-                    }
-                } else {
-                    if json_output {
-                        json::OutputEvent::error(format!("Session not found: {hash}")).emit();
-                    } else {
-                        eprintln!("Session not found: {hash}");
-                    }
-                    std::process::exit(1);
-                }
-            } else {
-                // List all sessions
-                let sessions = Session::list_all()?;
-
-                if json_output {
-                    println!("{}", serde_json::to_string_pretty(&sessions)?);
-                } else if sessions.is_empty() {
-                    println!("No saved sessions found.");
-                    println!();
-                    println!(
-                        "Sessions are created when you run `rustatio start` (saved by default)."
-                    );
-                    println!("Use --resume to continue from a saved session.");
-                } else {
-                    use comfy_table::{
-                        presets::UTF8_FULL_CONDENSED, Cell, Color, ContentArrangement, Table,
-                    };
-
-                    let mut table = Table::new();
-                    table
-                        .load_style(UTF8_FULL_CONDENSED)
-                        .set_content_arrangement(ContentArrangement::Dynamic)
-                        .set_header(vec![
-                            Cell::new("#").fg(Color::DarkGrey),
-                            Cell::new("Torrent").fg(Color::Cyan),
-                            Cell::new("Uploaded").fg(Color::Green),
-                            Cell::new("Ratio").fg(Color::Yellow),
-                            Cell::new("Time").fg(Color::Blue),
-                            Cell::new("Last Active").fg(Color::Magenta),
-                        ]);
-
-                    for (i, session) in sessions.iter().enumerate() {
-                        let name = truncate_name(&session.torrent_name, 45);
-
-                        // Format seed time
-                        let seed_time = json::format_duration(session.total_seed_time_secs);
-
-                        // Format last active (relative time)
-                        let last_active = format_relative_time(session.updated_at);
-
-                        table.add_row(vec![
-                            Cell::new(i + 1).fg(Color::DarkGrey),
-                            Cell::new(name),
-                            Cell::new(format_bytes(session.uploaded)).fg(Color::Green),
-                            Cell::new(&session.ratio_display).fg(Color::Yellow),
-                            Cell::new(seed_time).fg(Color::Blue),
-                            Cell::new(last_active).fg(Color::Magenta),
-                        ]);
-                    }
-
-                    println!("{table}");
-                    println!();
-
-                    // Show info hashes in a separate section for easy copying
-                    println!("Session Hashes (for resume/delete):");
-                    for (i, session) in sessions.iter().enumerate() {
-                        println!("  {} → {}", i + 1, session.info_hash);
-                    }
-                    println!();
-                    println!("Commands:");
-                    println!("  rustatio resume <hash>            Resume a session by hash");
-                    println!("  rustatio start <file> --resume    Resume by torrent file");
-                    println!("  rustatio sessions --delete <hash> Delete a session");
-                }
-            }
-        }
-
-        Commands::Completions { shell } => {
-            Cli::generate_completions(shell.into());
+        if args.json {
+            println!("{}", serde_json::to_string_pretty(&sessions)?);
+        } else if sessions.is_empty() {
+            println!("No saved sessions found.");
+            println!();
+            println!("Sessions are created when you run `rustatio start` (saved by default).");
+            println!("Use --resume to continue from a saved session.");
+        } else {
+            print_sessions(&sessions);
         }
     }
     Ok(())
+}
+
+fn print_sessions(sessions: &[SessionSummary]) {
+    let mut table = Table::new();
+    table
+        .load_style(UTF8_FULL_CONDENSED)
+        .set_content_arrangement(ContentArrangement::Dynamic)
+        .set_header(vec![
+            Cell::new("#").fg(Color::DarkGrey),
+            Cell::new("Torrent").fg(Color::Cyan),
+            Cell::new("Uploaded").fg(Color::Green),
+            Cell::new("Ratio").fg(Color::Yellow),
+            Cell::new("Time").fg(Color::Blue),
+            Cell::new("Last Active").fg(Color::Magenta),
+        ]);
+
+    for (i, session) in sessions.iter().enumerate() {
+        let name = truncate_name(&session.torrent_name, 45);
+
+        // Format seed time
+        let seed_time = json::format_duration(session.total_seed_time_secs);
+
+        // Format last active (relative time)
+        let last_active = format_relative_time(session.updated_at);
+
+        table.add_row(vec![
+            Cell::new(i + 1).fg(Color::DarkGrey),
+            Cell::new(name),
+            Cell::new(format_bytes(session.uploaded)).fg(Color::Green),
+            Cell::new(&session.ratio_display).fg(Color::Yellow),
+            Cell::new(seed_time).fg(Color::Blue),
+            Cell::new(last_active).fg(Color::Magenta),
+        ]);
+    }
+
+    println!("{table}");
+    println!();
+
+    // Show info hashes in a separate section for easy copying
+    println!("Session Hashes (for resume/delete):");
+    for (i, session) in sessions.iter().enumerate() {
+        println!("  {} → {}", i + 1, session.info_hash);
+    }
+    println!();
+    println!("Commands:");
+    println!("  rustatio resume <hash>            Resume a session by hash");
+    println!("  rustatio start <file> --resume    Resume by torrent file");
+    println!("  rustatio sessions --delete <hash> Delete a session");
 }
 
 /// Dispatch a configured run to the requested output mode.
@@ -450,10 +437,7 @@ async fn launch(
 }
 
 /// Load configuration from file or use defaults
-fn load_config(
-    config_path: Option<&std::path::PathBuf>,
-    json_mode: bool,
-) -> rustatio_core::config::AppConfig {
+fn load_config(config_path: Option<&PathBuf>, json_mode: bool) -> rustatio_core::config::AppConfig {
     config_path.map_or_else(rustatio_core::config::AppConfig::load_or_default, |path| {
         match rustatio_core::config::AppConfig::load(path) {
             Ok(config) => config,
