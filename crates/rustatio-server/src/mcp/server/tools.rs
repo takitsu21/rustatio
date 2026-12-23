@@ -240,7 +240,7 @@ impl McpServer {
         annotations(title = "List workflows", read_only_hint = true)
     )]
     async fn list_workflows(&self) -> CallToolResult {
-        let library = self.state.app.workflows.read().await;
+        let library = self.state.app.settings.workflows.read().await;
         ops::tool_ok(serde_json::json!(&*library))
     }
 

@@ -122,7 +122,7 @@ impl WatchEngine for ServerWatchEngine {
 
     async fn default_config(&self) -> Option<rustatio_core::FakerConfig> {
         let config = self.state.get_default_config().await;
-        self.state.workflows.read().await.defaults(config)
+        self.state.settings.workflows.read().await.defaults(config)
     }
 
     fn next_instance_id(&self) -> String {

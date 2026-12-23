@@ -80,7 +80,7 @@ pub async fn delete_custom_preset(
 #[utoipa::path(get, path="/workflows", tag="config", security(("bearer_auth"=[])),
     responses((status=200, description="Workflow library and default", body=Object)))]
 pub async fn get_workflows(State(state): State<ServerState>) -> Response {
-    ApiSuccess::response(state.app.workflows.read().await.clone())
+    ApiSuccess::response(state.app.settings.workflows.read().await.clone())
 }
 
 #[utoipa::path(put, path="/workflows", tag="config", security(("bearer_auth"=[])),
