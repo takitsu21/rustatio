@@ -219,7 +219,10 @@ enum Metric {
     Ratio,
     Uploaded,
     Downloaded,
+    /// Hours since the session started.
     Hours,
+    /// Hours seeded with the full torrent, across all sessions.
+    SeedHours,
     Seeders,
     Leechers,
     Completion,
@@ -331,6 +334,7 @@ impl Metric {
             Self::Uploaded => stats.uploaded as f64 / 1_073_741_824.0,
             Self::Downloaded => stats.downloaded as f64 / 1_073_741_824.0,
             Self::Hours => stats.elapsed_time.as_secs_f64() / 3600.0,
+            Self::SeedHours => stats.total_seed_time.as_secs_f64() / 3600.0,
             Self::Seeders => stats.seeders as f64,
             Self::Leechers => stats.leechers as f64,
             Self::Completion => stats.torrent_completion,
@@ -562,6 +566,7 @@ mod tests {
                 stats.downloaded = (2 * GIB).wrapping_add_signed(i64::from(offset) * 1024);
             }
             "hours" => stats.elapsed_time = Duration::from_secs_f64(7200.0 + step),
+            "seed_hours" => stats.total_seed_time = Duration::from_secs_f64(7200.0 + step),
             "seeders" => stats.seeders = 10 + i64::from(offset),
             "leechers" => stats.leechers = 10 + i64::from(offset),
             "completion" => stats.torrent_completion = 50.0 + step,
@@ -616,6 +621,7 @@ mod tests {
             ("uploaded", 2.0),
             ("downloaded", 2.0),
             ("hours", 2.0),
+            ("seed_hours", 2.0),
             ("seeders", 10.0),
             ("leechers", 10.0),
             ("completion", 50.0),

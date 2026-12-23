@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  formatHours,
   formatBytes,
   formatBytesCompact,
   formatRate,
@@ -41,4 +42,11 @@ test('roundPercent hides byte conversion noise but keeps decimals', () => {
   assert.equal(roundPercent(33.333), 33.333);
   assert.equal(roundPercent(0), 0);
   assert.equal(roundPercent(100), 100);
+});
+
+test('formatHours keeps the two largest units', () => {
+  assert.equal(formatHours(undefined), '0m');
+  assert.equal(formatHours(59 * 60 + 59), '59m');
+  assert.equal(formatHours(3600 + 120), '1h 2m');
+  assert.equal(formatHours(28 * 86400 + 3 * 3600), '28d 3h');
 });

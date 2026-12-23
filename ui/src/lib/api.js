@@ -871,10 +871,10 @@ const serverApi = {
       body: JSON.stringify({ ids }),
     });
   },
-  gridDelete: async ids => {
+  gridDelete: async (ids, deleteFiles = false) => {
     return serverFetch('/grid/delete', {
       method: 'POST',
-      body: JSON.stringify({ ids }),
+      body: JSON.stringify({ ids, delete_files: deleteFiles }),
     });
   },
   gridUpdateConfig: async (ids, config) => {
@@ -1182,9 +1182,9 @@ const tauriApi = {
     const { invoke } = await import('@tauri-apps/api/core');
     return invoke('grid_resume', { ids: ids.map(Number) });
   },
-  gridDelete: async ids => {
+  gridDelete: async (ids, deleteFiles = false) => {
     const { invoke } = await import('@tauri-apps/api/core');
-    return invoke('grid_delete', { ids: ids.map(Number) });
+    return invoke('grid_delete', { ids: ids.map(Number), deleteFiles });
   },
   gridUpdateConfig: async (ids, config) => {
     const { invoke } = await import('@tauri-apps/api/core');

@@ -347,6 +347,25 @@ async fn watch_delete_file_workflow_removes_file_and_instance() -> Result<()> {
 }
 
 #[tokio::test]
+async fn grid_delete_removes_the_watch_file_only_when_asked() -> Result<()> {
+    let server = TestServer::start(not_met_flow(), false).await?;
+    let (removed, id) = server.import("remove-file", "Watch keeps file").await?;
+    let body = json!({"ids": [id], "delete_files": true});
+    let result = server.api(Method::POST, "/grid/delete", Some(body)).await?;
+    if result["succeeded"] != json!([id]) || removed.exists() {
+        bail!("the watch file must be deleted with its instance: {result}");
+    }
+    server.wait_instances("first removal", <[Value]>::is_empty).await?;
+
+    let (kept, id) = server.import("keep-file", "Watch keeps file").await?;
+    server.api(Method::POST, "/grid/delete", Some(json!({"ids": [id]}))).await?;
+    if !kept.exists() {
+        bail!("deleting an instance must keep its file by default");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn watch_delete_action_removes_instance_and_keeps_file() -> Result<()> {
     let (server, file) =
         TestServer::terminal("delete-instance-demo", "Watch delete", "delete").await?;

@@ -131,6 +131,8 @@ pub struct InstanceSummary {
     pub leechers: i64,
     pub left: u64,
     pub torrent_completion: f64,
+    #[serde(default)]
+    pub seed_time_secs: u64,
     pub source: String,
     pub created_at: u64,
     #[serde(default)]
@@ -170,6 +172,7 @@ impl InstanceSummary {
             leechers: stats.leechers,
             left: stats.left,
             torrent_completion: stats.torrent_completion,
+            seed_time_secs: stats.total_seed_time.as_secs(),
             source: String::new(),
             created_at: 0,
             is_idling: stats.is_idling,
@@ -315,6 +318,7 @@ mod tests {
             leechers: 0,
             left: 0,
             torrent_completion: 100.0,
+            seed_time_secs: 0,
             source: "manual".to_string(),
             created_at: 0,
             is_idling: true,

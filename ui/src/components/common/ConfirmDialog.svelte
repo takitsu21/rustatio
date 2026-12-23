@@ -24,6 +24,7 @@
     closeOnSecondary = true,
     closeOnConfirm = true,
     showRememberChoice = false,
+    choiceLabel = 'Remember my choice',
     rememberChoiceChecked = $bindable(false),
     titleId = 'confirm-dialog-title',
     zIndexClass = 'z-[80]',
@@ -112,7 +113,7 @@
               bind:checked={rememberChoiceChecked}
               class="h-3.5 w-3.5 cursor-pointer"
             />
-            <span class="text-xs text-foreground">Remember my choice</span>
+            <span class="text-xs text-foreground">{choiceLabel}</span>
           </label>
         </div>
       {/if}

@@ -343,14 +343,19 @@ pub async fn grid_resume(
 #[tauri::command]
 pub async fn grid_delete(
     ids: Vec<u32>,
+    delete_files: bool,
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<GridActionResponse, String> {
-    let (succeeded, missing) = state.delete_instances(ids).await;
+    let (succeeded, failed) = state.delete_instances(ids, delete_files).await;
     for id in &succeeded {
         log_and_emit!(&app, *id, info, "Deleted via grid action");
     }
-    Ok(GridActionResponse { succeeded, failed: missing.into_iter().map(not_found).collect() })
+    let failed = failed
+        .into_iter()
+        .map(|(id, error)| GridActionError { id, error: error.to_string() })
+        .collect();
+    Ok(GridActionResponse { succeeded, failed })
 }
 
 #[tauri::command]

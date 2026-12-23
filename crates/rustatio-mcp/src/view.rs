@@ -232,6 +232,7 @@ mod tests {
             leechers: 0,
             left: 0,
             torrent_completion: 100.0,
+            seed_time_secs: 0,
             source: "manual".to_string(),
             created_at,
             is_idling: false,

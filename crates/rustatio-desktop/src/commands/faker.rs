@@ -3,6 +3,7 @@ use rustatio_core::torrent::TorrentInfo;
 use rustatio_core::validation;
 use rustatio_watch::types::InstanceSource;
 use std::sync::Arc;
+use std::time::Duration;
 use tauri::{AppHandle, State};
 
 use crate::instance::FakerInstance;
@@ -42,6 +43,7 @@ struct StartSetup {
     tags: Vec<String>,
     created_at: u64,
     source: InstanceSource,
+    seed_time: Duration,
 }
 
 async fn prepare_start_setup(
@@ -54,8 +56,10 @@ async fn prepare_start_setup(
     let mut config_with_cumulative = config.clone();
     let fakers = state.fakers.read().await;
 
+    let mut seed_time = Duration::ZERO;
     let (tags, created_at, source) = match fakers.get(&instance_id) {
         Some(existing) if existing.torrent.info_hash == torrent.info_hash => {
+            seed_time = existing.faker.with_stats(|stats| stats.total_seed_time);
             config_with_cumulative.initial_uploaded = existing.cumulative_uploaded;
             config_with_cumulative.initial_downloaded = existing.cumulative_downloaded;
             log_and_emit!(
@@ -83,7 +87,7 @@ async fn prepare_start_setup(
         None => (vec![], crate::state::now_secs(), InstanceSource::Manual),
     };
 
-    StartSetup { config: config_with_cumulative, tags, created_at, source }
+    StartSetup { config: config_with_cumulative, tags, created_at, source, seed_time }
 }
 
 async fn build_and_start_faker(
@@ -91,17 +95,20 @@ async fn build_and_start_faker(
     app: &AppHandle,
     instance_id: u32,
     torrent: &Arc<TorrentInfo>,
-    config: FakerConfig,
+    setup: &StartSetup,
 ) -> Result<RatioFaker, String> {
-    let mut faker =
-        match RatioFaker::new(Arc::clone(torrent), config, Some(state.http_client().await)) {
-            Ok(faker) => faker,
-            Err(error) => {
-                let error_msg = format!("Failed to create faker: {error}");
-                log_and_emit!(app, instance_id, error, "{}", error_msg);
-                return Err(error_msg);
-            }
-        };
+    let mut faker = match RatioFaker::new(
+        Arc::clone(torrent),
+        setup.config.clone(),
+        Some(state.http_client().await),
+    ) {
+        Ok(faker) => faker.with_seed_time(setup.seed_time),
+        Err(error) => {
+            let error_msg = format!("Failed to create faker: {error}");
+            log_and_emit!(app, instance_id, error, "{}", error_msg);
+            return Err(error_msg);
+        }
+    };
 
     if let Err(error) = faker.start().await {
         let error_msg = format!("Failed to start faker: {error}");
@@ -143,8 +150,7 @@ pub async fn start_faker(
     let summary_arc = Arc::new(torrent_arc.summary());
 
     // HTTP happens here — no HashMap lock held
-    let faker =
-        build_and_start_faker(&state, &app, instance_id, &torrent_arc, setup.config).await?;
+    let faker = build_and_start_faker(&state, &app, instance_id, &torrent_arc, &setup).await?;
 
     // Brief write lock just for the insert
     state.fakers.write().await.insert(

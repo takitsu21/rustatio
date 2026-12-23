@@ -5,7 +5,7 @@
   import { getGridIssue } from '$lib/core/status.js';
   import { instances } from '$lib/core/instanceStore.js';
   import IssueBadge from './IssueBadge.svelte';
-  import { formatBytes, formatRate } from '$lib/core/format.js';
+  import { formatBytes, formatHours, formatRate } from '$lib/core/format.js';
   import { getZoom } from '$lib/core/zoomStore.svelte.js';
   import { getWindow } from '$lib/core/virtual.js';
   import ConfirmDialog from '../common/ConfirmDialog.svelte';
@@ -44,6 +44,7 @@
   // Delete confirmation dialog state
   let deleteConfirmVisible = $state(false);
   let deleteTarget = $state(null);
+  let deleteFiles = $state(false);
 
   async function openContextMenu(e, instance) {
     e.preventDefault();
@@ -84,6 +85,7 @@
     restoreCtxFocus();
     if (actionId === 'delete') {
       deleteTarget = inst;
+      deleteFiles = false;
       deleteConfirmVisible = true;
       return;
     }
@@ -94,7 +96,7 @@
     const inst = deleteTarget;
     deleteConfirmVisible = false;
     deleteTarget = null;
-    oncontextaction('delete', inst);
+    oncontextaction('delete', inst, deleteFiles);
   }
 
   function cancelDelete() {
@@ -228,6 +230,14 @@
     { id: 'uploaded', header: 'Uploaded', width: 4.9, sortable: true, numeric: true },
     { id: 'downloaded', header: 'Downloaded', width: 5.6, sortable: true, numeric: true },
     { id: 'ratio', header: 'Ratio', width: 3.5, sortable: true, numeric: true },
+    {
+      id: 'seedTimeSecs',
+      header: 'Seed time',
+      title: 'Total time seeded with the full torrent, across all sessions',
+      width: 4.9,
+      sortable: true,
+      numeric: true,
+    },
     { id: 'currentUploadRate', header: 'Up rate', width: 5.2, sortable: true, numeric: true },
     { id: 'currentDownloadRate', header: 'Down rate', width: 5.2, sortable: true, numeric: true },
     {
@@ -602,6 +612,13 @@
               </span>
             </td>
 
+            <!-- Seed time -->
+            <td
+              class="whitespace-nowrap border-b border-border/60 px-1.5 py-1 text-right tabular-nums text-muted-foreground"
+            >
+              {formatHours(instance.seedTimeSecs)}
+            </td>
+
             <!-- UL Rate -->
             <td
               class={cn(
@@ -746,6 +763,9 @@
   confirmLabel="Delete"
   kind="danger"
   titleId="delete-confirm-title"
+  showRememberChoice={deleteTarget?.source === 'watch_folder'}
+  choiceLabel="Also delete the .torrent file from the watch folder"
+  bind:rememberChoiceChecked={deleteFiles}
   onCancel={cancelDelete}
   onConfirm={confirmDelete}
 />

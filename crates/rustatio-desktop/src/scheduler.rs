@@ -394,6 +394,8 @@ mod tests {
         let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
         let state = app_state();
         let task = insert_instance(&state, 2, InstanceSource::WatchFolder).await?;
+        let (deleted, failed) = state.delete_instances(vec![2], true).await;
+        assert_eq!((deleted.len(), failed.len()), (0, 1));
         let error = handle_file_delete(&state, &task).await.err();
         assert!(
             matches!(error.as_deref(), Some(message) if message.contains("watch service unavailable"))

@@ -107,6 +107,30 @@ impl AppState {
         Ok(())
     }
 
+    /// Load a torrent into an existing instance. The same torrent keeps its seed time.
+    pub async fn replace_torrent(
+        &self,
+        id: u32,
+        torrent: TorrentInfo,
+        config: FakerConfig,
+    ) -> Result<(), AppError> {
+        let source = InstanceSource::Manual;
+        let built = self.build_instance(torrent, config, Vec::new(), source).await?;
+        let mut fakers = self.fakers.write().await;
+        let instance = fakers.get_mut(&id).ok_or(AppError::NotFound(id))?;
+        if instance.torrent.info_hash == built.torrent.info_hash {
+            let mut stats = built.faker.stats_snapshot();
+            stats.total_seed_time = instance.faker.with_stats(|stats| stats.total_seed_time);
+            built.faker.restore_snapshot(stats).await;
+        }
+        instance.torrent = built.torrent;
+        instance.summary = built.summary;
+        instance.faker = built.faker;
+        instance.source = built.source;
+        drop(fakers);
+        Ok(())
+    }
+
     pub async fn faker(&self, id: u32) -> Result<Arc<RatioFakerHandle>, AppError> {
         let fakers = self.fakers.read().await;
         fakers.get(&id).map(|item| Arc::clone(&item.faker)).ok_or(AppError::NotFound(id))
@@ -141,27 +165,53 @@ impl AppState {
     }
 
     /// Delete several instances at once, including watch folder ones, and save once.
-    /// Returns the deleted ids and the ids that were not found.
-    pub async fn delete_instances(&self, ids: Vec<u32>) -> (Vec<u32>, Vec<u32>) {
+    /// With `delete_files`, their `.torrent` files in the watch folder go first, and an
+    /// instance whose file cannot be removed is kept. Returns the deleted ids and the failures.
+    pub async fn delete_instances(
+        &self,
+        ids: Vec<u32>,
+        delete_files: bool,
+    ) -> (Vec<u32>, Vec<(u32, AppError)>) {
         let mut tasks = JoinSet::new();
         for id in ids {
             let state = self.clone();
-            tasks.spawn(async move { (id, state.delete_instance(id, true).await) });
+            tasks.spawn(async move {
+                if delete_files {
+                    if let Err(error) = state.delete_watch_file(id).await {
+                        return (id, Err(error));
+                    }
+                }
+                (id, state.delete_instance(id, true).await)
+            });
         }
 
         let mut deleted = Vec::new();
-        let mut missing = Vec::new();
+        let mut failed = Vec::new();
         while let Some(result) = tasks.join_next().await {
             match result {
                 Ok((id, Ok((true, _)))) => deleted.push(id),
-                Ok((id, _)) => missing.push(id),
+                Ok((id, Ok((false, _)))) => failed.push((id, AppError::NotFound(id))),
+                Ok((id, Err(error))) => failed.push((id, error)),
                 Err(error) => log::error!("Grid delete join error: {error}"),
             }
         }
         if !deleted.is_empty() {
             self.save_applied_change().await;
         }
-        (deleted, missing)
+        (deleted, failed)
+    }
+
+    /// Does nothing for instances that do not come from the watch folder.
+    async fn delete_watch_file(&self, id: u32) -> Result<(), AppError> {
+        let hash = self.fakers.read().await.get(&id).and_then(|instance| {
+            matches!(instance.source, InstanceSource::WatchFolder)
+                .then_some(instance.summary.info_hash)
+        });
+        let Some(hash) = hash else { return Ok(()) };
+        let watch = self.watch.read().await;
+        rustatio_watch::engine::delete_tracked_file(watch.as_ref(), &hash)
+            .await
+            .map_err(AppError::Invalid)
     }
 
     /// Change the config of a stopped instance and save it. Restores the old one if saving fails.

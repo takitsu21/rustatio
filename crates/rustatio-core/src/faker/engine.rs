@@ -332,6 +332,13 @@ impl RatioFaker {
         })
     }
 
+    /// Continue from the seed time of earlier sessions.
+    #[must_use]
+    pub const fn with_seed_time(mut self, seed_time: Duration) -> Self {
+        self.stats.total_seed_time = seed_time;
+        self
+    }
+
     /// Start the ratio faking session
     pub async fn start(&mut self) -> Result<()> {
         if let Some(plan) = self.begin_start() {
@@ -848,6 +855,11 @@ impl RatioFaker {
     }
 
     fn apply_derived_updates(stats: &mut FakerStats, now: Instant, inputs: &TickInputs) {
+        // The tick that completes the torrent was still downloading.
+        if inputs.left == 0 {
+            let elapsed_time = now.duration_since(inputs.start_time);
+            stats.total_seed_time += elapsed_time.saturating_sub(stats.elapsed_time);
+        }
         Self::update_derived_stats_with_size(
             stats,
             now,

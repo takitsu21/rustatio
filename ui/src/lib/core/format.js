@@ -39,3 +39,13 @@ export function formatRateCompact(rate) {
   if (rate >= 1000) return `${formatNumber(rate / 1024, 1)}M`;
   return `${formatNumber(rate, 1)}K`;
 }
+
+/**
+ * Long durations in seconds, down to the minute.
+ */
+export function formatHours(seconds) {
+  const minutes = Math.floor((seconds || 0) / 60);
+  const hours = Math.floor(minutes / 60);
+  if (hours >= 24) return `${Math.floor(hours / 24)}d ${hours % 24}h`;
+  return hours ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
+}

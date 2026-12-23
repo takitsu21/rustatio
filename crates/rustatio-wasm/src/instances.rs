@@ -88,8 +88,11 @@ fn register(id: u32, torrent: TorrentInfo, config: FakerConfig) -> Result<(), Js
     if state::has_other_torrent(id, &torrent.info_hash) {
         return Err(JsValue::from_str("Duplicate torrent skipped: already imported"));
     }
-    let instance = state::build_instance(torrent, config, state::InstanceSeed::fresh())
-        .map_err(state::js_error)?;
+    let seed = state::InstanceSeed {
+        seed_time: state::seed_time_of(id, &torrent.info_hash),
+        ..state::InstanceSeed::fresh()
+    };
+    let instance = state::build_instance(torrent, config, seed).map_err(state::js_error)?;
     state::put_instance(id, instance);
     Ok(())
 }

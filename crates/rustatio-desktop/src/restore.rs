@@ -85,6 +85,7 @@ const fn restored_stats(
 ) -> rustatio_core::faker::FakerStats {
     let mut stats = stats;
     stats.state = restored_state(persisted.state);
+    stats.total_seed_time = std::time::Duration::from_secs(persisted.seed_time_secs);
     stats
 }
 
@@ -221,6 +222,7 @@ mod tests {
             config: FakerConfig { upload_rate: 42.0, port: 51413, ..FakerConfig::default() },
             cumulative_uploaded: 1200,
             cumulative_downloaded: 300,
+            seed_time_secs: 7200,
             state,
             created_at: 11,
             updated_at: 12,
@@ -269,6 +271,7 @@ mod tests {
         assert!(matches!(stats.state, FakerState::Paused));
         assert_eq!(stats.uploaded, 1200);
         assert_eq!(stats.downloaded, 300);
+        assert_eq!(stats.total_seed_time.as_secs(), 7200);
     }
 
     #[test]

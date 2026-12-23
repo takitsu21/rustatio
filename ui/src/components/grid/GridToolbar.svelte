@@ -70,6 +70,10 @@
   });
 
   let deleteConfirmVisible = $state(false);
+  let deleteFiles = $state(false);
+  let watchSelected = $derived(
+    $gridInstances.some(i => $selectedIds.has(i.id) && i.source === 'watch_folder')
+  );
   let selectMenuOpen = $state(false);
   let selectMenuEl = $state(null);
   let overflowOpen = $state(false);
@@ -117,6 +121,7 @@
   }
 
   function handleDelete() {
+    deleteFiles = false;
     deleteConfirmVisible = true;
     overflowOpen = false;
   }
@@ -124,7 +129,7 @@
   async function confirmDelete() {
     deleteConfirmVisible = false;
     try {
-      await gridActions.gridDelete();
+      await gridActions.gridDelete(watchSelected && deleteFiles);
     } catch (error) {
       console.error('Grid delete failed:', error);
     }
@@ -615,6 +620,9 @@
   confirmLabel="Delete"
   kind="danger"
   titleId="grid-delete-confirm-title"
+  showRememberChoice={watchSelected}
+  choiceLabel="Also delete .torrent files from the watch folder"
+  bind:rememberChoiceChecked={deleteFiles}
   onCancel={cancelDelete}
   onConfirm={confirmDelete}
 />

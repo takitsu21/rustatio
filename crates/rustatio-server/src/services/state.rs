@@ -12,6 +12,7 @@ use rustatio_core::faker::FakerStats;
 use rustatio_core::grid::InstanceSummary;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::{broadcast, Mutex, RwLock};
 
 const TRACKER_CONCURRENCY: usize = 16;
@@ -65,6 +66,7 @@ struct ExistingInstanceState {
     source: InstanceSource,
     tags: Vec<String>,
     completion_percent: Option<f64>,
+    seed_time: Duration,
 }
 
 fn build_summary(id: &str, instance: &FakerInstance, stats: &FakerStats) -> InstanceSummary {
@@ -826,6 +828,7 @@ impl AppState {
                     source: existing.source,
                     tags: existing.tags.clone(),
                     completion_percent: Some(stats.torrent_completion),
+                    seed_time: stats.total_seed_time,
                 };
             }
         }
@@ -837,6 +840,7 @@ impl AppState {
             source: context.source,
             tags: Vec::new(),
             completion_percent: None,
+            seed_time: Duration::ZERO,
         }
     }
 
@@ -867,7 +871,8 @@ impl AppState {
             Arc::clone(&context.torrent),
             faker_config,
             Some(self.http_client().await),
-        )?;
+        )?
+        .with_seed_time(existing.seed_time);
 
         Ok(FakerInstance {
             faker: Arc::new(rustatio_core::faker::RatioFakerHandle::new(faker)),
@@ -1012,6 +1017,7 @@ mod tests {
             source,
             tags: Vec::new(),
             completion_percent: None,
+            seed_time: Duration::ZERO,
         };
         let instance = state
             .build_instance(context, rustatio_core::faker::FakerConfig::default(), existing)

@@ -1,7 +1,6 @@
 use rustatio_core::faker::FakerConfig;
 use rustatio_core::torrent::{TorrentInfo, TorrentSummary};
 use rustatio_core::validation;
-use rustatio_watch::types::InstanceSource;
 use tauri::{AppHandle, State};
 
 use crate::error::AppError;
@@ -143,14 +142,7 @@ pub async fn load_instance_torrent(
     let response_torrent = torrent.clone();
 
     if let Some(config) = existing_config {
-        let built =
-            state.build_instance(torrent, config, Vec::new(), InstanceSource::Manual).await?;
-        let mut fakers = state.fakers.write().await;
-        let instance = fakers.get_mut(&instance_id).ok_or(AppError::NotFound(instance_id))?;
-        instance.torrent = built.torrent;
-        instance.summary = built.summary;
-        instance.faker = built.faker;
-        instance.source = built.source;
+        state.replace_torrent(instance_id, torrent, config).await?;
     } else {
         let defaults = state.settings.default_config.read().await.clone().unwrap_or_default();
         let config = state.settings.workflows.read().await.apply(defaults);
