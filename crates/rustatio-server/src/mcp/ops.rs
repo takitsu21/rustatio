@@ -5,8 +5,10 @@
 //! report which ids succeeded without dropping the response.
 
 use crate::api::{middleware, ServerState};
-use crate::services::persistence::{CustomPreset, DefaultPreset, WatchSettings};
-use crate::services::{AppState, InstanceInfo, InstanceLifecycle, ServiceError};
+use crate::services::persistence::{CustomPreset, DefaultPreset, InstanceSource, WatchSettings};
+use crate::services::{
+    AppState, InstanceBuildContext, InstanceInfo, InstanceLifecycle, ServiceError,
+};
 use rmcp::model::CallToolResult;
 use rustatio_core::{validate_torrent_path, FakerConfig, FakerStats, TorrentSummary};
 use serde_json::{json, Value};
@@ -537,14 +539,8 @@ async fn add_torrent_result(
     }
 
     let id = app.next_instance_id();
-    app.create_instance(&id, torrent.to_info(), config).await?;
-
-    let mut tags_error = None;
-    if !tags.is_empty() {
-        if let Err(error) = app.update_instance_tags(&id, tags.clone()).await {
-            tags_error = Some(error.to_string());
-        }
-    }
+    let context = InstanceBuildContext::new(&id, torrent.to_info(), config, InstanceSource::Manual);
+    app.create_instance_with_tags(context, tags.clone(), false).await?;
 
     let mut started = false;
     let mut start_error = None;
@@ -566,7 +562,8 @@ async fn add_torrent_result(
         "id": id,
         "instance": summary,
         "tags": tags,
-        "tags_error": tags_error,
+        // Tags are saved with the instance; kept so the result shape does not change.
+        "tags_error": null,
         "started": started,
         "start_error": start_error,
     }))

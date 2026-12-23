@@ -5,19 +5,15 @@ use axum::{
     routing::{get, post, put},
     Json, Router,
 };
-use rustatio_core::{
-    FakerConfig, GridImportSettings, InstanceSummary, PresetSettings, TorrentSummary,
-};
+use rustatio_core::{FakerConfig, GridImportSettings, InstanceSummary, PresetSettings};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use tokio::task::JoinSet;
 
 use crate::api::{
     common::{read_torrent_field, ApiError, ApiSuccess, TorrentFieldError},
     ServerState,
 };
-use crate::services::persistence::InstanceSource;
-use crate::services::{AppState, InstanceBuildContext, InstanceLifecycle, ServiceError};
+use crate::services::{AppState, GridImport, InstanceLifecycle, ServiceError};
 
 #[derive(Deserialize)]
 pub struct GridIdsRequest {
@@ -55,20 +51,6 @@ pub struct GridBulkUpdateConfigEntry {
 }
 
 #[derive(Serialize)]
-pub struct GridImportResponse {
-    pub imported: Vec<GridImportedInstance>,
-    pub duplicates: Vec<String>,
-    pub errors: Vec<String>,
-}
-
-#[derive(Serialize)]
-pub struct GridImportedInstance {
-    pub id: String,
-    pub name: String,
-    pub info_hash: String,
-}
-
-#[derive(Serialize)]
 pub struct GridActionResponse {
     pub succeeded: Vec<String>,
     pub failed: Vec<GridActionError>,
@@ -93,109 +75,9 @@ fn is_torrent_upload_field(name: Option<&str>, file_name: Option<&str>) -> bool 
     matches!(name, Some("files" | "file")) || file_name.is_some()
 }
 
-const fn has_grid_import_items(
-    torrents: &[(String, TorrentSummary)],
-    duplicates: &[String],
-    errors: &[String],
-) -> bool {
-    !torrents.is_empty() || !duplicates.is_empty() || !errors.is_empty()
-}
-
-async fn collect_grid_torrent(
-    state: &ServerState,
-    filename: &str,
-    summary: TorrentSummary,
-    seen_hashes: &mut HashSet<[u8; 20]>,
-    duplicates: &mut Vec<String>,
-) -> Option<(String, TorrentSummary)> {
-    if !seen_hashes.insert(summary.info_hash) {
-        duplicates.push(format!("{filename}: duplicate in import batch"));
-        return None;
-    }
-    if state.app.find_instance_by_info_hash(&summary.info_hash).await.is_some() {
-        duplicates.push(format!("{filename}: already imported"));
-        return None;
-    }
-    let id = state.app.next_instance_id();
-    Some((id, summary))
-}
-
-async fn import_grid_torrents(
-    state: &ServerState,
-    config: &GridImportSettings,
-    torrents: &[(String, TorrentSummary)],
-    duplicates: &mut Vec<String>,
-    errors: &mut Vec<String>,
-) -> Vec<GridImportedInstance> {
-    let mut imported = Vec::new();
-    for (id, summary) in torrents {
-        let faker_config = config.faker_config(&*state.app.workflows.read().await);
-        let context = InstanceBuildContext::new(
-            id,
-            summary.to_info(),
-            faker_config.clone(),
-            InstanceSource::Manual,
-        );
-        let result = state
-            .app
-            .create_instance_with_tags(context, config.tags.clone(), config.auto_start)
-            .await;
-        match result {
-            Ok(()) => imported.push(GridImportedInstance {
-                id: id.clone(),
-                name: summary.name.clone(),
-                info_hash: hex::encode(summary.info_hash),
-            }),
-            Err(e @ ServiceError::Duplicate { .. }) => {
-                duplicates.push(format!("{}: {}", summary.name, e));
-            }
-            Err(e) => errors.push(format!("{}: {}", summary.name, e)),
-        }
-    }
-    imported
-}
-
-async fn auto_start_grid_imports(
-    state: &ServerState,
-    config: &GridImportSettings,
-    imported: &[GridImportedInstance],
-    errors: &mut Vec<String>,
-) {
-    if !config.auto_start {
-        return;
-    }
-    let stagger = config.stagger_start_secs.filter(|secs| *secs > 0);
-    for (idx, inst) in imported.iter().enumerate() {
-        if idx > 0 {
-            if let Some(seconds) = stagger {
-                tokio::time::sleep(tokio::time::Duration::from_secs(seconds)).await;
-            }
-        }
-        if let Err(e) = state.app.start_instance(&inst.id).await {
-            errors.push(format!("{}: failed to start: {}", inst.name, e));
-        }
-    }
-}
-
-async fn run_grid_import(
-    state: &ServerState,
-    config: &GridImportSettings,
-    torrents: &[(String, TorrentSummary)],
-    mut duplicates: Vec<String>,
-    mut errors: Vec<String>,
-) -> GridImportResponse {
-    let imported =
-        import_grid_torrents(state, config, torrents, &mut duplicates, &mut errors).await;
-    auto_start_grid_imports(state, config, &imported, &mut errors).await;
-    GridImportResponse { imported, duplicates, errors }
-}
-
 pub async fn grid_import(State(state): State<ServerState>, mut multipart: Multipart) -> Response {
-    let mut torrents: Vec<(String, TorrentSummary)> = Vec::new();
     let mut config = GridImportSettings::default();
-    let mut duplicates: Vec<String> = Vec::new();
-    let mut errors: Vec<String> = Vec::new();
-    let mut seen_hashes = HashSet::new();
+    let mut import = GridImport::default();
 
     loop {
         match multipart.next_field().await {
@@ -220,24 +102,12 @@ pub async fn grid_import(State(state): State<ServerState>, mut multipart: Multip
                 name if is_torrent_upload_field(name, field.file_name()) => {
                     let filename = field.file_name().unwrap_or("unknown").to_string();
                     match read_torrent_field(field).await {
-                        Ok(summary) => {
-                            if let Some(item) = collect_grid_torrent(
-                                &state,
-                                &filename,
-                                summary,
-                                &mut seen_hashes,
-                                &mut duplicates,
-                            )
-                            .await
-                            {
-                                torrents.push(item);
-                            }
-                        }
+                        Ok(summary) => import.add(&state.app, &filename, summary).await,
                         Err(TorrentFieldError::Read(e)) => {
-                            errors.push(format!("{filename}: failed to read: {e}"));
+                            import.add_error(format!("{filename}: failed to read: {e}"));
                         }
                         Err(TorrentFieldError::Parse(e)) => {
-                            errors.push(format!("{filename}: {e}"));
+                            import.add_error(format!("{filename}: {e}"));
                         }
                     }
                 }
@@ -245,18 +115,17 @@ pub async fn grid_import(State(state): State<ServerState>, mut multipart: Multip
             },
             Ok(None) => break,
             Err(e) => {
-                errors.push(format!("Multipart parse error: {e}"));
+                import.add_error(format!("Multipart parse error: {e}"));
                 break;
             }
         }
     }
 
-    if !has_grid_import_items(&torrents, &duplicates, &errors) {
+    if import.is_empty() {
         return ApiError::response(StatusCode::BAD_REQUEST, "No torrent files provided");
     }
 
-    let response = run_grid_import(&state, &config, &torrents, duplicates, errors).await;
-    ApiSuccess::response(response)
+    ApiSuccess::response(import.run(&state.app, &config).await)
 }
 
 pub async fn grid_import_folder(
@@ -264,64 +133,20 @@ pub async fn grid_import_folder(
     Json(request): Json<GridImportFolderRequest>,
 ) -> Response {
     let path = std::path::Path::new(&request.path);
-    if !path.exists() || !path.is_dir() {
+    if !path.is_dir() {
         return ApiError::response(
             StatusCode::BAD_REQUEST,
             format!("Directory not found: {}", request.path),
         );
     }
 
-    let mut torrents: Vec<(String, TorrentSummary)> = Vec::new();
-    let mut duplicates: Vec<String> = Vec::new();
-    let mut errors: Vec<String> = Vec::new();
-    let mut seen_hashes = HashSet::new();
-
-    let entries = match std::fs::read_dir(path) {
-        Ok(e) => e,
-        Err(e) => {
-            return ApiError::response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Failed to read directory: {e}"),
-            );
-        }
-    };
-
-    for entry in entries.flatten() {
-        let file_path = entry.path();
-        if file_path.extension().and_then(|e| e.to_str()) != Some("torrent") {
-            continue;
-        }
-
-        let filename = file_path.file_name().unwrap_or_default().to_string_lossy().to_string();
-
-        match std::fs::read(&file_path) {
-            Ok(bytes) => match TorrentSummary::from_bytes(&bytes) {
-                Ok(summary) => {
-                    if let Some(item) = collect_grid_torrent(
-                        &state,
-                        &filename,
-                        summary,
-                        &mut seen_hashes,
-                        &mut duplicates,
-                    )
-                    .await
-                    {
-                        torrents.push(item);
-                    }
-                }
-                Err(e) => {
-                    errors.push(format!("{filename}: {e}"));
-                }
-            },
-            Err(e) => {
-                errors.push(format!("{filename}: failed to read: {e}"));
-            }
-        }
+    match GridImport::from_folder(&state.app, path).await {
+        Ok(import) => ApiSuccess::response(import.run(&state.app, &request.config).await),
+        Err(e) => ApiError::response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Failed to read directory: {e}"),
+        ),
     }
-
-    let config = request.config;
-    let response = run_grid_import(&state, &config, &torrents, duplicates, errors).await;
-    ApiSuccess::response(response)
 }
 
 pub async fn grid_start(
@@ -525,8 +350,7 @@ pub fn router() -> Router<ServerState> {
 
 #[cfg(test)]
 mod tests {
-    use super::{has_grid_import_items, is_torrent_upload_field};
-    use rustatio_core::TorrentSummary;
+    use super::is_torrent_upload_field;
 
     #[test]
     fn torrent_upload_field_accepts_known_names() {
@@ -545,23 +369,5 @@ mod tests {
         assert!(!is_torrent_upload_field(Some("config"), None));
         assert!(!is_torrent_upload_field(Some("unknown"), None));
         assert!(!is_torrent_upload_field(None, None));
-    }
-
-    #[test]
-    fn grid_import_items_treat_duplicates_as_valid_result() {
-        let torrents: Vec<(String, TorrentSummary)> = Vec::new();
-        let duplicates = vec!["sample.torrent: already imported".to_string()];
-        let errors: Vec<String> = Vec::new();
-
-        assert!(has_grid_import_items(&torrents, &duplicates, &errors));
-    }
-
-    #[test]
-    fn grid_import_items_require_torrents_duplicates_or_errors() {
-        let torrents: Vec<(String, TorrentSummary)> = Vec::new();
-        let duplicates: Vec<String> = Vec::new();
-        let errors: Vec<String> = Vec::new();
-
-        assert!(!has_grid_import_items(&torrents, &duplicates, &errors));
     }
 }
