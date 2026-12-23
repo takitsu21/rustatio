@@ -3,6 +3,7 @@ use crate::torrent::ClientConfig;
 use crate::{log_debug, log_error, log_info, log_trace, log_warn, proxy};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
+use serde_bencode::value::Value;
 use std::fmt::Write;
 use thiserror::Error;
 
@@ -29,8 +30,6 @@ impl From<reqwest::Error> for TrackerError {
 pub type Result<T> = std::result::Result<T, TrackerError>;
 
 pub type HttpResult = std::result::Result<HttpResponse, String>;
-
-type BencodeDict = std::collections::HashMap<Vec<u8>, serde_bencode::value::Value>;
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
@@ -234,7 +233,7 @@ impl<C: HttpClient> TrackerClient<C> {
         subject: &str,
         invalid_prefix: &str,
         hint: &str,
-    ) -> Result<BencodeDict> {
+    ) -> Result<bencode::Dict> {
         let Ok(value) = bencode::parse(data) else {
             let preview = self.format_response_preview(data);
             log_error!(
@@ -245,7 +244,7 @@ impl<C: HttpClient> TrackerClient<C> {
                 "Tracker returned {invalid_prefix} (not bencode). {preview}{hint}"
             )));
         };
-        let serde_bencode::value::Value::Dict(dict) = value else {
+        let Value::Dict(dict) = value else {
             log_error!("Invalid response: not a dictionary");
             return Err(TrackerError::InvalidResponse("Response is not a dictionary".into()));
         };
@@ -327,21 +326,14 @@ impl<C: HttpClient> TrackerClient<C> {
         )?;
 
         // Check for failure
-        if let Some(serde_bencode::value::Value::Bytes(bytes)) =
-            dict.get(b"failure reason".as_ref())
-        {
+        if let Some(Value::Bytes(bytes)) = dict.get(b"failure reason".as_ref()) {
             let reason = String::from_utf8_lossy(bytes).to_string();
             log_error!("Tracker returned failure: {}", reason);
             return Err(TrackerError::TrackerFailure(reason));
         }
 
         // Check for warning
-        let warning = dict.get(b"warning message".as_ref()).and_then(|value| match value {
-            serde_bencode::value::Value::Bytes(bytes) => {
-                Some(String::from_utf8_lossy(bytes).to_string())
-            }
-            _ => None,
-        });
+        let warning = dict.get(b"warning message".as_ref()).and_then(bencode::as_text);
         if let Some(warning) = warning.as_deref() {
             log_warn!("Tracker warning: {}", warning);
         }
@@ -359,14 +351,8 @@ impl<C: HttpClient> TrackerClient<C> {
         );
 
         // Extract optional fields
-        let min_interval = dict.get(b"min interval".as_ref()).and_then(|v| match v {
-            serde_bencode::value::Value::Int(i) => Some(*i),
-            _ => None,
-        });
-        let tracker_id = dict.get(b"tracker id".as_ref()).and_then(|v| match v {
-            serde_bencode::value::Value::Bytes(b) => Some(String::from_utf8_lossy(b).to_string()),
-            _ => None,
-        });
+        let min_interval = dict.get(b"min interval".as_ref()).and_then(bencode::as_int);
+        let tracker_id = dict.get(b"tracker id".as_ref()).and_then(bencode::as_text);
 
         Ok(AnnounceResponse { interval, min_interval, tracker_id, complete, incomplete, warning })
     }
@@ -376,34 +362,19 @@ impl<C: HttpClient> TrackerClient<C> {
         let dict = self.parse_response_dict(data, "scrape", "invalid scrape response", "")?;
 
         // Get the files dictionary
-        let files = dict
-            .get(b"files".as_ref())
-            .and_then(|v| match v {
-                serde_bencode::value::Value::Dict(d) => Some(d),
-                _ => None,
-            })
-            .ok_or_else(|| {
-                TrackerError::InvalidResponse("Missing 'files' in scrape response".into())
-            })?;
+        let files = dict.get(b"files".as_ref()).and_then(bencode::as_dict).ok_or_else(|| {
+            TrackerError::InvalidResponse("Missing 'files' in scrape response".into())
+        })?;
 
         // Find our torrent's stats (the key is the raw info_hash bytes)
-        let stats = files
-            .get(info_hash.as_ref())
-            .and_then(|v| match v {
-                serde_bencode::value::Value::Dict(d) => Some(d),
-                _ => None,
-            })
-            .ok_or_else(|| {
-                TrackerError::InvalidResponse("Torrent not found in scrape response".into())
-            })?;
+        let stats = files.get(info_hash.as_ref()).and_then(bencode::as_dict).ok_or_else(|| {
+            TrackerError::InvalidResponse("Torrent not found in scrape response".into())
+        })?;
 
         let complete = bencode::get_int(stats, "complete")?;
         let incomplete = bencode::get_int(stats, "incomplete")?;
         let downloaded = bencode::get_int(stats, "downloaded")?;
-        let name = stats.get(b"name".as_ref()).and_then(|v| match v {
-            serde_bencode::value::Value::Bytes(b) => Some(String::from_utf8_lossy(b).to_string()),
-            _ => None,
-        });
+        let name = stats.get(b"name".as_ref()).and_then(bencode::as_text);
 
         Ok(ScrapeResponse { complete, incomplete, downloaded, name })
     }
@@ -499,7 +470,6 @@ impl TrackerClient<ReqwestHttpClient> {
 mod tests {
     use super::*;
     use crate::torrent::ClientType;
-    use serde_bencode::value::Value;
     use std::collections::HashMap;
 
     fn client() -> Result<TrackerClient<ReqwestHttpClient>> {
