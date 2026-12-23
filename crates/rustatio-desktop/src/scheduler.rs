@@ -1,4 +1,5 @@
-use crate::state::{build_summary, AppState};
+use crate::instance::build_summary;
+use crate::state::AppState;
 use rustatio_core::faker::{
     apply_runtime_stats, should_delete_instance, stats_dirty, FakerState, FakerStats,
     RatioFakerHandle,
@@ -315,7 +316,7 @@ async fn publish(state: &AppState, app: &AppHandle, dirty: bool, updated: &[u32]
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::FakerInstance;
+    use crate::instance::FakerInstance;
     use rustatio_core::faker::{FakerConfig, PostStopAction, RatioFaker, TRACKER_UNAVAILABLE};
     use rustatio_core::torrent::TorrentInfo;
     use rustatio_watch::types::InstanceSource;
@@ -401,7 +402,7 @@ mod tests {
 
         let watch = crate::watch::build_watch_service(
             state.clone(),
-            Arc::clone(&state.default_config),
+            Arc::clone(&state.settings.default_config),
             Some(crate::persistence::WatchSettings {
                 watch_dir: Some(temp.path().to_string_lossy().to_string()),
                 ..crate::persistence::WatchSettings::default()

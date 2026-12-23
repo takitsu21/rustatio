@@ -5,8 +5,9 @@ use rustatio_watch::types::InstanceSource;
 use std::sync::Arc;
 use tauri::{AppHandle, State};
 
+use crate::instance::FakerInstance;
 use crate::logging::log_and_emit;
-use crate::state::{AppState, FakerInstance};
+use crate::state::AppState;
 
 fn validate_config(config: &FakerConfig) -> Result<(), String> {
     validation::validate_rate(config.upload_rate, "upload_rate").map_err(|e| e.to_string())?;

@@ -100,7 +100,7 @@ impl WatchEngine for DesktopWatchEngine {
 
     async fn default_config(&self) -> Option<FakerConfig> {
         let config = self.default_config.read().await.clone();
-        self.state.workflows.read().await.defaults(config)
+        self.state.settings.workflows.read().await.defaults(config)
     }
 
     fn next_instance_id(&self) -> String {

@@ -5,9 +5,10 @@ use std::sync::Arc;
 use tauri::Emitter;
 use tokio::sync::RwLock;
 
+use crate::instance::FakerInstance;
 use crate::logging::log_and_emit;
 use crate::persistence;
-use crate::state::{AppState, FakerInstance};
+use crate::state::AppState;
 
 #[derive(Clone)]
 pub struct DesktopPeerLookup {

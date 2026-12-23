@@ -41,7 +41,7 @@ pub fn plugin() -> TauriPlugin<Wry> {
 }
 
 pub async fn autostart(app: AppHandle<Wry>) {
-    let enabled = { app.state::<AppState>().mcp_settings.read().await.enabled };
+    let enabled = { app.state::<AppState>().settings.mcp.read().await.enabled };
     if !enabled {
         return;
     }
