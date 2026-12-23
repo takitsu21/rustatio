@@ -964,8 +964,12 @@ impl RatioFaker {
     }
 
     fn note_announce_failure(&mut self, error: &FakerError) {
-        self.apply_tracker_error(error);
-        if !matches!(self.stats.state, FakerState::Stopped) {
+        // Keep a pause or stop requested while the announce was in flight: a tracker
+        // error schedules a retry, which would start the torrent again.
+        if matches!(self.stats.state, FakerState::Starting | FakerState::Running) {
+            self.apply_tracker_error(error);
+        }
+        if !matches!(self.stats.state, FakerState::Stopping | FakerState::Stopped) {
             self.stats.next_announce = Some(Instant::now() + Duration::from_secs(30));
         }
     }
@@ -3244,6 +3248,27 @@ mod tests {
         faker.pause()?;
         faker.apply_start_result(Ok(announce_response(1800)));
         assert_eq!(faker.stats.state, FakerState::Paused);
+        Ok(())
+    }
+
+    #[test]
+    fn failed_announce_keeps_a_pause_or_stop_requested_meanwhile() -> Result<()> {
+        let failure = || {
+            Err(FakerError::TrackerError(TrackerError::HttpError("connection refused".to_string())))
+        };
+
+        for state in [FakerState::Paused, FakerState::Stopping, FakerState::Stopped] {
+            let mut faker = RatioFaker::new(torrent([32u8; 20]), FakerConfig::default(), None)?;
+            faker.stats.state = state;
+            faker.apply_start_result(failure());
+            faker.apply_periodic_announce_result(failure());
+
+            assert_eq!(faker.stats.state, state);
+            assert!(faker.stats.tracker_error.is_none(), "{state:?}");
+            assert!(faker.stats.tracker_retry_at_ms.is_none(), "{state:?}");
+            // A paused torrent announces again once resumed.
+            assert_eq!(faker.stats.next_announce.is_some(), state == FakerState::Paused);
+        }
         Ok(())
     }
 
