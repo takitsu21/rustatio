@@ -5,6 +5,7 @@ use tokio::task::JoinSet;
 
 use crate::logging::{format_instance_message, log_and_emit};
 use crate::state::{now_secs, AppState, FakerInstance};
+use rustatio_core::faker::RatioFakerHandle;
 use rustatio_watch::types::InstanceSource;
 
 #[derive(Clone, Serialize)]
@@ -55,7 +56,7 @@ impl GridFakerAction {
         }
     }
 
-    async fn apply(self, faker: &rustatio_core::faker::RatioFakerHandle) -> Result<(), String> {
+    async fn apply(self, faker: &RatioFakerHandle) -> Result<(), String> {
         let result = match self {
             Self::Pause => faker.pause().await,
             Self::Resume => faker.resume().await,
@@ -91,14 +92,64 @@ async fn run_faker_action(
         }
     }
 
+    state.refresh_peer_listener_port().await;
     GridActionResponse { succeeded, failed }
+}
+
+type FakerRef = (u32, Arc<RatioFakerHandle>);
+
+/// Start several instances at once, then listen on their peer port.
+async fn start_fakers(state: &AppState, fakers: Vec<FakerRef>) -> Vec<(u32, Result<(), String>)> {
+    let mut tasks = JoinSet::new();
+    for (id, faker) in fakers {
+        tasks.spawn(async move { (id, faker.start().await.map_err(|e| e.to_string())) });
+    }
+
+    let mut results = Vec::new();
+    while let Some(result) = tasks.join_next().await {
+        match result {
+            Ok(result) => results.push(result),
+            Err(e) => log::error!("Grid start join error: {e}"),
+        }
+    }
+    state.refresh_peer_listener_port().await;
+    results
+}
+
+/// Stop several instances at once, keep their totals, then release their peer port.
+async fn stop_fakers(state: &AppState, fakers: Vec<FakerRef>) -> Vec<(u32, Result<(), String>)> {
+    let mut tasks = JoinSet::new();
+    for (id, faker) in fakers {
+        tasks.spawn(async move {
+            let stats = faker.stats_snapshot();
+            (id, faker.stop().await.map(|()| stats).map_err(|e| e.to_string()))
+        });
+    }
+
+    let mut results = Vec::new();
+    while let Some(result) = tasks.join_next().await {
+        match result {
+            Ok((id, Ok(stats))) => {
+                if let Some(instance) = state.fakers.write().await.get_mut(&id) {
+                    instance.cumulative_uploaded = stats.uploaded;
+                    instance.cumulative_downloaded = stats.downloaded;
+                }
+                results.push((id, Ok(())));
+            }
+            Ok((id, Err(e))) => results.push((id, Err(e))),
+            Err(e) => log::error!("Grid stop join error: {e}"),
+        }
+    }
+    state.refresh_peer_listener_port().await;
+    results
 }
 
 async fn apply_instance_config(
     state: &AppState,
     id: u32,
-    config: rustatio_core::faker::FakerConfig,
+    mut config: rustatio_core::faker::FakerConfig,
 ) -> Result<(), String> {
+    state.resolve_client_version(&mut config).await;
     let (faker, cumulative_uploaded, cumulative_downloaded) = {
         let fakers = state.fakers.read().await;
         let Some(instance) = fakers.get(&id) else {
@@ -221,7 +272,8 @@ async fn import_torrent_files(
             continue;
         }
 
-        let faker_config = config.faker_config(&*state.workflows.read().await);
+        let mut faker_config = config.faker_config(&*state.workflows.read().await);
+        state.resolve_client_version(&mut faker_config).await;
         let torrent_arc = Arc::new(torrent.without_files());
         let summary_arc = Arc::new(torrent_arc.summary());
 
@@ -266,7 +318,7 @@ async fn import_torrent_files(
         fakers_lock.insert(
             instance_id,
             FakerInstance {
-                faker: Arc::new(rustatio_core::faker::RatioFakerHandle::new(faker)),
+                faker: Arc::new(RatioFakerHandle::new(faker)),
                 torrent,
                 summary,
                 config: faker_config,
@@ -311,13 +363,13 @@ async fn import_torrent_files(
     );
 
     if !auto_start_ids.is_empty() {
-        let state_fakers = Arc::clone(&state.fakers);
+        let state = state.clone();
         let app_handle = app.clone();
         let stagger = config.stagger_start_secs.filter(|seconds| *seconds > 0);
 
         tauri::async_runtime::spawn(async move {
             let faker_arcs: Vec<_> = {
-                let fakers = state_fakers.read().await;
+                let fakers = state.fakers.read().await;
                 auto_start_ids
                     .iter()
                     .filter_map(|id| fakers.get(id).map(|i| (*id, Arc::clone(&i.faker))))
@@ -332,23 +384,14 @@ async fn import_torrent_files(
                     match faker.start().await {
                         Ok(()) => log_and_emit!(&app_handle, id, info, "Auto-started"),
                         Err(e) => log_and_emit!(&app_handle, id, error, "Auto-start failed: {}", e),
-                    };
+                    }
+                    state.refresh_peer_listener_port().await;
                 }
             } else {
-                let mut join_set = JoinSet::new();
-                for (id, faker) in faker_arcs {
-                    join_set.spawn(async move {
-                        let result = faker.start().await;
-                        (id, result.map_err(|e| e.to_string()))
-                    });
-                }
-                while let Some(result) = join_set.join_next().await {
+                for (id, result) in start_fakers(&state, faker_arcs).await {
                     match result {
-                        Ok((id, Ok(()))) => log_and_emit!(&app_handle, id, info, "Auto-started"),
-                        Ok((id, Err(e))) => {
-                            log_and_emit!(&app_handle, id, error, "Auto-start failed: {}", e);
-                        }
-                        Err(e) => log::error!("Auto-start join error: {e}"),
+                        Ok(()) => log_and_emit!(&app_handle, id, info, "Auto-started"),
+                        Err(e) => log_and_emit!(&app_handle, id, error, "Auto-start failed: {}", e),
                     }
                 }
             }
@@ -458,28 +501,18 @@ pub async fn grid_start(
         }
     }
 
-    // Spawn HTTP announces in background — return immediately
-    let app_handle = app.clone();
+    // Announce in the background and return immediately
+    let state = state.inner().clone();
     tauri::async_runtime::spawn(async move {
-        let mut join_set = JoinSet::new();
-        for (id, faker) in to_start {
-            join_set.spawn(async move {
-                let result = faker.start().await;
-                (id, result.map_err(|e| e.to_string()))
-            });
-        }
-
-        while let Some(result) = join_set.join_next().await {
+        for (id, result) in start_fakers(&state, to_start).await {
             match result {
-                Ok((id, Ok(()))) => log::info!(
-                    "{}",
-                    format_instance_message(&app_handle, id, "Started via grid action")
-                ),
-                Ok((id, Err(e))) => {
-                    let msg = format!("Grid start failed: {e}");
-                    log::error!("{}", format_instance_message(&app_handle, id, &msg));
+                Ok(()) => {
+                    log::info!("{}", format_instance_message(&app, id, "Started via grid action"));
                 }
-                Err(e) => log::error!("Grid start join error: {e}"),
+                Err(e) => {
+                    let msg = format!("Grid start failed: {e}");
+                    log::error!("{}", format_instance_message(&app, id, &msg));
+                }
             }
         }
     });
@@ -510,43 +543,17 @@ pub async fn grid_stop(
         }
     }
 
-    // Spawn HTTP stop announces + cumulative stats update in background
-    let fakers_arc = Arc::clone(&state.fakers);
-    let app_handle = app.clone();
+    // Announce in the background and return immediately
+    let state = state.inner().clone();
     tauri::async_runtime::spawn(async move {
-        let mut join_set = JoinSet::new();
-        for (id, faker) in to_stop {
-            join_set.spawn(async move {
-                let final_stats = faker.stats_snapshot();
-                let stop_result = faker.stop().await;
-                (id, final_stats, stop_result.map_err(|e| e.to_string()))
-            });
-        }
-
-        let mut stats_updates: Vec<(u32, rustatio_core::faker::FakerStats)> = Vec::new();
-        while let Some(result) = join_set.join_next().await {
+        for (id, result) in stop_fakers(&state, to_stop).await {
             match result {
-                Ok((id, stats, Ok(()))) => {
-                    log::info!(
-                        "{}",
-                        format_instance_message(&app_handle, id, "Stopped via grid action")
-                    );
-                    stats_updates.push((id, stats));
+                Ok(()) => {
+                    log::info!("{}", format_instance_message(&app, id, "Stopped via grid action"));
                 }
-                Ok((id, _, Err(e))) => {
+                Err(e) => {
                     let msg = format!("Grid stop failed: {e}");
-                    log::error!("{}", format_instance_message(&app_handle, id, &msg));
-                }
-                Err(e) => log::error!("Grid stop join error: {e}"),
-            }
-        }
-
-        if !stats_updates.is_empty() {
-            let mut fakers = fakers_arc.write().await;
-            for (id, stats) in stats_updates {
-                if let Some(instance) = fakers.get_mut(&id) {
-                    instance.cumulative_uploaded = stats.uploaded;
-                    instance.cumulative_downloaded = stats.downloaded;
+                    log::error!("{}", format_instance_message(&app, id, &msg));
                 }
             }
         }
@@ -677,8 +684,11 @@ pub async fn list_summaries(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustatio_core::faker::{FakerConfig, RatioFaker, RatioFakerHandle};
+    use rustatio_core::faker::{FakerConfig, FakerState, RatioFaker};
+    use rustatio_core::peer_listener::{PeerListenerService, PeerListenerStatus};
     use rustatio_core::torrent::TorrentInfo;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
 
     fn app_state() -> AppState {
         crate::state::test_app_state()
@@ -762,5 +772,82 @@ mod tests {
         let error = not_found(12);
         assert_eq!(error.id, 12);
         assert_eq!(error.error, "Instance 12 not found");
+    }
+
+    async fn wait_for_port(
+        status: &mut tokio::sync::watch::Receiver<PeerListenerStatus>,
+        port: Option<u16>,
+    ) -> bool {
+        let wait = status.wait_for(|status| status.bound_port == port);
+        tokio::time::timeout(std::time::Duration::from_secs(5), wait).await.is_ok_and(|r| r.is_ok())
+    }
+
+    #[tokio::test]
+    async fn grid_start_and_stop_update_the_peer_port() -> Result<(), Box<dyn std::error::Error>> {
+        let tracker = TcpListener::bind("127.0.0.1:0").await?;
+        let announce = format!("http://{}/announce", tracker.local_addr()?);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = tracker.accept().await {
+                let mut request = [0u8; 2048];
+                let _ = stream.read(&mut request).await;
+                let body = "d8:completei5e10:incompletei3e8:intervali1800ee";
+                let head = "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length:";
+                let _ = stream
+                    .write_all(format!("{head} {}\r\n\r\n{body}", body.len()).as_bytes())
+                    .await;
+            }
+        });
+        let port = TcpListener::bind("0.0.0.0:0").await?.local_addr()?.port();
+
+        let state = app_state();
+        *state.http_client.write().await =
+            rustatio_core::reqwest::Client::builder().no_proxy().build()?;
+        let info = TorrentInfo { announce, ..torrent() };
+        let config = FakerConfig { port, ..FakerConfig::default() };
+        let (torrent, summary, faker) = state.build_instance_parts(info, config.clone()).await?;
+        state.fakers.write().await.insert(
+            5,
+            FakerInstance {
+                faker: Arc::clone(&faker),
+                torrent,
+                summary,
+                config,
+                cumulative_uploaded: 0,
+                cumulative_downloaded: 0,
+                tags: vec![],
+                created_at: 1,
+                source: InstanceSource::Manual,
+            },
+        );
+
+        let mut listener = PeerListenerService::new();
+        let mut status = listener.subscribe();
+        listener.start(Arc::new(crate::restore::DesktopPeerLookup {
+            fakers: Arc::clone(&state.fakers),
+        }));
+        let listener = Arc::new(tokio::sync::Mutex::new(listener));
+        state.attach_peer_listener(Arc::clone(&listener)).await;
+
+        assert_eq!(start_fakers(&state, vec![(5, Arc::clone(&faker))]).await, [(5, Ok(()))]);
+        assert_eq!(faker.stats_snapshot().state, FakerState::Running);
+        assert!(wait_for_port(&mut status, Some(port)).await, "should listen after a grid start");
+
+        assert_eq!(stop_fakers(&state, vec![(5, faker)]).await, [(5, Ok(()))]);
+        assert!(wait_for_port(&mut status, None).await, "should stop listening after a grid stop");
+        listener.lock().await.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn grid_config_fills_in_the_default_client_version() {
+        let state = app_state();
+        insert_instance(&state, 5, FakerConfig::default()).await;
+        let expected = state.catalog.default_version(FakerConfig::default().client_type).await;
+        assert!(expected.is_some());
+
+        assert!(apply_instance_config(&state, 5, FakerConfig::default()).await.is_ok());
+        let version =
+            state.fakers.read().await.get(&5).and_then(|i| i.config.client_version.clone());
+        assert_eq!(version, expected);
     }
 }
