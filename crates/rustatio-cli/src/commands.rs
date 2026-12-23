@@ -1,7 +1,7 @@
 use crate::cli::{self, Cli, Commands};
 use crate::json::{self, format_bytes, ClientsOutput, TorrentInfoOutput};
 use crate::runner::{self, RunnerConfig};
-use crate::session::Session;
+use crate::session::{RunOptions, Session};
 use crate::tui;
 use anyhow::Result;
 
@@ -78,47 +78,34 @@ pub async fn run(cli: Cli) -> Result<()> {
                 },
             );
 
-            // Apply config defaults where CLI args use defaults
-            let effective_upload_rate = if upload_rate == 50.0 {
-                app_config.faker.default_upload_rate
-            } else {
-                upload_rate
-            };
-
-            let effective_download_rate = if download_rate == 100.0 {
-                app_config.faker.default_download_rate
-            } else {
-                download_rate
-            };
-
-            let effective_port = if port == 6881 { app_config.client.default_port } else { port };
-
             let config = RunnerConfig {
                 torrent_path: torrent,
                 client,
                 client_version: client_version
                     .or_else(|| app_config.client.default_version.clone()),
-                upload_rate: effective_upload_rate,
-                download_rate: effective_download_rate,
-                port: effective_port,
+                upload_rate: upload_rate.unwrap_or(app_config.faker.default_upload_rate),
+                download_rate: download_rate.unwrap_or(app_config.faker.default_download_rate),
+                port: port.unwrap_or(app_config.client.default_port),
                 completion,
                 initial_uploaded: effective_uploaded,
                 initial_downloaded: effective_downloaded,
                 stop_ratio,
                 stop_uploaded,
-                stop_downloaded,
-                stop_time,
-                idle_when_no_leechers,
-                idle_when_no_seeders,
-                no_randomize,
-                random_range,
-                randomize_ratio,
-                random_ratio_range,
-                progressive,
-                target_upload,
-                target_download,
-                progressive_duration,
-                post_stop_action,
+                options: RunOptions {
+                    stop_downloaded,
+                    stop_time,
+                    idle_when_no_leechers,
+                    idle_when_no_seeders,
+                    post_stop_action,
+                    no_randomize,
+                    random_range,
+                    randomize_ratio,
+                    random_ratio_range,
+                    progressive,
+                    target_upload,
+                    target_download,
+                    progressive_duration,
+                },
                 stats_interval: interval,
                 save_session: save_session && !no_save_session,
                 info_hash: info_hash.clone(),
@@ -210,7 +197,7 @@ pub async fn run(cli: Cli) -> Result<()> {
                 info_hash: session.info_hash.clone(),
                 torrent_name: session.torrent_name.clone(),
                 torrent_size: session.torrent_size,
-                ..RunnerConfig::default()
+                options: session.options,
             };
 
             launch(config, torrent_info, json).await?;

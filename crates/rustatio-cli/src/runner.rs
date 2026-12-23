@@ -1,6 +1,6 @@
 use crate::cli::ClientArg;
 use crate::json;
-use crate::session::{Session, SessionInit};
+use crate::session::{RunOptions, Session, SessionInit};
 use anyhow::{Context, Result};
 use chrono::Utc;
 use std::io::{BufRead, BufReader};
@@ -23,19 +23,7 @@ pub struct RunnerConfig {
     pub initial_downloaded: u64,
     pub stop_ratio: Option<f64>,
     pub stop_uploaded: Option<f64>,
-    pub stop_downloaded: Option<f64>,
-    pub stop_time: Option<f64>,
-    pub idle_when_no_leechers: bool,
-    pub idle_when_no_seeders: bool,
-    pub post_stop_action: crate::cli::PostStopActionArg,
-    pub no_randomize: bool,
-    pub random_range: f64,
-    pub randomize_ratio: bool,
-    pub random_ratio_range: f64,
-    pub progressive: bool,
-    pub target_upload: Option<f64>,
-    pub target_download: Option<f64>,
-    pub progressive_duration: f64,
+    pub options: RunOptions,
     pub stats_interval: u64,
     pub save_session: bool,
     pub info_hash: String,
@@ -57,19 +45,7 @@ impl Default for RunnerConfig {
             initial_downloaded: 0,
             stop_ratio: None,
             stop_uploaded: None,
-            stop_downloaded: None,
-            stop_time: None,
-            idle_when_no_leechers: false,
-            idle_when_no_seeders: false,
-            post_stop_action: crate::cli::PostStopActionArg::Idle,
-            no_randomize: false,
-            random_range: 20.0,
-            randomize_ratio: false,
-            random_ratio_range: 10.0,
-            progressive: false,
-            target_upload: None,
-            target_download: None,
-            progressive_duration: 1.0,
+            options: RunOptions::default(),
             stats_interval: 1,
             save_session: true,
             info_hash: String::new(),
@@ -81,11 +57,11 @@ impl Default for RunnerConfig {
 
 impl RunnerConfig {
     /// Persist the current run as a resumable session.
-    pub fn save_progress(
-        &self,
-        stats: &rustatio_core::faker::FakerStats,
-        completion: f64,
-    ) -> Result<()> {
+    pub fn save_progress(&self, stats: &rustatio_core::faker::FakerStats) -> Result<()> {
+        self.to_session(stats).save_session()
+    }
+
+    fn to_session(&self, stats: &rustatio_core::faker::FakerStats) -> Session {
         let client_type: rustatio_core::torrent::ClientType = self.client.into();
         let mut session = Session::new(SessionInit {
             info_hash: self.info_hash.clone(),
@@ -98,11 +74,12 @@ impl RunnerConfig {
         session.upload_rate = self.upload_rate;
         session.download_rate = self.download_rate;
         session.port = self.port;
-        session.completion_percent = completion;
+        session.completion_percent = stats.torrent_completion;
         session.stop_at_ratio = self.stop_ratio;
         session.stop_at_uploaded_gb = self.stop_uploaded;
+        session.options = self.options.clone();
         session.update(stats.uploaded, stats.downloaded, stats.elapsed_time.as_secs());
-        session.save_session()
+        session
     }
 }
 
@@ -292,7 +269,7 @@ pub async fn run_json_mode(
 
     // Save session if enabled
     if config.save_session {
-        if let Err(e) = config.save_progress(&final_stats, final_stats.torrent_completion) {
+        if let Err(e) = config.save_progress(&final_stats) {
             json::OutputEvent::error(format!("Failed to save session: {e}")).emit();
         }
     }
@@ -340,25 +317,25 @@ pub fn create_faker_config(config: &RunnerConfig) -> rustatio_core::faker::Faker
         initial_downloaded: config.initial_downloaded,
         completion_percent: config.completion,
         num_want: 50,
-        randomize_rates: !config.no_randomize,
-        random_range_percent: config.random_range,
-        randomize_ratio: config.randomize_ratio,
-        random_ratio_range_percent: config.random_ratio_range,
+        randomize_rates: !config.options.no_randomize,
+        random_range_percent: config.options.random_range,
+        randomize_ratio: config.options.randomize_ratio,
+        random_ratio_range_percent: config.options.random_ratio_range,
         stop_at_ratio: config.stop_ratio,
         workflow: None,
         effective_stop_at_ratio: None,
         stop_at_uploaded: config.stop_uploaded.map(gigabytes_to_bytes),
-        stop_at_downloaded: config.stop_downloaded.map(gigabytes_to_bytes),
-        stop_at_seed_time: config.stop_time.map(hours_to_seconds),
-        idle_when_no_leechers: config.idle_when_no_leechers,
-        idle_when_no_seeders: config.idle_when_no_seeders,
+        stop_at_downloaded: config.options.stop_downloaded.map(gigabytes_to_bytes),
+        stop_at_seed_time: config.options.stop_time.map(hours_to_seconds),
+        idle_when_no_leechers: config.options.idle_when_no_leechers,
+        idle_when_no_seeders: config.options.idle_when_no_seeders,
         scrape_interval: 60,
         update_interval_seconds: 5,
-        post_stop_action: config.post_stop_action.into(),
-        progressive_rates: config.progressive,
-        target_upload_rate: config.target_upload,
-        target_download_rate: config.target_download,
-        progressive_duration: hours_to_seconds(config.progressive_duration),
+        post_stop_action: config.options.post_stop_action.into(),
+        progressive_rates: config.options.progressive,
+        target_upload_rate: config.options.target_upload,
+        target_download_rate: config.options.target_download,
+        progressive_duration: hours_to_seconds(config.options.progressive_duration),
     }
 }
 
@@ -379,13 +356,13 @@ fn determine_stop_reason(
         }
     }
 
-    if let Some(target_gb) = config.stop_downloaded {
+    if let Some(target_gb) = config.options.stop_downloaded {
         if stats.downloaded >= gigabytes_to_bytes(target_gb) {
             return crate::json::StopReason::TargetDownloaded;
         }
     }
 
-    if let Some(target_hours) = config.stop_time {
+    if let Some(target_hours) = config.options.stop_time {
         if stats.elapsed_time.as_secs() >= hours_to_seconds(target_hours) {
             return crate::json::StopReason::TargetSeedTime;
         }
@@ -401,6 +378,8 @@ fn determine_stop_reason(
 #[cfg(test)]
 mod tests {
     use super::{determine_stop_reason, gigabytes_to_bytes, RunnerConfig};
+    use crate::cli::PostStopActionArg;
+    use crate::session::{RunOptions, Session};
     use rustatio_core::faker::{FakerConfig, FakerStats, RatioFaker};
     use std::time::Duration;
 
@@ -415,9 +394,9 @@ mod tests {
         assert!((config.upload_rate - 50.0).abs() < f64::EPSILON);
         assert!((config.download_rate - 100.0).abs() < f64::EPSILON);
         assert_eq!(config.port, 6881);
-        assert!((config.random_range - 20.0).abs() < f64::EPSILON);
-        assert!((config.random_ratio_range - 10.0).abs() < f64::EPSILON);
-        assert!((config.progressive_duration - 1.0).abs() < f64::EPSILON);
+        assert!((config.options.random_range - 20.0).abs() < f64::EPSILON);
+        assert!((config.options.random_ratio_range - 10.0).abs() < f64::EPSILON);
+        assert!((config.options.progressive_duration - 1.0).abs() < f64::EPSILON);
         assert_eq!(config.stats_interval, 1);
         assert!(config.save_session);
     }
@@ -463,7 +442,10 @@ mod tests {
 
     #[test]
     fn download_target_uses_cumulative_bytes() {
-        let config = RunnerConfig { stop_downloaded: Some(1.0), ..RunnerConfig::default() };
+        let config = RunnerConfig {
+            options: RunOptions { stop_downloaded: Some(1.0), ..RunOptions::default() },
+            ..RunnerConfig::default()
+        };
         let target = gigabytes_to_bytes(1.0);
         let mut stats = stats();
         stats.downloaded = target - 1;
@@ -483,7 +465,10 @@ mod tests {
 
     #[test]
     fn seed_time_target_uses_elapsed_time() {
-        let config = RunnerConfig { stop_time: Some(1.0), ..RunnerConfig::default() };
+        let config = RunnerConfig {
+            options: RunOptions { stop_time: Some(1.0), ..RunOptions::default() },
+            ..RunnerConfig::default()
+        };
         let mut stats = stats();
         stats.elapsed_time = Duration::from_secs(3599);
 
@@ -506,5 +491,37 @@ mod tests {
         stats.tracker_error = Some("Tracker unavailable".to_string());
 
         assert!(matches!(determine_stop_reason(&config, &stats), crate::json::StopReason::Error));
+    }
+
+    #[test]
+    fn session_keeps_run_options_and_current_completion() -> Result<(), serde_json::Error> {
+        let config = RunnerConfig {
+            completion: 10.0,
+            options: RunOptions {
+                stop_downloaded: Some(3.0),
+                stop_time: Some(4.0),
+                idle_when_no_leechers: true,
+                idle_when_no_seeders: true,
+                post_stop_action: PostStopActionArg::StopSeeding,
+                no_randomize: true,
+                random_range: 5.0,
+                randomize_ratio: true,
+                random_ratio_range: 6.0,
+                progressive: true,
+                target_upload: Some(700.0),
+                target_download: Some(800.0),
+                progressive_duration: 9.0,
+            },
+            ..RunnerConfig::default()
+        };
+        let mut stats = stats();
+        stats.torrent_completion = 60.0;
+
+        let saved = serde_json::to_string(&config.to_session(&stats))?;
+        let loaded: Session = serde_json::from_str(&saved)?;
+
+        assert_eq!(loaded.options, config.options);
+        assert!((loaded.completion_percent - 60.0).abs() < f64::EPSILON);
+        Ok(())
     }
 }
