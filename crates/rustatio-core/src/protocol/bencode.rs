@@ -1,5 +1,6 @@
 #[cfg(test)]
 use serde::Serialize;
+use serde_bencode::value::Value;
 use std::collections::HashMap;
 use thiserror::Error;
 
@@ -15,8 +16,40 @@ pub enum BencodeError {
 
 pub type Result<T> = std::result::Result<T, BencodeError>;
 
+/// Bencode dictionary: keys are raw bytes.
+pub type Dict = HashMap<Vec<u8>, Value>;
+
+/// Text of a byte string, replacing invalid UTF-8.
+pub fn as_text(value: &Value) -> Option<String> {
+    match value {
+        Value::Bytes(bytes) => Some(String::from_utf8_lossy(bytes).to_string()),
+        _ => None,
+    }
+}
+
+pub const fn as_int(value: &Value) -> Option<i64> {
+    match value {
+        Value::Int(number) => Some(*number),
+        _ => None,
+    }
+}
+
+pub const fn as_list(value: &Value) -> Option<&Vec<Value>> {
+    match value {
+        Value::List(list) => Some(list),
+        _ => None,
+    }
+}
+
+pub const fn as_dict(value: &Value) -> Option<&Dict> {
+    match value {
+        Value::Dict(dict) => Some(dict),
+        _ => None,
+    }
+}
+
 /// Parse bencode data from bytes
-pub fn parse(data: &[u8]) -> Result<serde_bencode::value::Value> {
+pub fn parse(data: &[u8]) -> Result<Value> {
     serde_bencode::from_bytes(data).map_err(|e| BencodeError::ParseError(e.to_string()))
 }
 
@@ -27,39 +60,24 @@ pub fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>> {
 }
 
 /// Extract a string value from a bencode dictionary
-#[allow(clippy::implicit_hasher)]
-pub fn get_string(
-    dict: &HashMap<Vec<u8>, serde_bencode::value::Value>,
-    key: &str,
-) -> Result<String> {
+pub fn get_string(dict: &Dict, key: &str) -> Result<String> {
     dict.get(key.as_bytes())
-        .and_then(|v| match v {
-            serde_bencode::value::Value::Bytes(b) => Some(String::from_utf8_lossy(b).to_string()),
-            _ => None,
-        })
+        .and_then(as_text)
         .ok_or_else(|| BencodeError::InvalidStructure(format!("Missing or invalid key: {key}")))
 }
 
 /// Extract an integer value from a bencode dictionary
-#[allow(clippy::implicit_hasher)]
-pub fn get_int(dict: &HashMap<Vec<u8>, serde_bencode::value::Value>, key: &str) -> Result<i64> {
+pub fn get_int(dict: &Dict, key: &str) -> Result<i64> {
     dict.get(key.as_bytes())
-        .and_then(|v| match v {
-            serde_bencode::value::Value::Int(i) => Some(*i),
-            _ => None,
-        })
+        .and_then(as_int)
         .ok_or_else(|| BencodeError::InvalidStructure(format!("Missing or invalid key: {key}")))
 }
 
 /// Extract byte length from a bencode dictionary
-#[allow(clippy::implicit_hasher)]
-pub fn get_bytes_len(
-    dict: &HashMap<Vec<u8>, serde_bencode::value::Value>,
-    key: &str,
-) -> Result<usize> {
+pub fn get_bytes_len(dict: &Dict, key: &str) -> Result<usize> {
     dict.get(key.as_bytes())
         .and_then(|v| match v {
-            serde_bencode::value::Value::Bytes(b) => Some(b.len()),
+            Value::Bytes(b) => Some(b.len()),
             _ => None,
         })
         .ok_or_else(|| BencodeError::InvalidStructure(format!("Missing or invalid key: {key}")))
@@ -68,7 +86,6 @@ pub fn get_bytes_len(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_bencode::value::Value;
 
     fn map(entries: Vec<(Vec<u8>, Value)>) -> HashMap<Vec<u8>, Value> {
         let mut dict = HashMap::new();

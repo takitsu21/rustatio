@@ -2,6 +2,7 @@ use crate::protocol::bencode;
 use crate::protocol::bencode::BencodeError;
 use crate::{log_debug, log_error, log_trace};
 use serde::{Deserialize, Serialize};
+use serde_bencode::value::Value;
 use sha1::{Digest, Sha1};
 use std::fmt::Write;
 use std::path::Path;
@@ -19,32 +20,13 @@ pub enum TorrentError {
 
 pub type Result<T> = std::result::Result<T, TorrentError>;
 
-type BencodeDict = std::collections::HashMap<Vec<u8>, serde_bencode::value::Value>;
-
-fn parse_announce_list(dict: &BencodeDict) -> Option<Vec<Vec<String>>> {
-    dict.get(b"announce-list".as_ref())
-        .and_then(|v| match v {
-            serde_bencode::value::Value::List(list) => Some(list),
-            _ => None,
-        })
-        .map(|list| {
-            list.iter()
-                .filter_map(|tier| match tier {
-                    serde_bencode::value::Value::List(tier) => Some(tier),
-                    _ => None,
-                })
-                .map(|tier| {
-                    tier.iter()
-                        .filter_map(|url| match url {
-                            serde_bencode::value::Value::Bytes(bytes) => {
-                                Some(String::from_utf8_lossy(bytes).to_string())
-                            }
-                            _ => None,
-                        })
-                        .collect()
-                })
-                .collect()
-        })
+fn parse_announce_list(dict: &bencode::Dict) -> Option<Vec<Vec<String>>> {
+    dict.get(b"announce-list".as_ref()).and_then(bencode::as_list).map(|list| {
+        list.iter()
+            .filter_map(bencode::as_list)
+            .map(|tier| tier.iter().filter_map(bencode::as_text).collect())
+            .collect()
+    })
 }
 
 fn first_announce_url(announce_list: Option<&Vec<Vec<String>>>) -> bencode::Result<String> {
@@ -57,7 +39,7 @@ fn first_announce_url(announce_list: Option<&Vec<Vec<String>>>) -> bencode::Resu
 }
 
 fn parse_announce_url(
-    dict: &BencodeDict,
+    dict: &bencode::Dict,
     announce_list: Option<&Vec<Vec<String>>>,
 ) -> bencode::Result<String> {
     match bencode::get_string(dict, "announce") {
@@ -266,7 +248,7 @@ impl TorrentInfo {
 }
 
 struct ParsedTorrent<'a> {
-    info: &'a BencodeDict,
+    info: &'a bencode::Dict,
     info_hash: [u8; 20],
     announce: String,
     announce_list: Option<Vec<Vec<String>>>,
@@ -282,7 +264,7 @@ struct ParsedTorrent<'a> {
 }
 
 impl<'a> ParsedTorrent<'a> {
-    fn parse(data: &[u8], value: &'a serde_bencode::value::Value) -> Result<Self> {
+    fn parse(data: &[u8], value: &'a Value) -> Result<Self> {
         let dict = TorrentSummary::root_dict(value)?;
         let announce_list = parse_announce_list(dict);
         let announce = parse_announce_url(dict, announce_list.as_ref())?;
@@ -311,7 +293,7 @@ impl<'a> ParsedTorrent<'a> {
 }
 
 fn parse_files(
-    info: &BencodeDict,
+    info: &bencode::Dict,
     is_single_file: bool,
     name: &str,
     total_size: u64,
@@ -320,10 +302,7 @@ fn parse_files(
         return Ok(vec![TorrentFile { path: vec![name.to_string()], length: total_size }]);
     }
 
-    let Some(files_list) = info.get(b"files".as_ref()).and_then(|value| match value {
-        serde_bencode::value::Value::List(list) => Some(list),
-        _ => None,
-    }) else {
+    let Some(files_list) = info.get(b"files".as_ref()).and_then(bencode::as_list) else {
         return Err(TorrentError::InvalidStructure(
             "Neither 'length' nor 'files' found in info dictionary".into(),
         ));
@@ -331,25 +310,17 @@ fn parse_files(
 
     let mut files = Vec::with_capacity(files_list.len());
     for file_val in files_list {
-        let serde_bencode::value::Value::Dict(file_dict) = file_val else {
+        let Value::Dict(file_dict) = file_val else {
             return Err(TorrentError::InvalidStructure("Invalid file entry".into()));
         };
 
         let length = bencode::get_int(file_dict, "length")? as u64;
         let path = file_dict
             .get(b"path".as_ref())
-            .and_then(|value| match value {
-                serde_bencode::value::Value::List(list) => Some(list),
-                _ => None,
-            })
+            .and_then(bencode::as_list)
             .ok_or_else(|| TorrentError::InvalidStructure("Invalid file path".into()))?
             .iter()
-            .filter_map(|part| match part {
-                serde_bencode::value::Value::Bytes(bytes) => {
-                    Some(String::from_utf8_lossy(bytes).to_string())
-                }
-                _ => None,
-            })
+            .filter_map(bencode::as_text)
             .collect();
 
         files.push(TorrentFile { path, length });
@@ -382,24 +353,21 @@ impl TorrentSummary {
         })
     }
 
-    fn root_dict(value: &serde_bencode::value::Value) -> Result<&BencodeDict> {
-        let serde_bencode::value::Value::Dict(dict) = value else {
+    fn root_dict(value: &Value) -> Result<&bencode::Dict> {
+        let Value::Dict(dict) = value else {
             log_error!("Invalid torrent: root is not a dictionary");
             return Err(TorrentError::InvalidStructure("Root is not a dictionary".into()));
         };
         Ok(dict)
     }
 
-    fn info_dict(dict: &BencodeDict) -> Result<&BencodeDict> {
+    fn info_dict(dict: &bencode::Dict) -> Result<&bencode::Dict> {
         dict.get(b"info".as_ref())
-            .and_then(|v| match v {
-                serde_bencode::value::Value::Dict(d) => Some(d),
-                _ => None,
-            })
+            .and_then(bencode::as_dict)
             .ok_or_else(|| TorrentError::InvalidStructure("Missing info dictionary".into()))
     }
 
-    fn basic_info(info_dict: &BencodeDict) -> Result<(String, u64, usize)> {
+    fn basic_info(info_dict: &bencode::Dict) -> Result<(String, u64, usize)> {
         let name = bencode::get_string(info_dict, "name")?;
         let piece_length = bencode::get_int(info_dict, "piece length")? as u64;
         let pieces_len = bencode::get_bytes_len(info_dict, "pieces")?;
@@ -407,15 +375,12 @@ impl TorrentSummary {
         Ok((name, piece_length, num_pieces))
     }
 
-    fn files_summary(info_dict: &BencodeDict) -> Result<(bool, u64, usize)> {
+    fn files_summary(info_dict: &bencode::Dict) -> Result<(bool, u64, usize)> {
         if let Ok(length) = bencode::get_int(info_dict, "length") {
             return Ok((true, length as u64, 1));
         }
 
-        let Some(files_list) = info_dict.get(b"files".as_ref()).and_then(|v| match v {
-            serde_bencode::value::Value::List(l) => Some(l),
-            _ => None,
-        }) else {
+        let Some(files_list) = info_dict.get(b"files".as_ref()).and_then(bencode::as_list) else {
             return Err(TorrentError::InvalidStructure(
                 "Neither 'length' nor 'files' found in info dictionary".into(),
             ));
@@ -425,7 +390,7 @@ impl TorrentSummary {
         let mut count = 0usize;
 
         for file_val in files_list {
-            let serde_bencode::value::Value::Dict(file_dict) = file_val else {
+            let Value::Dict(file_dict) = file_val else {
                 return Err(TorrentError::InvalidStructure("Invalid file entry".into()));
             };
 
@@ -437,19 +402,10 @@ impl TorrentSummary {
         Ok((false, total, count))
     }
 
-    fn optional_fields(dict: &BencodeDict) -> (Option<i64>, Option<String>, Option<String>) {
-        let creation_date = dict.get(b"creation date".as_ref()).and_then(|v| match v {
-            serde_bencode::value::Value::Int(i) => Some(*i),
-            _ => None,
-        });
-        let comment = dict.get(b"comment".as_ref()).and_then(|v| match v {
-            serde_bencode::value::Value::Bytes(b) => Some(String::from_utf8_lossy(b).to_string()),
-            _ => None,
-        });
-        let created_by = dict.get(b"created by".as_ref()).and_then(|v| match v {
-            serde_bencode::value::Value::Bytes(b) => Some(String::from_utf8_lossy(b).to_string()),
-            _ => None,
-        });
+    fn optional_fields(dict: &bencode::Dict) -> (Option<i64>, Option<String>, Option<String>) {
+        let creation_date = dict.get(b"creation date".as_ref()).and_then(bencode::as_int);
+        let comment = dict.get(b"comment".as_ref()).and_then(bencode::as_text);
+        let created_by = dict.get(b"created by".as_ref()).and_then(bencode::as_text);
 
         (creation_date, comment, created_by)
     }
@@ -567,7 +523,6 @@ fn calculate_info_hash(torrent_data: &[u8]) -> Result<[u8; 20]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_bencode::value::Value;
     use std::collections::HashMap;
     use std::path::PathBuf;
 
