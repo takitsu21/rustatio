@@ -338,6 +338,11 @@ pub enum FakerState {
 }
 
 impl FakerState {
+    /// Whether the instance holds its peer port: starting, running or paused.
+    pub const fn is_active(self) -> bool {
+        matches!(self, Self::Starting | Self::Running | Self::Paused)
+    }
+
     /// Stable lowercase label used by summaries and JSON output.
     pub const fn label(self) -> &'static str {
         match self {
@@ -541,6 +546,11 @@ pub fn stats_dirty(before: &FakerStats, after: &FakerStats) -> bool {
         || before.tracker_error != after.tracker_error
         || before.tracker_retry_attempt != after.tracker_retry_attempt
         || before.tracker_retry_at_ms != after.tracker_retry_at_ms
+}
+
+/// Whether a finished workflow asks for its instance to be deleted.
+pub fn should_delete_instance(stats: &FakerStats) -> bool {
+    stats.stop_condition_met && stats.post_stop_action == PostStopAction::DeleteInstance
 }
 
 /// Apply runtime-visible stats fields back into the persisted config snapshot.
@@ -3065,5 +3075,16 @@ mod tests {
         assert_eq!(faker.stats.leechers, 3);
         assert_eq!(faker.stats.announce_count, 1);
         Ok(())
+    }
+
+    #[test]
+    fn workflow_deletes_only_after_a_matching_delete_action() {
+        let mut stats = RatioFaker::stats_from_config(&FakerConfig::default());
+        stats.post_stop_action = PostStopAction::DeleteInstance;
+        assert!(!should_delete_instance(&stats));
+        stats.stop_condition_met = true;
+        assert!(should_delete_instance(&stats));
+        stats.post_stop_action = PostStopAction::StopSeeding;
+        assert!(!should_delete_instance(&stats));
     }
 }

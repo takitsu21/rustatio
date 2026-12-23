@@ -1,6 +1,6 @@
+use rustatio_core::{desired_peer_port, FakerStats, InstanceSummary};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
-use std::fmt::Write;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use tokio::sync::{Mutex, RwLock};
@@ -34,47 +34,16 @@ pub struct FakerInstance {
     pub source: rustatio_watch::InstanceSource,
 }
 
-pub const fn state_label(stats: &rustatio_core::FakerStats) -> &'static str {
-    rustatio_core::faker_state_label(stats.state, stats.is_idling)
-}
-
 pub const fn source_label(source: rustatio_watch::InstanceSource) -> &'static str {
     rustatio_core::source_label(matches!(source, rustatio_watch::InstanceSource::WatchFolder))
 }
 
-pub fn build_summary(
-    id: u32,
-    instance: &FakerInstance,
-    stats: &rustatio_core::FakerStats,
-) -> rustatio_core::InstanceSummary {
-    rustatio_core::InstanceSummary {
-        id: id.to_string(),
-        name: instance.summary.name.clone(),
-        info_hash: hex_info_hash(&instance.summary.info_hash),
-        primary_tracker_host: rustatio_core::primary_tracker_host(&instance.summary.announce),
-        state: state_label(stats).to_string(),
-        is_tracker_invalid: stats.tracker_error.is_some(),
-        tracker_error: stats.tracker_error.clone(),
-        tracker_retry_attempt: stats.tracker_retry_attempt,
-        tracker_retry_at_ms: stats.tracker_retry_at_ms,
+pub fn build_summary(id: u32, instance: &FakerInstance, stats: &FakerStats) -> InstanceSummary {
+    InstanceSummary {
         tags: instance.tags.clone(),
-        total_size: instance.summary.total_size,
-        uploaded: stats.uploaded,
-        downloaded: stats.downloaded,
-        ratio: stats.ratio,
-        current_upload_rate: stats.current_upload_rate,
-        current_download_rate: stats.current_download_rate,
-        seeders: stats.seeders,
-        leechers: stats.leechers,
-        left: stats.left,
-        torrent_completion: stats.torrent_completion,
         source: source_label(instance.source).to_string(),
         created_at: instance.created_at,
-        is_idling: stats.is_idling,
-        idling_reason: stats.idling_reason.clone(),
-        stop_condition_met: stats.stop_condition_met,
-        post_stop_action: stats.post_stop_action,
-        effective_stop_at_ratio: stats.effective_stop_at_ratio,
+        ..InstanceSummary::from_stats(id.to_string(), &instance.summary, stats)
     }
 }
 
@@ -306,28 +275,12 @@ impl AppState {
 
     async fn desired_peer_port_from_instances(&self) -> Result<Option<u16>, String> {
         let fakers = self.fakers.read().await;
-        let mut ports = BTreeSet::new();
-
-        for instance in fakers.values() {
-            let state = instance.faker.stats_snapshot().state;
-            if matches!(
-                state,
-                rustatio_core::FakerState::Starting
-                    | rustatio_core::FakerState::Running
-                    | rustatio_core::FakerState::Paused
-            ) {
-                ports.insert(instance.config.port);
-            }
-        }
-
-        match ports.len() {
-            0 => Ok(None),
-            1 => Ok(ports.iter().next().copied()),
-            _ => Err(format!(
-                "multiple active peer ports configured: {}",
-                ports.iter().map(u16::to_string).collect::<Vec<_>>().join(", ")
-            )),
-        }
+        let ports: BTreeSet<u16> = fakers
+            .values()
+            .filter(|instance| instance.faker.stats_snapshot().state.is_active())
+            .map(|instance| instance.config.port)
+            .collect();
+        desired_peer_port(None, &ports)
     }
 
     pub async fn refresh_peer_listener_port(&self) {
@@ -404,12 +357,7 @@ impl AppState {
                 .ok_or_else(|| format!("Instance {instance_id} not found"))?;
 
             let stats = instance.faker.stats_snapshot();
-            if matches!(
-                stats.state,
-                rustatio_core::FakerState::Running
-                    | rustatio_core::FakerState::Starting
-                    | rustatio_core::FakerState::Paused
-            ) {
+            if stats.state.is_active() {
                 return Err("Cannot update config while faker is running".to_string());
             }
 
@@ -537,13 +485,6 @@ pub fn now_secs() -> u64 {
         .as_secs()
 }
 
-pub fn hex_info_hash(hash: &[u8; 20]) -> String {
-    hash.iter().fold(String::new(), |mut acc, b| {
-        let _ = write!(acc, "{b:02x}");
-        acc
-    })
-}
-
 #[cfg(test)]
 pub fn test_app_state() -> AppState {
     AppState {
@@ -633,21 +574,24 @@ mod tests {
 
     #[test]
     fn labels_map_states_and_sources() {
+        let label = |stats: &rustatio_core::FakerStats| {
+            rustatio_core::faker_state_label(stats.state, stats.is_idling)
+        };
         let mut stats =
             rustatio_core::RatioFaker::stats_from_config(&rustatio_core::FakerConfig::default());
         stats.state = rustatio_core::FakerState::Paused;
         stats.is_idling = true;
-        assert_eq!(crate::state::state_label(&stats), "paused");
+        assert_eq!(label(&stats), "paused");
 
         stats.state = rustatio_core::FakerState::Running;
         stats.is_idling = true;
-        assert_eq!(crate::state::state_label(&stats), "idle");
+        assert_eq!(label(&stats), "idle");
 
         stats.state = rustatio_core::FakerState::Running;
         stats.is_idling = false;
-        assert_eq!(crate::state::state_label(&stats), "running");
+        assert_eq!(label(&stats), "running");
         assert_eq!(
-            crate::state::state_label(&rustatio_core::RatioFaker::stats_from_config(
+            label(&rustatio_core::RatioFaker::stats_from_config(
                 &rustatio_core::FakerConfig::default()
             )),
             "stopped"

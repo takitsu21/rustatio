@@ -1,4 +1,4 @@
-use rustatio_core::{FakerConfig, FakerState, PresetSettings, ProxySettings, TorrentSummary};
+use rustatio_core::{FakerConfig, FakerState, ProxySettings, TorrentSummary};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 #[cfg(test)]
@@ -6,6 +6,8 @@ use std::path::Path;
 use std::path::PathBuf;
 #[cfg(test)]
 use std::sync::{Mutex, OnceLock};
+
+pub use rustatio_mcp::{DefaultRecord as DefaultPreset, PresetRecord as CustomPreset};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PersistedInstance {
@@ -29,28 +31,6 @@ pub struct McpSettings {
     pub enabled: bool,
     #[serde(default)]
     pub read_only: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CustomPreset {
-    pub id: String,
-    pub name: String,
-    #[serde(default)]
-    pub description: String,
-    #[serde(default)]
-    pub icon: String,
-    #[serde(default)]
-    pub custom: bool,
-    #[serde(alias = "createdAt")]
-    pub created_at: String,
-    pub settings: PresetSettings,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DefaultPreset {
-    pub id: String,
-    pub name: String,
-    pub settings: PresetSettings,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

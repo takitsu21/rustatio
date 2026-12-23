@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use tokio::fs;
 use utoipa::ToSchema;
 
+pub use rustatio_mcp::{DefaultRecord as DefaultPreset, PresetRecord as CustomPreset};
 pub use rustatio_watch::InstanceSource;
 
 pub const STATE_VERSION: u32 = 1;
@@ -74,28 +75,6 @@ pub struct PersistedRuntime {
     #[serde(default)]
     pub delete_torrent_file: bool,
     pub announce_count: u32,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct CustomPreset {
-    pub id: String,
-    pub name: String,
-    pub description: String,
-    pub icon: String,
-    #[serde(default)]
-    pub custom: bool,
-    #[serde(alias = "createdAt")]
-    pub created_at: String,
-    #[schema(value_type = Object)]
-    pub settings: rustatio_core::PresetSettings,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct DefaultPreset {
-    pub id: String,
-    pub name: String,
-    #[schema(value_type = Object)]
-    pub settings: rustatio_core::PresetSettings,
 }
 
 const fn default_watch_max_depth() -> u32 {

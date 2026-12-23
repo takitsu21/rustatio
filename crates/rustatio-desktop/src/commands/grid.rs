@@ -4,7 +4,7 @@ use tauri::{AppHandle, State};
 use tokio::task::JoinSet;
 
 use crate::logging::{format_instance_message, log_and_emit};
-use crate::state::{hex_info_hash, now_secs, AppState, FakerInstance};
+use crate::state::{now_secs, AppState, FakerInstance};
 use rustatio_watch::InstanceSource;
 
 #[derive(Clone, Serialize)]
@@ -281,7 +281,7 @@ async fn import_torrent_files(
         imported.push(GridImportedInstance {
             id: instance_id,
             name: torrent_name,
-            info_hash: hex_info_hash(&hash),
+            info_hash: rustatio_core::hex_info_hash(&hash),
         });
 
         if config.auto_start {
