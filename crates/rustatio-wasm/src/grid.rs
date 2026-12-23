@@ -1,7 +1,7 @@
 use crate::state;
-use rustatio_core::faker::{FakerConfig, PresetSettings};
-use rustatio_core::grid::{primary_tracker_host, GridImportSettings, InstanceSummary};
-use rustatio_core::torrent::TorrentInfo;
+use rustatio_core::faker::{source_label, FakerConfig, PresetSettings};
+use rustatio_core::grid::{GridImportSettings, InstanceSummary};
+use rustatio_core::torrent::{hex_info_hash, TorrentInfo};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::future::Future;
@@ -28,53 +28,18 @@ impl Outcome {
     }
 }
 
-async fn run_async<F, Fut>(ids_json: JsValue, action: F) -> Result<JsValue, JsValue>
+async fn run_each<Fut>(ids_json: JsValue, action: impl Fn(u32) -> Fut) -> Result<JsValue, JsValue>
 where
-    F: Fn(state::WasmFakerInstance) -> Fut,
-    Fut: Future<Output = (state::WasmFakerInstance, Result<(), String>)>,
+    Fut: Future<Output = Result<(), String>>,
 {
     let ids: Vec<u32> = state::from_js(ids_json)?;
     let mut outcome = Outcome::default();
-
     for id in ids {
-        let result = {
-            let action = &action;
-            state::with_instance(id, |instance| async move {
-                let (instance, inner) = action(instance).await;
-                (instance, Ok(inner))
-            })
-            .await
-        };
-        match result {
-            Ok(Ok(())) => outcome.success(id),
-            Ok(Err(error)) => outcome.failure(id, error),
-            Err(_) => outcome.failure(id, format!("Instance {id} not found")),
+        match action(id).await {
+            Ok(()) => outcome.success(id),
+            Err(error) => outcome.failure(id, error),
         }
     }
-
-    state::to_js(&outcome.value())
-}
-
-fn run_sync<F>(ids_json: JsValue, mut action: F) -> Result<JsValue, JsValue>
-where
-    F: FnMut(&mut state::WasmFakerInstance) -> Result<(), String>,
-{
-    let ids: Vec<u32> = state::from_js(ids_json)?;
-    let mut outcome = Outcome::default();
-
-    state::INSTANCES.with(|instances| {
-        let mut instances_ref = instances.borrow_mut();
-        for id in ids {
-            match instances_ref.get_mut(&id) {
-                Some(instance) => match action(instance) {
-                    Ok(()) => outcome.success(id),
-                    Err(error) => outcome.failure(id, error),
-                },
-                None => outcome.failure(id, format!("Instance {id} not found")),
-            }
-        }
-    });
-
     state::to_js(&outcome.value())
 }
 
@@ -108,7 +73,7 @@ pub async fn grid_import(
 
         let name = torrent.name.clone();
         let torrent_info_hash = torrent.info_hash;
-        let info_hash_hex = state::info_hash_hex(&torrent_info_hash);
+        let info_hash_hex = hex_info_hash(&torrent_info_hash);
         let total_size = torrent.total_size;
 
         if !seen_hashes.insert(torrent_info_hash) {
@@ -125,15 +90,14 @@ pub async fn grid_import(
         seed.tags = settings.tags.clone();
 
         match state::build_instance(torrent, config, seed) {
-            Ok(mut instance) => {
+            Ok(instance) => {
+                let faker = instance.faker.clone();
+                state::put_instance(id, instance);
                 if settings.auto_start {
-                    if let Err(e) = instance.faker.start().await {
-                        errors.push(format!("{name}: {e}"));
-                        continue;
+                    if let Err(e) = faker.start().await {
+                        errors.push(format!("{name}: failed to start: {e}"));
                     }
                 }
-
-                state::put_instance(id, instance);
                 imported.push(json!({
                     "id": id.to_string(),
                     "name": name,
@@ -151,37 +115,34 @@ pub async fn grid_import(
 
 #[wasm_bindgen]
 pub async fn grid_start(ids_json: JsValue) -> Result<JsValue, JsValue> {
-    run_async(ids_json, |instance| async move {
-        let mut instance = instance;
-        let result = instance.faker.start().await.map_err(|e| e.to_string());
-        (instance, result)
-    })
+    run_each(
+        ids_json,
+        |id| async move { state::faker(id)?.start().await.map_err(|e| e.to_string()) },
+    )
     .await
 }
 
 #[wasm_bindgen]
 pub async fn grid_stop(ids_json: JsValue) -> Result<JsValue, JsValue> {
-    run_async(ids_json, |instance| async move {
-        let mut instance = instance;
-        let final_stats = instance.faker.get_stats();
-        let result = instance.faker.stop().await.map_err(|e| e.to_string());
-        if result.is_ok() {
-            instance.cumulative_uploaded = final_stats.uploaded;
-            instance.cumulative_downloaded = final_stats.downloaded;
-        }
-        (instance, result)
-    })
+    run_each(ids_json, |id| async move { state::stop(id).await.map(|_| ()) }).await
+}
+
+#[wasm_bindgen]
+pub async fn grid_pause(ids_json: JsValue) -> Result<JsValue, JsValue> {
+    run_each(
+        ids_json,
+        |id| async move { state::faker(id)?.pause().await.map_err(|e| e.to_string()) },
+    )
     .await
 }
 
 #[wasm_bindgen]
-pub fn grid_pause(ids_json: JsValue) -> Result<JsValue, JsValue> {
-    run_sync(ids_json, |instance| instance.faker.pause().map_err(|e| e.to_string()))
-}
-
-#[wasm_bindgen]
-pub fn grid_resume(ids_json: JsValue) -> Result<JsValue, JsValue> {
-    run_sync(ids_json, |instance| instance.faker.resume().map_err(|e| e.to_string()))
+pub async fn grid_resume(ids_json: JsValue) -> Result<JsValue, JsValue> {
+    run_each(
+        ids_json,
+        |id| async move { state::faker(id)?.resume().await.map_err(|e| e.to_string()) },
+    )
+    .await
 }
 
 #[wasm_bindgen]
@@ -195,7 +156,7 @@ pub fn grid_delete(ids_json: JsValue) -> Result<JsValue, JsValue> {
             if instances_ref.remove(&id).is_some() {
                 outcome.success(id);
             } else {
-                outcome.failure(id, format!("Instance {id} not found"));
+                outcome.failure(id, state::not_found(id));
             }
         }
     });
@@ -204,21 +165,26 @@ pub fn grid_delete(ids_json: JsValue) -> Result<JsValue, JsValue> {
 }
 
 #[wasm_bindgen]
-pub fn grid_update_config(ids_json: JsValue, config_json: JsValue) -> Result<JsValue, JsValue> {
+pub async fn grid_update_config(
+    ids_json: JsValue,
+    config_json: JsValue,
+) -> Result<JsValue, JsValue> {
     let preset: PresetSettings = state::from_js(config_json)?;
-    let faker_config: FakerConfig = preset.into();
+    let base: &FakerConfig = &preset.into();
 
-    run_sync(ids_json, |instance| {
-        let workflow = instance.config.workflow.clone();
-        let mut new_config = faker_config.clone();
-        new_config.workflow = workflow.clone();
-        new_config.initial_uploaded = instance.cumulative_uploaded;
-        new_config.initial_downloaded = instance.cumulative_downloaded;
-
-        instance.faker.update_config(new_config, None).map_err(|e| e.to_string())?;
-        instance.config = FakerConfig { workflow, ..faker_config.clone() };
-        Ok(())
+    run_each(ids_json, |id| async move {
+        let (faker_config, config) = state::edit_instance(id, |instance| {
+            let config = FakerConfig { workflow: instance.config.workflow.clone(), ..base.clone() };
+            let faker_config = FakerConfig {
+                initial_uploaded: instance.cumulative_uploaded,
+                initial_downloaded: instance.cumulative_downloaded,
+                ..config.clone()
+            };
+            (faker_config, config)
+        })?;
+        state::update_config(id, faker_config, config).await
     })
+    .await
 }
 
 #[wasm_bindgen]
@@ -258,16 +224,7 @@ pub fn grid_tag(
 pub fn set_instance_tags(id: u32, tags_json: JsValue) -> Result<(), JsValue> {
     let tags: Vec<String> = state::from_js(tags_json)?;
 
-    state::INSTANCES.with(|instances| {
-        let mut instances_ref = instances.borrow_mut();
-        match instances_ref.get_mut(&id) {
-            Some(instance) => {
-                instance.tags = tags;
-                Ok(())
-            }
-            None => Err(JsValue::from_str(&format!("Instance {id} not found"))),
-        }
-    })
+    state::edit_instance(id, |instance| instance.tags = tags).map_err(state::js_error)
 }
 
 #[wasm_bindgen]
@@ -277,36 +234,14 @@ pub fn list_summaries() -> Result<JsValue, JsValue> {
         instances_ref
             .iter()
             .map(|(id, instance)| {
-                let stats = instance.faker.get_stats();
+                let id = id.to_string();
                 InstanceSummary {
-                    id: id.to_string(),
-                    name: instance.torrent.name.clone(),
-                    info_hash: state::info_hash_hex(&instance.torrent_info_hash),
-                    primary_tracker_host: primary_tracker_host(&instance.torrent.announce),
-                    state: rustatio_core::faker::faker_state_label(stats.state, stats.is_idling)
-                        .to_string(),
-                    is_tracker_invalid: stats.tracker_error.is_some(),
-                    tracker_error: stats.tracker_error.clone(),
-                    tracker_retry_attempt: stats.tracker_retry_attempt,
-                    tracker_retry_at_ms: stats.tracker_retry_at_ms,
                     tags: instance.tags.clone(),
-                    total_size: instance.torrent.total_size,
-                    uploaded: stats.uploaded,
-                    downloaded: stats.downloaded,
-                    ratio: stats.ratio,
-                    current_upload_rate: stats.current_upload_rate,
-                    current_download_rate: stats.current_download_rate,
-                    seeders: stats.seeders,
-                    leechers: stats.leechers,
-                    left: stats.left,
-                    torrent_completion: stats.torrent_completion,
-                    source: rustatio_core::faker::source_label(false).to_string(),
+                    source: source_label(false).to_string(),
                     created_at: instance.created_at,
-                    is_idling: stats.is_idling,
-                    idling_reason: stats.idling_reason.clone(),
-                    stop_condition_met: stats.stop_condition_met,
-                    post_stop_action: stats.post_stop_action,
-                    effective_stop_at_ratio: stats.effective_stop_at_ratio,
+                    ..instance.faker.with_stats(|stats| {
+                        InstanceSummary::from_stats(id, &instance.summary, stats)
+                    })
                 }
             })
             .collect()

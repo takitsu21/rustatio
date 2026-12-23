@@ -1,4 +1,4 @@
-use rustatio_core::faker::{FakerConfig, FakerError, RatioFaker};
+use rustatio_core::faker::{FakerConfig, FakerError, FakerStats, RatioFaker, RatioFakerHandle};
 use rustatio_core::torrent::{TorrentInfo, TorrentSummary};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -24,21 +24,11 @@ pub fn from_js<T: DeserializeOwned>(value: JsValue) -> Result<T, JsValue> {
     serde_wasm_bindgen::from_value(value).map_err(js_error)
 }
 
-/// Format a 20-byte info hash as lowercase hex.
-pub fn info_hash_hex(hash: &[u8; 20]) -> String {
-    use std::fmt::Write as _;
-    hash.iter().fold(String::with_capacity(hash.len() * 2), |mut output, byte| {
-        let _ = write!(output, "{byte:02x}");
-        output
-    })
-}
-
 pub struct WasmFakerInstance {
-    pub faker: RatioFaker,
+    pub faker: RatioFakerHandle,
     pub torrent: Arc<TorrentInfo>,
     pub summary: Arc<TorrentSummary>,
     pub config: FakerConfig,
-    pub torrent_info_hash: [u8; 20],
     pub cumulative_uploaded: u64,
     pub cumulative_downloaded: u64,
     pub tags: Vec<String>,
@@ -70,10 +60,51 @@ thread_local! {
     static NEXT_ID: RefCell<u32> = const { RefCell::new(1) };
 }
 
-pub fn take_instance(id: u32) -> Result<WasmFakerInstance, JsValue> {
+pub fn not_found(id: u32) -> String {
+    format!("Instance {id} not found")
+}
+
+/// Handle of an instance. The instance stays listed while the handle waits for the tracker.
+pub fn faker(id: u32) -> Result<RatioFakerHandle, String> {
     INSTANCES.with(|instances| {
-        instances.borrow_mut().remove(&id).ok_or_else(|| JsValue::from_str("Instance not found"))
+        let instances = instances.borrow();
+        instances.get(&id).map(|instance| instance.faker.clone()).ok_or_else(|| not_found(id))
     })
+}
+
+pub fn edit_instance<T>(
+    id: u32,
+    edit: impl FnOnce(&mut WasmFakerInstance) -> T,
+) -> Result<T, String> {
+    INSTANCES.with(|instances| {
+        instances.borrow_mut().get_mut(&id).map(edit).ok_or_else(|| not_found(id))
+    })
+}
+
+/// Stop an instance. Its totals are kept first, so starting it again while the
+/// tracker answers continues from them.
+pub async fn stop(id: u32) -> Result<FakerStats, String> {
+    let faker = faker(id)?;
+    let stats = faker.current_stats().await;
+    edit_instance(id, |instance| {
+        instance.cumulative_uploaded = stats.uploaded;
+        instance.cumulative_downloaded = stats.downloaded;
+    })?;
+    faker.stop().await.map_err(|error| error.to_string())?;
+    Ok(stats)
+}
+
+/// Change the config of an instance. `faker_config` is what the faker runs with.
+pub async fn update_config(
+    id: u32,
+    faker_config: FakerConfig,
+    config: FakerConfig,
+) -> Result<(), String> {
+    faker(id)?
+        .update_config(faker_config, None)
+        .await
+        .map_err(|error| format!("Failed to update faker config: {error}"))?;
+    edit_instance(id, |instance| instance.config = config)
 }
 
 pub fn put_instance(id: u32, instance: WasmFakerInstance) {
@@ -88,17 +119,15 @@ pub fn build_instance(
     config: FakerConfig,
     seed: InstanceSeed,
 ) -> Result<WasmFakerInstance, FakerError> {
-    let torrent_info_hash = torrent.info_hash;
     let torrent = Arc::new(torrent.without_files());
     let summary = Arc::new(torrent.summary());
     let faker = RatioFaker::new(Arc::clone(&torrent), config.clone(), None)?;
 
     Ok(WasmFakerInstance {
-        faker,
+        faker: RatioFakerHandle::new(faker),
         torrent,
         summary,
         config,
-        torrent_info_hash,
         cumulative_uploaded: seed.cumulative_uploaded,
         cumulative_downloaded: seed.cumulative_downloaded,
         tags: seed.tags,
@@ -109,7 +138,7 @@ pub fn build_instance(
 /// Whether any instance already uses this info hash.
 pub fn has_torrent(hash: &[u8; 20]) -> bool {
     INSTANCES.with(|instances| {
-        instances.borrow().values().any(|instance| instance.torrent_info_hash == *hash)
+        instances.borrow().values().any(|instance| instance.torrent.info_hash == *hash)
     })
 }
 
@@ -117,7 +146,7 @@ pub fn has_torrent(hash: &[u8; 20]) -> bool {
 pub fn has_other_torrent(id: u32, hash: &[u8; 20]) -> bool {
     INSTANCES.with(|instances| {
         instances.borrow().iter().any(|(existing_id, instance)| {
-            *existing_id != id && instance.torrent_info_hash == *hash
+            *existing_id != id && instance.torrent.info_hash == *hash
         })
     })
 }
@@ -130,7 +159,7 @@ pub fn seed_for(id: u32, hash: &[u8; 20], new_name: &str) -> InstanceSeed {
             return InstanceSeed::fresh();
         };
 
-        if existing.torrent_info_hash == *hash {
+        if existing.torrent.info_hash == *hash {
             rustatio_core::log_info!(
                 "Same torrent detected - continuing with cumulative stats: uploaded={} bytes, downloaded={} bytes",
                 existing.cumulative_uploaded,
@@ -153,17 +182,6 @@ pub fn seed_for(id: u32, hash: &[u8; 20], new_name: &str) -> InstanceSeed {
     })
 }
 
-pub async fn with_instance<F, Fut, T>(id: u32, f: F) -> Result<T, JsValue>
-where
-    F: FnOnce(WasmFakerInstance) -> Fut,
-    Fut: std::future::Future<Output = (WasmFakerInstance, Result<T, JsValue>)>,
-{
-    let instance = take_instance(id)?;
-    let (instance, result) = f(instance).await;
-    put_instance(id, instance);
-    result
-}
-
 pub fn now_millis() -> u64 {
     js_sys::Date::now() as u64
 }
@@ -179,19 +197,15 @@ pub fn allocate_id() -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_instance, info_hash_hex, InstanceSeed};
-    use rustatio_core::faker::FakerConfig;
+    use super::{
+        build_instance, edit_instance, faker, put_instance, stop, InstanceSeed, INSTANCES,
+    };
+    use rustatio_core::faker::{FakerConfig, FakerState};
     use rustatio_core::torrent::TorrentInfo;
-
-    #[test]
-    fn formats_info_hash_as_lowercase_hex() {
-        let mut hash = [0u8; 20];
-        hash[0] = 0x0a;
-        hash[1] = 0xff;
-        hash[19] = 0x01;
-
-        assert_eq!(info_hash_hex(&hash), "0aff000000000000000000000000000000000001");
-    }
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use tokio::sync::oneshot;
 
     #[test]
     fn build_instance_preserves_seed_and_strips_files() {
@@ -217,7 +231,7 @@ mod tests {
 
         assert!(result.is_ok());
         if let Ok(instance) = result {
-            assert_eq!(instance.torrent_info_hash, [0xab; 20]);
+            assert_eq!(instance.torrent.info_hash, [0xab; 20]);
             assert!(instance.torrent.files.is_empty());
             assert_eq!(instance.summary.name, "demo");
             assert_eq!(instance.cumulative_uploaded, 10);
@@ -226,5 +240,108 @@ mod tests {
             assert_eq!(instance.created_at, 99);
             assert_eq!(instance.config.upload_rate, FakerConfig::default().upload_rate);
         }
+    }
+
+    /// Tracker that answers the first announce and holds the second until released.
+    async fn tracker(release: oneshot::Receiver<()>) -> std::io::Result<String> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let announce = format!("http://{}/announce", listener.local_addr()?);
+        tokio::spawn(async move {
+            let mut release = Some(release);
+            let mut requests = 0;
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = [0u8; 2048];
+                let _ = stream.read(&mut request).await;
+                requests += 1;
+                if requests == 2 {
+                    if let Some(release) = release.take() {
+                        let _ = release.await;
+                    }
+                }
+                let body = "d8:completei5e10:incompletei3e8:intervali1800ee";
+                let head = "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length:";
+                let _ = stream
+                    .write_all(format!("{head} {}\r\n\r\n{body}", body.len()).as_bytes())
+                    .await;
+            }
+        });
+        Ok(announce)
+    }
+
+    #[tokio::test]
+    async fn instance_stays_usable_and_deletable_while_the_tracker_answers(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (release, wait) = oneshot::channel();
+        let torrent =
+            TorrentInfo { announce: tracker(wait).await?, total_size: 1024, ..Default::default() };
+        let seed = InstanceSeed {
+            cumulative_uploaded: 0,
+            cumulative_downloaded: 0,
+            tags: Vec::new(),
+            created_at: 1,
+        };
+        put_instance(7, build_instance(torrent, FakerConfig::default(), seed)?);
+        faker(7)?.start().await?;
+        assert_eq!(faker(7)?.stats_snapshot().state, FakerState::Running);
+
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let stopping = tokio::task::spawn_local(stop(7));
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                assert!(!stopping.is_finished());
+
+                // Still listed and editable while the stop announce is pending.
+                edit_instance(7, |instance| instance.tags.push("busy".to_string()))?;
+
+                // Deleting it now must not be undone when the announce finishes.
+                assert!(INSTANCES.with(|all| all.borrow_mut().remove(&7)).is_some());
+                release.send(()).map_err(|()| "tracker is gone")?;
+                stopping.await??;
+                assert!(faker(7).is_err());
+                Ok(())
+            })
+            .await
+    }
+
+    #[tokio::test]
+    async fn stop_keeps_transfers_of_a_tick_waiting_for_the_tracker(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (release, wait) = oneshot::channel();
+        let torrent =
+            TorrentInfo { announce: tracker(wait).await?, total_size: 1024, ..Default::default() };
+        let config =
+            FakerConfig { upload_rate: 1000.0, scrape_interval: 0, ..FakerConfig::default() };
+        let seed = InstanceSeed {
+            cumulative_uploaded: 0,
+            cumulative_downloaded: 0,
+            tags: Vec::new(),
+            created_at: 1,
+        };
+        put_instance(8, build_instance(torrent, config, seed)?);
+        faker(8)?.start().await?;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let handle = faker(8)?;
+                let ticking =
+                    tokio::task::spawn_local(async move { handle.update_stats_only().await });
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                assert!(!ticking.is_finished());
+
+                let stopping = tokio::task::spawn_local(stop(8));
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                let kept = edit_instance(8, |instance| instance.cumulative_uploaded)?;
+                assert!(kept > 0);
+
+                release.send(()).map_err(|()| "tracker is gone")?;
+                ticking.await??;
+                stopping.await??;
+                assert_eq!(faker(8)?.stats_snapshot().uploaded, kept);
+                Ok(())
+            })
+            .await
     }
 }

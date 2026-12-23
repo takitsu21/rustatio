@@ -414,7 +414,6 @@ impl RatioFaker {
         self.scrape_supported = true;
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn begin_restore_running(&mut self) -> AnnouncePlan {
         log_info!("Restoring active ratio faker for torrent: {}", self.torrent.name);
 
@@ -513,6 +512,12 @@ impl RatioFaker {
     }
 
     pub(super) fn apply_stop_result(&mut self, result: Result<AnnounceResponse>) {
+        // The torrent may have been started again while the announce was in flight.
+        if !matches!(self.stats.state, FakerState::Stopping) {
+            log_debug!("Ignoring the stop announce result: no longer stopping");
+            return;
+        }
+
         match result {
             Ok(_) => {
                 self.stats.announce_count += 1;
@@ -577,8 +582,16 @@ impl RatioFaker {
         } else {
             None
         };
-        let scrape = if outcome.scrape_due { Some(self.build_scrape_plan()) } else { None };
+        // Move the due times now, so a tick that runs while these requests are
+        // still pending does not send them again.
+        let scrape = if outcome.scrape_due {
+            self.last_scrape = now;
+            Some(self.build_scrape_plan())
+        } else {
+            None
+        };
         let announce = if include_periodic_announce && outcome.announce_due {
+            self.stats.next_announce = Some(now + self.announce_interval);
             Some(self.announce_plan(TrackerEvent::None))
         } else {
             None
@@ -1063,12 +1076,10 @@ impl RatioFaker {
         Ok(response)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) const fn state(&self) -> FakerState {
         self.stats.state
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) const fn set_port(&mut self, port: u16) {
         self.config.port = port;
     }

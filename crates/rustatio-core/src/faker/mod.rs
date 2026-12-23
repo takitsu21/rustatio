@@ -5,13 +5,11 @@
 
 mod config;
 mod engine;
-#[cfg(not(target_arch = "wasm32"))]
 mod handle;
 mod stats;
 
 pub use config::*;
 pub use engine::*;
-#[cfg(not(target_arch = "wasm32"))]
 pub use handle::*;
 pub use stats::*;
 
