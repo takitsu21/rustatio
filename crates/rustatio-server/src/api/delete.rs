@@ -2,7 +2,7 @@
 
 use crate::api::ServerState;
 use crate::services::persistence::InstanceSource;
-use crate::services::DeletedInstance;
+use crate::services::{DeletedInstance, ServiceError};
 
 impl ServerState {
     /// Delete one instance and remove its watch-folder hash when force-deleting a watched torrent.
@@ -10,7 +10,7 @@ impl ServerState {
         &self,
         id: &str,
         force: bool,
-    ) -> Result<Option<DeletedInstance>, String> {
+    ) -> Result<Option<DeletedInstance>, ServiceError> {
         let deleted = self.app.delete_instance_with_metadata(id, force).await?;
         if force {
             if let Some(item) = &deleted {
@@ -27,7 +27,7 @@ impl ServerState {
         &self,
         ids: &[String],
         force: bool,
-    ) -> (Vec<DeletedInstance>, Vec<(String, String)>) {
+    ) -> (Vec<DeletedInstance>, Vec<(String, ServiceError)>) {
         let (deleted, failed) = self.app.delete_instances_with_metadata(ids, force).await;
         if force {
             let hashes: Vec<[u8; 20]> = deleted

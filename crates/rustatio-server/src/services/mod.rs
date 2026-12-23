@@ -1,3 +1,4 @@
+pub mod error;
 pub mod events;
 pub mod gluetun;
 pub mod instance;
@@ -8,6 +9,7 @@ pub mod state;
 pub mod vpn_port_sync;
 pub mod watch;
 
+pub use error::ServiceError;
 pub use events::{EventBroadcaster, InstanceEvent, LogEvent};
 pub use instance::{InstanceInfo, ServerPeerLookup};
 pub use lifecycle::InstanceLifecycle;

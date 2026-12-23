@@ -257,7 +257,8 @@ impl McpServer {
                 .app
                 .save_workflows(input.into())
                 .await
-                .map(|()| serde_json::json!({"saved": true})),
+                .map(|()| serde_json::json!({"saved": true}))
+                .map_err(Into::into),
         )
     }
 

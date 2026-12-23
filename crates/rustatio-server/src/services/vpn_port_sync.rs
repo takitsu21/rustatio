@@ -97,7 +97,10 @@ async fn sync_once(state: &AppState, client: &GluetunClient) -> Result<(), Strin
         return Ok(());
     }
 
-    let updated = state.apply_vpn_forwarded_port(port).await?;
+    let updated = state
+        .apply_vpn_forwarded_port(port)
+        .await
+        .map_err(|e| format!("Failed to update synced port: {e}"))?;
     tracing::info!(
         "Detected new VPN forwarded port {} and updated {} synced instance(s)",
         port,

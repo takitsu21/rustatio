@@ -6,7 +6,7 @@
 
 use crate::api::{middleware, ServerState};
 use crate::services::persistence::{CustomPreset, DefaultPreset, WatchSettings};
-use crate::services::{AppState, InstanceInfo, InstanceLifecycle};
+use crate::services::{AppState, InstanceInfo, InstanceLifecycle, ServiceError};
 use rmcp::model::CallToolResult;
 use rustatio_core::{validate_torrent_path, FakerConfig, FakerStats, TorrentSummary};
 use serde_json::{json, Value};
@@ -216,11 +216,11 @@ impl rustatio_mcp::PresetStore for ServerPresetStore<'_> {
     }
 
     async fn upsert(&self, preset: rustatio_mcp::PresetRecord) -> Result<(), String> {
-        self.state.app.upsert_custom_preset(custom_preset(preset)).await
+        self.state.app.upsert_custom_preset(custom_preset(preset)).await.map_err(Into::into)
     }
 
     async fn delete(&self, id: &str) -> Result<(), String> {
-        self.state.app.delete_custom_preset(id).await
+        self.state.app.delete_custom_preset(id).await.map_err(Into::into)
     }
 
     async fn get_default(&self) -> Option<rustatio_mcp::DefaultRecord> {
@@ -228,7 +228,7 @@ impl rustatio_mcp::PresetStore for ServerPresetStore<'_> {
     }
 
     async fn set_default(&self, preset: Option<rustatio_mcp::DefaultRecord>) -> Result<(), String> {
-        self.state.app.set_default_preset(preset.map(default_preset)).await
+        self.state.app.set_default_preset(preset.map(default_preset)).await.map_err(Into::into)
     }
 }
 
@@ -298,7 +298,7 @@ async fn run_action(
     app: &AppState,
     id: &str,
     action: rustatio_mcp::BatchAction,
-) -> Result<Option<FakerStats>, String> {
+) -> Result<Option<FakerStats>, ServiceError> {
     match action {
         rustatio_mcp::BatchAction::Start => app.start_instance(id).await.map(|()| None),
         rustatio_mcp::BatchAction::Stop => app.stop_instance(id).await.map(Some),
@@ -308,14 +308,14 @@ async fn run_action(
     }
 }
 
-fn action_value(id: &str, result: Result<Option<FakerStats>, String>) -> Value {
+fn action_value(id: &str, result: Result<Option<FakerStats>, ServiceError>) -> Value {
     match result {
         Ok(Some(stats)) => match rustatio_mcp::sanitize_stats(&stats) {
             Ok(stats) => json!({ "id": id, "ok": true, "stats": stats }),
             Err(error) => json!({ "id": id, "ok": false, "error": error }),
         },
         Ok(None) => json!({ "id": id, "ok": true }),
-        Err(error) => json!({ "id": id, "ok": false, "error": error }),
+        Err(error) => json!({ "id": id, "ok": false, "error": error.to_string() }),
     }
 }
 
@@ -326,6 +326,16 @@ pub async fn run_batch(app: &AppState, ids: &[String], action: rustatio_mcp::Bat
         results.push(action_value(id, result));
     }
     json!({ "action": action.name(), "results": results })
+}
+
+fn named_failures(failed: Vec<(String, ServiceError)>) -> HashMap<String, String> {
+    failed
+        .into_iter()
+        .map(|(id, error)| {
+            let message = error.message_for(&id);
+            (id, message)
+        })
+        .collect()
 }
 
 enum UpdateStep {
@@ -416,7 +426,7 @@ pub async fn update_instances(
         app.bulk_update_configs(entries).await
     };
     let succeeded: HashSet<String> = succeeded.into_iter().collect();
-    let failed: HashMap<String, String> = failed.into_iter().collect();
+    let failed = named_failures(failed);
     let mut results = Vec::with_capacity(steps.len());
 
     for step in steps {
@@ -470,7 +480,7 @@ pub async fn delete_instances(state: &ServerState, ids: &[String], force: bool) 
     let deleted: Vec<String> =
         ids.iter().filter(|id| succeeded_ids.contains(id)).cloned().collect();
     let succeeded: HashSet<String> = succeeded_ids.into_iter().collect();
-    let failed: HashMap<String, String> = failed_pairs.into_iter().collect();
+    let failed = named_failures(failed_pairs);
 
     let results: Vec<Value> = ids
         .iter()
@@ -532,7 +542,7 @@ async fn add_torrent_result(
     let mut tags_error = None;
     if !tags.is_empty() {
         if let Err(error) = app.update_instance_tags(&id, tags.clone()).await {
-            tags_error = Some(error);
+            tags_error = Some(error.to_string());
         }
     }
 
@@ -541,7 +551,7 @@ async fn add_torrent_result(
     if input.start.unwrap_or(false) {
         match app.start_instance(&id).await {
             Ok(()) => started = true,
-            Err(error) => start_error = Some(error),
+            Err(error) => start_error = Some(error.to_string()),
         }
     }
 
