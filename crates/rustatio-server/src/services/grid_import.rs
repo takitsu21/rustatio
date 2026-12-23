@@ -96,7 +96,7 @@ impl GridImport {
         let mut imported = Vec::new();
         for summary in std::mem::take(&mut self.torrents) {
             let id = app.next_instance_id();
-            let faker_config = config.faker_config(&*app.workflows.read().await);
+            let faker_config = config.faker_config(&*app.settings.workflows.read().await);
             let context = InstanceBuildContext::new(
                 &id,
                 summary.to_info(),

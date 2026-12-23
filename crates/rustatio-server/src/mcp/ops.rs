@@ -145,7 +145,7 @@ pub async fn update_watch_config(
 
 pub async fn get_default_config(state: &ServerState) -> Value {
     let defaults = state.app.get_effective_default_config().await;
-    let config = state.app.workflows.read().await.apply(defaults);
+    let config = state.app.settings.workflows.read().await.apply(defaults);
     json!({ "config": config })
 }
 
@@ -533,7 +533,7 @@ async fn add_torrent_result(
         .unwrap_or_default();
 
     let defaults = app.get_effective_default_config().await;
-    let mut config = app.workflows.read().await.apply(defaults);
+    let mut config = app.settings.workflows.read().await.apply(defaults);
     if let Some(settings) = &input.settings {
         settings.apply(&mut config).map_err(|error| error.to_string())?;
     }
@@ -654,7 +654,7 @@ mod tests {
         }))?;
         app.save_workflows(input.into()).await?;
         let id = add(&app, "automation.txt", &[]).await?;
-        let default = app.workflows.read().await.default.clone();
+        let default = app.settings.workflows.read().await.default.clone();
         assert!(default.is_some());
         assert!(app
             .list_instances()
@@ -669,7 +669,7 @@ mod tests {
             .await
             .iter()
             .any(|info| { info.id == id && info.config.workflow.is_none() }));
-        assert_eq!(app.workflows.read().await.default, default);
+        assert_eq!(app.settings.workflows.read().await.default, default);
         Ok(())
     }
 
@@ -795,7 +795,7 @@ mod tests {
         let saved =
             app.get_default_config().await.ok_or_else(|| io::Error::other("missing default"))?;
         assert_eq!(saved.upload_rate, 321.0);
-        app.workflows.write().await.default = Some(serde_json::from_value(json!({
+        app.settings.workflows.write().await.default = Some(serde_json::from_value(json!({
             "name":"Pause","blocks":[{"kind":"update","next":1},{"kind":"idle"}]
         }))?);
         assert_eq!(get_default_config(&state).await["config"]["workflow"]["name"], "Pause");
