@@ -53,6 +53,7 @@ pub fn stats_from_runtime(
         torrent_completion: runtime.torrent_completion,
         seeders: runtime.seeders,
         leechers: runtime.leechers,
+        peers_known: false,
         state,
         is_idling: runtime.is_idling,
         idling_reason: runtime.idling_reason.clone(),
