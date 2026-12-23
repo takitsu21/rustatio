@@ -36,6 +36,11 @@ pub const TRACKER_UNAVAILABLE: &str = "Tracker unavailable";
 /// Error message used when the tracker permanently rejects the torrent.
 pub const TRACKER_NOT_FOUND: &str = "Torrent not found on tracker";
 
+/// Used until the tracker sends a usable interval.
+const DEFAULT_ANNOUNCE_INTERVAL: Duration = Duration::from_mins(30);
+/// Longest interval accepted from a tracker.
+const MAX_ANNOUNCE_INTERVAL: Duration = Duration::from_hours(24);
+
 const DEFAULT_UPLOAD_RATE: f64 = 50.0;
 const DEFAULT_DOWNLOAD_RATE: f64 = 100.0;
 const DEFAULT_PORT: u16 = 6881;
@@ -327,7 +332,7 @@ pub enum PostStopAction {
     DeleteInstance,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum FakerState {
     Idle,
     Starting,
@@ -525,6 +530,14 @@ fn completion_from_left(total_size: u64, left: u64) -> f64 {
         (total_size.saturating_sub(left) as f64 / total_size as f64) * 100.0
     } else {
         100.0
+    }
+}
+
+/// Turn the interval sent by a tracker into a safe duration.
+fn announce_interval(seconds: i64) -> Duration {
+    match u64::try_from(seconds) {
+        Ok(seconds) if seconds > 0 => Duration::from_secs(seconds).min(MAX_ANNOUNCE_INTERVAL),
+        _ => DEFAULT_ANNOUNCE_INTERVAL,
     }
 }
 
@@ -821,7 +834,7 @@ impl RatioFaker {
             tracker_id: None,
             start_time: Instant::now(),
             last_update: Instant::now(),
-            announce_interval: Duration::from_mins(30), // Default 30 minutes
+            announce_interval: DEFAULT_ANNOUNCE_INTERVAL,
             last_scrape: Instant::now(),
             scrape_supported: true,
         })
@@ -916,7 +929,7 @@ impl RatioFaker {
         self.seed_tracker_retry_if_needed();
         self.rebase_timers_from_elapsed(now);
         self.tracker_id = None;
-        self.announce_interval = Duration::from_mins(30);
+        self.announce_interval = DEFAULT_ANNOUNCE_INTERVAL;
         self.last_scrape = now;
         self.scrape_supported = true;
     }
@@ -937,7 +950,7 @@ impl RatioFaker {
 
     fn apply_announce_success(&mut self, response: &AnnounceResponse) {
         self.clear_tracker_error();
-        self.announce_interval = Duration::from_secs(response.interval as u64);
+        self.announce_interval = announce_interval(response.interval);
         let now = Instant::now();
         self.stats.last_announce = Some(now);
         self.stats.next_announce = Some(now + self.announce_interval);
@@ -951,8 +964,12 @@ impl RatioFaker {
     }
 
     fn note_announce_failure(&mut self, error: &FakerError) {
-        self.apply_tracker_error(error);
-        if !matches!(self.stats.state, FakerState::Stopped) {
+        // Keep a pause or stop requested while the announce was in flight: a tracker
+        // error schedules a retry, which would start the torrent again.
+        if matches!(self.stats.state, FakerState::Starting | FakerState::Running) {
+            self.apply_tracker_error(error);
+        }
+        if !matches!(self.stats.state, FakerState::Stopping | FakerState::Stopped) {
             self.stats.next_announce = Some(Instant::now() + Duration::from_secs(30));
         }
     }
@@ -987,7 +1004,8 @@ impl RatioFaker {
             }
         }
 
-        if !matches!(self.stats.state, FakerState::Stopped) {
+        // Keep a pause or stop requested while the announce was in flight.
+        if matches!(self.stats.state, FakerState::Starting) {
             self.stats.state = FakerState::Running;
         }
     }
@@ -1361,6 +1379,8 @@ impl RatioFaker {
         }
     }
 
+    /// Scrapes only refresh peer counts: many trackers do not support them, so
+    /// only announces decide whether the tracker accepts the torrent.
     fn apply_scrape_result(
         &mut self,
         result: &Result<crate::protocol::tracker::ScrapeResponse>,
@@ -1368,7 +1388,6 @@ impl RatioFaker {
     ) {
         match result {
             Ok(scrape_response) => {
-                self.clear_tracker_error();
                 self.stats.seeders = scrape_response.complete;
                 self.stats.leechers = scrape_response.incomplete;
                 self.last_scrape = now;
@@ -1379,7 +1398,6 @@ impl RatioFaker {
                 );
             }
             Err(e) => {
-                self.apply_tracker_error(e);
                 log_warn!("Scrape failed, disabling periodic scrape: {}", e);
                 self.scrape_supported = false;
             }
@@ -1415,7 +1433,15 @@ impl RatioFaker {
         should_retry_tracker(self.stats.state, self.stats.tracker_error.as_deref())
     }
 
-    pub fn recover_tracker(&mut self) -> Result<()> {
+    /// Announce again after a temporary tracker failure.
+    pub async fn recover_tracker(&mut self) -> Result<FakerStats> {
+        let plan = self.begin_recovery()?;
+        let result = plan.execute().await;
+        self.apply_start_result(result);
+        Ok(self.stats_snapshot())
+    }
+
+    fn begin_recovery(&mut self) -> Result<AnnouncePlan> {
         if !self.can_retry_tracker() {
             return Err(FakerError::InvalidState("tracker retry not available".to_string()));
         }
@@ -1423,7 +1449,7 @@ impl RatioFaker {
         self.reset_session_state_for_start(false);
         self.start_time = Instant::now();
         self.last_update = Instant::now();
-        Ok(())
+        Ok(self.build_periodic_announce_plan())
     }
 
     /// Update only the stats without announcing to tracker (for live updates)
@@ -1555,8 +1581,13 @@ impl RatioFaker {
         Ok(response)
     }
 
-    /// Pause the faker
+    /// Pause the faker. Does nothing unless it is starting or running.
     pub fn pause(&mut self) -> Result<()> {
+        if !matches!(self.stats.state, FakerState::Starting | FakerState::Running) {
+            log_debug!("Not running, skipping pause");
+            return Ok(());
+        }
+
         log_info!("Pausing ratio faker");
         self.stats.state = FakerState::Paused;
         self.stats.is_idling = false;
@@ -1566,8 +1597,13 @@ impl RatioFaker {
         Ok(())
     }
 
-    /// Resume the faker
+    /// Resume the faker. Does nothing unless it is paused.
     pub fn resume(&mut self) -> Result<()> {
+        if !matches!(self.stats.state, FakerState::Paused) {
+            log_debug!("Not paused, skipping resume");
+            return Ok(());
+        }
+
         log_info!("Resuming ratio faker");
         let now = Instant::now();
         self.stats.state = FakerState::Running;
@@ -1789,14 +1825,13 @@ impl RatioFaker {
         config: &FakerConfig,
         torrent_size: u64,
     ) {
-        // Upload progress (based on session uploaded)
+        // Upload progress (cumulative, like the stop condition)
         if let Some(target) = config.stop_at_uploaded {
-            stats.upload_progress =
-                ((stats.session_uploaded as f64 / target as f64) * 100.0).min(100.0);
+            stats.upload_progress = ((stats.uploaded as f64 / target as f64) * 100.0).min(100.0);
 
             // Calculate ETA
             if stats.average_upload_rate > 0.0 {
-                let remaining = target.saturating_sub(stats.session_uploaded);
+                let remaining = target.saturating_sub(stats.uploaded);
                 let eta_secs = (remaining as f64 / 1024.0) / stats.average_upload_rate;
                 stats.eta_uploaded = Some(Duration::from_secs_f64(eta_secs));
             }
@@ -1805,10 +1840,10 @@ impl RatioFaker {
             stats.eta_uploaded = None;
         }
 
-        // Download progress (based on session downloaded)
+        // Download progress (cumulative, like the stop condition)
         if let Some(target) = config.stop_at_downloaded {
             stats.download_progress =
-                ((stats.session_downloaded as f64 / target as f64) * 100.0).min(100.0);
+                ((stats.downloaded as f64 / target as f64) * 100.0).min(100.0);
         } else {
             stats.download_progress = 0.0;
         }
@@ -1895,8 +1930,7 @@ impl RatioFakerHandle {
     pub async fn recover_tracker(&self) -> Result<FakerStats> {
         let plan = {
             let mut guard = self.inner.lock().await;
-            guard.recover_tracker()?;
-            guard.build_periodic_announce_plan()
+            guard.begin_recovery()?
         };
 
         let result = plan.execute().await;
@@ -2851,7 +2885,7 @@ mod tests {
         )));
         assert_eq!(faker.stats.tracker_retry_attempt, 1);
 
-        faker.recover_tracker().unwrap_or_else(|_| panic!("failed to arm recovery"));
+        assert!(faker.begin_recovery().is_ok());
         faker.apply_start_result(Ok(AnnounceResponse {
             interval: 1800,
             min_interval: None,
@@ -2902,13 +2936,13 @@ mod tests {
         )));
         assert_eq!(faker.stats.tracker_retry_attempt, 1);
 
-        faker.recover_tracker().unwrap_or_else(|_| panic!("failed to arm recovery"));
+        assert!(faker.begin_recovery().is_ok());
         faker.apply_start_result(Err(FakerError::TrackerError(TrackerError::HttpError(
             "still refused".to_string(),
         ))));
         assert_eq!(faker.stats.tracker_retry_attempt, 2);
 
-        faker.recover_tracker().unwrap_or_else(|_| panic!("failed to arm recovery"));
+        assert!(faker.begin_recovery().is_ok());
         faker.apply_start_result(Err(FakerError::TrackerError(TrackerError::HttpError(
             "still refused".to_string(),
         ))));
@@ -3086,5 +3120,176 @@ mod tests {
         assert!(should_delete_instance(&stats));
         stats.post_stop_action = PostStopAction::StopSeeding;
         assert!(!should_delete_instance(&stats));
+    }
+
+    fn announce_response(interval: i64) -> AnnounceResponse {
+        AnnounceResponse {
+            interval,
+            min_interval: None,
+            tracker_id: None,
+            complete: 5,
+            incomplete: 3,
+            warning: None,
+        }
+    }
+
+    #[test]
+    fn invalid_announce_intervals_do_not_panic() -> Result<()> {
+        for (interval, expected) in [
+            (-1, DEFAULT_ANNOUNCE_INTERVAL),
+            (0, DEFAULT_ANNOUNCE_INTERVAL),
+            (i64::MIN, DEFAULT_ANNOUNCE_INTERVAL),
+            (i64::MAX, MAX_ANNOUNCE_INTERVAL),
+            (900, Duration::from_mins(15)),
+        ] {
+            let mut faker = RatioFaker::new(torrent([25u8; 20]), FakerConfig::default(), None)?;
+            faker.begin_start();
+            faker.apply_start_result(Ok(announce_response(interval)));
+
+            assert_eq!(faker.stats.state, FakerState::Running);
+            assert_eq!(faker.announce_interval, expected, "interval {interval}");
+            assert!(faker.stats.next_announce.is_some());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn failed_scrape_keeps_the_torrent_running() -> Result<()> {
+        for error in [
+            TrackerError::HttpError("HTTP status: 404 Not Found".to_string()),
+            TrackerError::InvalidResponse("Torrent not found in scrape response".to_string()),
+        ] {
+            let mut faker = RatioFaker::new(torrent([26u8; 20]), FakerConfig::default(), None)?;
+            faker.begin_start();
+            faker.apply_start_result(Ok(announce_response(1800)));
+            faker.apply_scrape_result(&Err(error.into()), Instant::now());
+
+            assert_eq!(faker.stats.state, FakerState::Running);
+            assert!(faker.stats.tracker_error.is_none());
+            assert!(faker.stats.next_announce.is_some());
+            assert!(!faker.scrape_supported);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn successful_scrape_does_not_cancel_a_pending_announce_retry() -> Result<()> {
+        let mut faker = RatioFaker::new(torrent([27u8; 20]), FakerConfig::default(), None)?;
+        faker.mark_tracker_invalid(TRACKER_UNAVAILABLE);
+        let scrape = crate::protocol::tracker::ScrapeResponse {
+            complete: 8,
+            incomplete: 2,
+            downloaded: 1,
+            name: None,
+        };
+        faker.apply_scrape_result(&Ok(scrape), Instant::now());
+
+        assert_eq!(faker.stats.seeders, 8);
+        assert!(faker.can_retry_tracker());
+        assert!(faker.stats.tracker_retry_at_ms.is_some());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn tracker_recovery_announces_and_returns_to_running(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let announce = format!("http://{}/announce", listener.local_addr()?);
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await?;
+            let mut request = [0u8; 2048];
+            let _ = stream.read(&mut request).await?;
+            let body = "d8:completei5e10:incompletei3e8:intervali1800ee";
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(format!("{head}{body}").as_bytes()).await
+        });
+
+        let torrent = torrent_with_announce([28u8; 20], announce);
+        let client = reqwest::Client::builder().no_proxy().build()?;
+        let mut faker = RatioFaker::new(torrent, FakerConfig::default(), Some(client))?;
+        faker.mark_tracker_invalid(TRACKER_UNAVAILABLE);
+
+        let stats = faker.recover_tracker().await?;
+        server.await??;
+
+        assert_eq!(stats.state, FakerState::Running);
+        assert_eq!(stats.announce_count, 1);
+        assert_eq!(stats.seeders, 5);
+        assert!(stats.tracker_error.is_none());
+        assert!(faker.stats.next_announce.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn pause_and_resume_only_apply_to_active_torrents() -> Result<()> {
+        let mut faker = RatioFaker::new(torrent([29u8; 20]), FakerConfig::default(), None)?;
+        faker.pause()?;
+        assert_eq!(faker.stats.state, FakerState::Stopped);
+        faker.resume()?;
+        assert_eq!(faker.stats.state, FakerState::Stopped);
+
+        faker.stats.state = FakerState::Running;
+        faker.pause()?;
+        assert_eq!(faker.stats.state, FakerState::Paused);
+        faker.resume()?;
+        assert_eq!(faker.stats.state, FakerState::Running);
+        Ok(())
+    }
+
+    #[test]
+    fn pausing_during_the_first_announce_is_kept() -> Result<()> {
+        let mut faker = RatioFaker::new(torrent([30u8; 20]), FakerConfig::default(), None)?;
+        faker.begin_start();
+        faker.pause()?;
+        faker.apply_start_result(Ok(announce_response(1800)));
+        assert_eq!(faker.stats.state, FakerState::Paused);
+        Ok(())
+    }
+
+    #[test]
+    fn failed_announce_keeps_a_pause_or_stop_requested_meanwhile() -> Result<()> {
+        let failure = || {
+            Err(FakerError::TrackerError(TrackerError::HttpError("connection refused".to_string())))
+        };
+
+        for state in [FakerState::Paused, FakerState::Stopping, FakerState::Stopped] {
+            let mut faker = RatioFaker::new(torrent([32u8; 20]), FakerConfig::default(), None)?;
+            faker.stats.state = state;
+            faker.apply_start_result(failure());
+            faker.apply_periodic_announce_result(failure());
+
+            assert_eq!(faker.stats.state, state);
+            assert!(faker.stats.tracker_error.is_none(), "{state:?}");
+            assert!(faker.stats.tracker_retry_at_ms.is_none(), "{state:?}");
+            // A paused torrent announces again once resumed.
+            assert_eq!(faker.stats.next_announce.is_some(), state == FakerState::Paused);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn transfer_progress_counts_earlier_sessions_like_the_stop_rules() -> Result<()> {
+        let config = FakerConfig {
+            stop_at_uploaded: Some(1000 * 1024),
+            stop_at_downloaded: Some(1000 * 1024),
+            ..FakerConfig::default()
+        };
+        let mut faker = RatioFaker::new(torrent([31u8; 20]), config.clone(), None)?;
+        faker.stats.uploaded = 950 * 1024;
+        faker.stats.session_uploaded = 50 * 1024;
+        faker.stats.downloaded = 750 * 1024;
+        faker.stats.session_downloaded = 50 * 1024;
+        faker.stats.average_upload_rate = 10.0;
+        RatioFaker::update_progress_and_eta_with_size(&mut faker.stats, &config, 1024);
+
+        assert!((faker.stats.upload_progress - 95.0).abs() < 1e-9);
+        assert!((faker.stats.download_progress - 75.0).abs() < 1e-9);
+        assert_eq!(faker.stats.eta_uploaded, Some(Duration::from_secs(5)));
+        Ok(())
     }
 }
