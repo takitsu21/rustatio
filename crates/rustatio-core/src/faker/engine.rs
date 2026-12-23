@@ -332,6 +332,13 @@ impl RatioFaker {
         })
     }
 
+    /// Continue from the seed time of earlier sessions.
+    #[must_use]
+    pub const fn with_seed_time(mut self, seed_time: Duration) -> Self {
+        self.stats.total_seed_time = seed_time;
+        self
+    }
+
     /// Start the ratio faking session
     pub async fn start(&mut self) -> Result<()> {
         if let Some(plan) = self.begin_start() {
@@ -1216,7 +1223,11 @@ impl RatioFaker {
             0.0
         };
 
-        stats.elapsed_time = now.duration_since(start_time);
+        let elapsed_time = now.duration_since(start_time);
+        if stats.left == 0 {
+            stats.total_seed_time += elapsed_time.saturating_sub(stats.elapsed_time);
+        }
+        stats.elapsed_time = elapsed_time;
 
         // Torrent completion percentage
         stats.torrent_completion = completion_from_left(torrent_size, stats.left);

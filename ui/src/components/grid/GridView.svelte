@@ -97,7 +97,7 @@
     }
   });
 
-  async function handleContextAction(actionId, instance) {
+  async function handleContextAction(actionId, instance, deleteFiles) {
     if (!instance) return;
     try {
       switch (actionId) {
@@ -127,7 +127,7 @@
           }
           break;
         case 'delete':
-          await gridActions.deleteInstance(instance.id);
+          await gridActions.deleteInstance(instance.id, deleteFiles);
           break;
       }
     } catch (error) {

@@ -18,6 +18,8 @@ pub struct PersistedInstance {
     pub config: FakerConfig,
     pub cumulative_uploaded: u64,
     pub cumulative_downloaded: u64,
+    #[serde(default)]
+    pub seed_time_secs: u64,
     pub state: FakerState,
     pub created_at: u64,
     pub updated_at: u64,

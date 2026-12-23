@@ -82,6 +82,7 @@ mod tests {
             config: rustatio_core::faker::FakerConfig::default(),
             cumulative_uploaded: 0,
             cumulative_downloaded: 0,
+            seed_time_secs: 0,
             state: rustatio_core::faker::FakerState::Stopped,
             created_at: 1,
             updated_at: 1,

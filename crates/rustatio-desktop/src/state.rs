@@ -64,6 +64,7 @@ fn build_persisted_instance(id: u32, instance: &FakerInstance, now: u64) -> Pers
         config,
         cumulative_uploaded: stats.uploaded,
         cumulative_downloaded: stats.downloaded,
+        seed_time_secs: stats.total_seed_time.as_secs(),
         state: stats.state,
         created_at: instance.created_at,
         updated_at: now,
@@ -572,7 +573,7 @@ mod tests {
         insert_instance(&state, 6, FakerConfig::default()).await;
         assert!(state.save_state().await.is_ok());
 
-        assert_eq!(state.delete_instances(vec![5, 9]).await, (vec![5], vec![9]));
+        assert_eq!(state.delete_instances(vec![5, 9], false).await.0, [5]);
         let saved = persistence::load_state();
         assert!(!saved.instances.contains_key(&5));
         assert!(saved.instances.contains_key(&6));

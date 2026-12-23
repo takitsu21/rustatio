@@ -564,6 +564,39 @@ fn workflow_conditions_cross_on_elapsed_time() -> std::result::Result<(), Box<dy
 }
 
 #[test]
+fn seed_time_adds_up_across_sessions_once_the_torrent_is_complete(
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let workflow = serde_json::json!({
+        "name": "Seed time",
+        "blocks": [
+            {"kind": "update", "next": 1},
+            {"kind": "condition", "metric": "seed_hours", "op": ">=", "value": 2, "next": 2},
+            {"kind": "stop"}
+        ]
+    });
+    let config = FakerConfig { completion_percent: 100.0, ..FakerConfig::default() };
+    let (faker, now) = running_faker([13; 20], workflow, config)?;
+    let mut faker = faker.with_seed_time(Duration::from_secs(3600));
+    faker.start_time = now;
+
+    assert!(!faker.tick(now + Duration::from_secs(600)).stop);
+    assert_eq!(faker.stats.total_seed_time.as_secs(), 4200);
+
+    faker.reset_session_state_for_start(true);
+    faker.stats.state = FakerState::Running;
+    faker.start_time = now + Duration::from_secs(5000);
+    faker.stats.left = 1 << 40;
+    assert!(!faker.tick(now + Duration::from_mins(100)).stop);
+    assert_eq!(faker.stats.total_seed_time.as_secs(), 4200);
+
+    faker.stats.left = 0;
+    assert!(faker.tick(now + Duration::from_mins(150)).stop);
+    assert_eq!(faker.stats.elapsed_time.as_secs(), 4000);
+    assert_eq!(faker.stats.total_seed_time.as_secs(), 7200);
+    Ok(())
+}
+
+#[test]
 fn workflow_delete_file_sets_action_and_flag() -> std::result::Result<(), Box<dyn std::error::Error>>
 {
     let (mut faker, now) = running_faker(

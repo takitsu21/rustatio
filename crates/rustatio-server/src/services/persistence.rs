@@ -54,6 +54,8 @@ pub struct PersistedRuntime {
     pub session_downloaded: u64,
     pub session_ratio: f64,
     pub elapsed_secs: u64,
+    #[serde(default)]
+    pub seed_time_secs: u64,
     pub current_upload_rate: f64,
     pub current_download_rate: f64,
     pub average_upload_rate: f64,

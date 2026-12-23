@@ -25,6 +25,14 @@ pub struct GridIdsRequest {
 }
 
 #[derive(Deserialize)]
+pub struct GridDeleteRequest {
+    pub ids: Vec<String>,
+    /// Also delete the `.torrent` files of watch-folder instances.
+    #[serde(default)]
+    pub delete_files: bool,
+}
+
+#[derive(Deserialize)]
 pub struct GridTagRequest {
     pub ids: Vec<String>,
     #[serde(default)]
@@ -187,9 +195,15 @@ pub async fn grid_resume(
 
 pub async fn grid_delete(
     State(state): State<ServerState>,
-    Json(request): Json<GridIdsRequest>,
+    Json(request): Json<GridDeleteRequest>,
 ) -> Response {
-    let (deleted, failed) = state.delete_instances(&request.ids, true).await;
+    let (ids, mut failed) = if request.delete_files {
+        state.delete_watch_files(request.ids).await
+    } else {
+        (request.ids, Vec::new())
+    };
+    let (deleted, not_deleted) = state.delete_instances(&ids, true).await;
+    failed.extend(not_deleted);
     let succeeded = deleted.into_iter().map(|item| item.id).collect();
     let failed = failed.into_iter().map(named_error).collect();
     ApiSuccess::response(GridActionResponse { succeeded, failed })

@@ -17,6 +17,7 @@ pub fn runtime_from_stats(stats: &FakerStats) -> PersistedRuntime {
         session_downloaded: stats.session_downloaded,
         session_ratio: stats.session_ratio,
         elapsed_secs: stats.elapsed_time.as_secs(),
+        seed_time_secs: stats.total_seed_time.as_secs(),
         current_upload_rate: stats.current_upload_rate,
         current_download_rate: stats.current_download_rate,
         average_upload_rate: stats.average_upload_rate,
@@ -65,6 +66,7 @@ pub fn stats_from_runtime(
         session_downloaded: runtime.session_downloaded,
         session_ratio: runtime.session_ratio,
         elapsed_time: Duration::from_secs(runtime.elapsed_secs),
+        total_seed_time: Duration::from_secs(runtime.seed_time_secs),
         current_upload_rate: runtime.current_upload_rate,
         current_download_rate: runtime.current_download_rate,
         average_upload_rate: runtime.average_upload_rate,
@@ -109,11 +111,13 @@ mod tests {
         stats.stop_condition_met = true;
         stats.post_stop_action = PostStopAction::DeleteInstance;
         stats.delete_torrent_file = true;
+        stats.total_seed_time = Duration::from_hours(30);
 
         let runtime = runtime_from_stats(&stats);
         let restored = stats_from_runtime(&runtime, stats.state, PostStopAction::Idle);
         assert!(restored.stop_condition_met);
         assert!(restored.delete_torrent_file);
+        assert_eq!(restored.total_seed_time, Duration::from_hours(30));
         assert_eq!(restored.post_stop_action, PostStopAction::DeleteInstance);
 
         let legacy = PersistedRuntime { post_stop_action: None, ..runtime };

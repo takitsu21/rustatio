@@ -99,6 +99,11 @@ test('preview routes groups and evaluates metric boundaries', () => {
       stats: { downloaded: 2 * 2 ** 30 + offset * 1024 },
     }),
     hours: offset => ({ value: 2, ratio: 2, stats: { elapsed_time: { secs: 7200 + offset } } }),
+    seed_hours: offset => ({
+      value: 2,
+      ratio: 2,
+      stats: { total_seed_time: { secs: 7200 + offset } },
+    }),
     seeders: offset => ({ value: 10, ratio: 2, stats: { seeders: 10 + offset } }),
     leechers: offset => ({ value: 10, ratio: 2, stats: { leechers: 10 + offset } }),
     completion: offset => ({ value: 50, ratio: 2, stats: { torrent_completion: 50 + offset } }),

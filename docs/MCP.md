@@ -366,6 +366,10 @@ a copy, pass a saved workflow or a new graph to `update_instances`:
 }
 ```
 
+Two metrics measure time. `hours` counts the current session and restarts with
+it. `seed_hours` adds up every session, counting only time with the full
+torrent, which suits trackers that require a minimum seed time.
+
 `next` and `otherwise` are zero-based block indices for the Yes and No paths.
 Use `and` (all match) or `or` (any match) with 2–32 conditions evaluated
 against the same statistics. Chain groups via their Yes or No outputs. For

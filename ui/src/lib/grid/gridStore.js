@@ -192,8 +192,9 @@ function transition(ids, starting) {
   return changeState(ids, starting ? api.gridStart : api.gridStop, starting);
 }
 
-function remove(ids) {
-  return runAction(ids, api.gridDelete, successful => {
+function remove(ids, deleteFiles) {
+  const request = targets => api.gridDelete(targets, deleteFiles);
+  return runAction(ids, request, successful => {
     selectedIds.update(selected => {
       const next = new Set(selected);
       for (const id of successful) next.delete(id);
@@ -341,10 +342,10 @@ export const gridActions = {
     return changeState(resumable, api.gridResume, true);
   },
 
-  gridDelete: async () => {
+  gridDelete: async deleteFiles => {
     const ids = gridActions.getSelectedIds();
     if (ids.length === 0) return;
-    return remove(ids);
+    return remove(ids, deleteFiles);
   },
 
   gridTag: async (addTags, removeTags) => {
@@ -378,7 +379,7 @@ export const gridActions = {
   stopInstance: id => transition([id], false),
   pauseInstance: id => changeState([id], api.gridPause, true, true),
   resumeInstance: id => changeState([id], api.gridResume, true),
-  deleteInstance: id => remove([id]),
+  deleteInstance: (id, deleteFiles) => remove([id], deleteFiles),
 
   selectByState: state => {
     const all = get(filteredGridInstances);

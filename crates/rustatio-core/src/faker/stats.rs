@@ -65,6 +65,10 @@ pub struct FakerStats {
     pub downloaded: u64, // Total downloaded across all sessions
     pub ratio: f64,      // Cumulative ratio: uploaded / torrent_size
 
+    /// Time seeded with the full torrent, across all sessions.
+    #[serde(default)]
+    pub total_seed_time: Duration,
+
     // === TORRENT STATE ===
     pub left: u64,               // Bytes left to download for THIS torrent
     pub torrent_completion: f64, // 0-100% of torrent downloaded
@@ -151,6 +155,7 @@ impl FakerStats {
             } else {
                 0.0
             },
+            total_seed_time: Duration::ZERO,
             left: 0,
             torrent_completion: config.completion_percent.clamp(0.0, 100.0),
             seeders: 0,
