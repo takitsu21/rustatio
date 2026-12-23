@@ -40,6 +40,7 @@ pub async fn delete_instance(
     }
 
     if deleted {
+        state.save_applied_change().await;
         log_and_emit!(&app, info, "Deleted instance {}", instance_id);
     } else {
         log::info!("Deleted instance {instance_id} (was not started)");
