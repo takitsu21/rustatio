@@ -1,7 +1,7 @@
 {
   "id": "seedbox",
   "name": "Seedbox Mode",
-  "description": "Emulates a dedicated seedbox - very high speeds",
+  "description": "Emulates a dedicated seedbox - very high speeds, always on",
   "icon": "server",
   "recommended": false,
   "settings": {
@@ -14,16 +14,54 @@
     "completionPercent": 100,
     "port": 51413,
     "selectedClient": "transmission",
-    "stopAtRatioEnabled": false,
+    "stopAtRatioEnabled": true,
+    "stopAtRatio": 5,
     "stopAtUploadedEnabled": false,
     "stopAtDownloadedEnabled": false,
-    "stopAtSeedTimeEnabled": false,
-    "idleWhenNoLeechers": true
+    "stopAtSeedTimeEnabled": true,
+    "stopAtSeedTimeHours": 168,
+    "idleWhenNoLeechers": true,
+    "workflow": {
+      "name": "Seedbox seeding",
+      "blocks": [
+        {
+          "kind": "update",
+          "x": 0,
+          "y": 0,
+          "next": 1
+        },
+        {
+          "kind": "or",
+          "conditions": [
+            {
+              "metric": "target",
+              "op": ">=",
+              "value": 5
+            },
+            {
+              "metric": "hours",
+              "op": ">=",
+              "value": 168
+            }
+          ],
+          "x": 270,
+          "y": 0,
+          "next": 2
+        },
+        {
+          "kind": "stop",
+          "x": 560,
+          "y": -70
+        }
+      ]
+    }
   },
   "tips": [
     "5 MB/s upload typical for budget seedboxes",
     "Low randomization - seedboxes have stable connections",
-    "Stops when no leechers - seedboxes seed until demand ends",
+    "No scheduled breaks - seedboxes run around the clock",
+    "Idles while there are no leechers",
+    "Stops at ratio 5.0 or after 7 days (whichever first)",
     "Only use if your account history shows seedbox usage"
   ]
 }

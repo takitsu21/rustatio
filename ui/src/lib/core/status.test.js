@@ -35,6 +35,7 @@ test('getIdlingReasonText handles snake_case and camelCase reasons', () => {
   assert.equal(getIdlingReasonText('noLeechers'), 'No leechers available');
   assert.equal(getIdlingReasonText('no_seeders'), 'No seeders available');
   assert.equal(getIdlingReasonText('stop_condition_met'), 'Stop condition met');
+  assert.equal(getIdlingReasonText('workflow_cycle'), 'Paused by workflow cycle');
 });
 
 test('getIdlingStatus avoids misleading fallback message', () => {

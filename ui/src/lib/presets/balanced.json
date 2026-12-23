@@ -1,7 +1,7 @@
 {
   "id": "balanced",
   "name": "Balanced Seeder",
-  "description": "Good ratio building speed with reasonable safety",
+  "description": "Steady ratio building with regular breaks",
   "icon": "scale",
   "recommended": true,
   "settings": {
@@ -14,16 +14,52 @@
     "completionPercent": 100,
     "selectedClient": "qbittorrent",
     "stopAtRatioEnabled": true,
-    "stopAtRatio": 2.0,
+    "stopAtRatio": 2,
     "stopAtUploadedEnabled": false,
     "stopAtDownloadedEnabled": false,
     "stopAtSeedTimeEnabled": false,
-    "idleWhenNoLeechers": false
+    "idleWhenNoLeechers": false,
+    "workflow": {
+      "name": "Balanced seeding",
+      "blocks": [
+        {
+          "kind": "update",
+          "x": 0,
+          "y": 0,
+          "next": 1
+        },
+        {
+          "kind": "condition",
+          "metric": "target",
+          "op": ">=",
+          "value": 2,
+          "x": 270,
+          "y": 0,
+          "next": 2,
+          "otherwise": 3
+        },
+        {
+          "kind": "stop",
+          "x": 560,
+          "y": -70
+        },
+        {
+          "kind": "cycle",
+          "seed_min": 3,
+          "seed_max": 6,
+          "pause_min": 1,
+          "pause_max": 3,
+          "x": 560,
+          "y": 80
+        }
+      ]
+    }
   },
   "tips": [
     "500 KB/s upload is realistic for modern connections",
     "No download since you are seeding a complete torrent",
     "20% randomization provides natural variance",
+    "Seeds for 3 to 6 hours, then pauses for 1 to 3 hours",
     "Stops at ratio 2.0 - safe target for most trackers"
   ]
 }

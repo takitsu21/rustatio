@@ -11,6 +11,10 @@ export function getIdlingReasonText(reason) {
     return 'No seeders available';
   }
 
+  if (reason === 'workflow_cycle') {
+    return 'Paused by workflow cycle';
+  }
+
   return null;
 }
 
