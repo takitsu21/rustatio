@@ -31,6 +31,12 @@ impl RatioFakerHandle {
         self.stats_rx.borrow().clone()
     }
 
+    /// Stats including transfers of a tick that still waits for the tracker,
+    /// which `stats_snapshot` only shows once the tick is done.
+    pub async fn current_stats(&self) -> FakerStats {
+        self.inner.lock().await.stats_snapshot()
+    }
+
     /// Read the latest stats without cloning the full snapshot (histories included).
     pub fn with_stats<R>(&self, f: impl FnOnce(&FakerStats) -> R) -> R {
         let stats = self.stats_rx.borrow();

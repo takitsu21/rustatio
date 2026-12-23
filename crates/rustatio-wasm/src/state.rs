@@ -85,7 +85,7 @@ pub fn edit_instance<T>(
 /// tracker answers continues from them.
 pub async fn stop(id: u32) -> Result<FakerStats, String> {
     let faker = faker(id)?;
-    let stats = faker.stats_snapshot();
+    let stats = faker.current_stats().await;
     edit_instance(id, |instance| {
         instance.cumulative_uploaded = stats.uploaded;
         instance.cumulative_downloaded = stats.downloaded;
@@ -299,6 +299,47 @@ mod tests {
                 release.send(()).map_err(|()| "tracker is gone")?;
                 stopping.await??;
                 assert!(faker(7).is_err());
+                Ok(())
+            })
+            .await
+    }
+
+    #[tokio::test]
+    async fn stop_keeps_transfers_of_a_tick_waiting_for_the_tracker(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (release, wait) = oneshot::channel();
+        let torrent =
+            TorrentInfo { announce: tracker(wait).await?, total_size: 1024, ..Default::default() };
+        let config =
+            FakerConfig { upload_rate: 1000.0, scrape_interval: 0, ..FakerConfig::default() };
+        let seed = InstanceSeed {
+            cumulative_uploaded: 0,
+            cumulative_downloaded: 0,
+            tags: Vec::new(),
+            created_at: 1,
+        };
+        put_instance(8, build_instance(torrent, config, seed)?);
+        faker(8)?.start().await?;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let handle = faker(8)?;
+                let ticking =
+                    tokio::task::spawn_local(async move { handle.update_stats_only().await });
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                assert!(!ticking.is_finished());
+
+                let stopping = tokio::task::spawn_local(stop(8));
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                let kept = edit_instance(8, |instance| instance.cumulative_uploaded)?;
+                assert!(kept > 0);
+
+                release.send(()).map_err(|()| "tracker is gone")?;
+                ticking.await??;
+                stopping.await??;
+                assert_eq!(faker(8)?.stats_snapshot().uploaded, kept);
                 Ok(())
             })
             .await

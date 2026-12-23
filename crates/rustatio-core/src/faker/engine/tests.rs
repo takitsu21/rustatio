@@ -1140,3 +1140,37 @@ fn transfer_progress_counts_earlier_sessions_like_the_stop_rules() -> Result<()>
     assert_eq!(faker.stats.eta_uploaded, Some(Duration::from_secs(5)));
     Ok(())
 }
+
+#[test]
+fn pending_tracker_requests_are_not_sent_again() -> Result<()> {
+    let config = FakerConfig { scrape_interval: 60, ..FakerConfig::default() };
+    let mut faker = RatioFaker::new(torrent([32u8; 20]), config, None)?;
+    let now = Instant::now() + Duration::from_mins(2);
+    faker.stats.state = FakerState::Running;
+    faker.stats.next_announce = Some(now);
+    faker.last_update = now;
+
+    let first = faker.plan_tick(now, true);
+    assert!(first.scrape.is_some());
+    assert!(first.announce.is_some());
+
+    let second = faker.plan_tick(now + Duration::from_secs(5), true);
+    assert!(second.scrape.is_none());
+    assert!(second.announce.is_none());
+    Ok(())
+}
+
+#[test]
+fn late_stop_result_does_not_stop_a_restarted_torrent() -> Result<()> {
+    let mut faker = RatioFaker::new(torrent([33u8; 20]), FakerConfig::default(), None)?;
+    faker.stats.state = FakerState::Running;
+    assert!(faker.begin_stop().is_some());
+    assert!(faker.begin_start().is_some());
+    faker.apply_start_result(Ok(announce_response(1800)));
+
+    faker.apply_stop_result(Ok(announce_response(1800)));
+
+    assert_eq!(faker.stats.state, FakerState::Running);
+    assert_eq!(faker.stats.announce_count, 1);
+    Ok(())
+}
