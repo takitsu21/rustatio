@@ -2,6 +2,11 @@ function formatNumber(value, digits = 1) {
   return parseFloat(value.toFixed(digits));
 }
 
+// Completion is stored as whole bytes, so 56% can come back as 55.99999999995422.
+export function roundPercent(value) {
+  return Math.round(value * 1000) / 1000;
+}
+
 export function formatBytes(bytes, digits = 1) {
   if (!bytes || bytes <= 0) return '0 B';
   const k = 1024;

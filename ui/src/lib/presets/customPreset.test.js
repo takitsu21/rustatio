@@ -120,6 +120,13 @@ test('buildCustomPreset creates a storable custom preset', () => {
   assert.equal(preset.settings.postStopAction, 'pause');
 });
 
+test('buildCustomPreset saves completion without byte conversion noise', () => {
+  const instance = { ...makeInstance(), completionPercent: 55.99999999995422 };
+  const preset = buildCustomPreset(instance, { name: 'Partial' });
+
+  assert.equal(preset.settings.completionPercent, 56);
+});
+
 test('buildPresetExportData wraps preset data for file export', () => {
   const now = new Date('2026-03-27T12:00:00.000Z');
   const data = buildPresetExportData(makeInstance(), { name: 'Exported', now });
