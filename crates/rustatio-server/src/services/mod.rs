@@ -1,6 +1,7 @@
 pub mod error;
 pub mod events;
 pub mod gluetun;
+pub mod grid_import;
 pub mod instance;
 pub mod lifecycle;
 pub mod persistence;
@@ -11,6 +12,7 @@ pub mod watch;
 
 pub use error::ServiceError;
 pub use events::{EventBroadcaster, InstanceEvent, LogEvent};
+pub use grid_import::GridImport;
 pub use instance::{InstanceInfo, ServerPeerLookup};
 pub use lifecycle::InstanceLifecycle;
 pub use scheduler::Scheduler;
