@@ -1,5 +1,5 @@
-use crate::faker::{PostStopAction, PresetSettings};
-use crate::torrent::ClientType;
+use crate::faker::{faker_state_label, FakerStats, PostStopAction, PresetSettings};
+use crate::torrent::{hex_info_hash, ClientType, TorrentSummary};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -143,6 +143,42 @@ pub struct InstanceSummary {
     pub post_stop_action: PostStopAction,
     #[serde(default)]
     pub effective_stop_at_ratio: Option<f64>,
+}
+
+impl InstanceSummary {
+    /// Fill everything known from the torrent and its stats. The host sets
+    /// `tags`, `source` and `created_at`, which are left empty here.
+    pub fn from_stats(id: String, torrent: &TorrentSummary, stats: &FakerStats) -> Self {
+        Self {
+            id,
+            name: torrent.name.clone(),
+            info_hash: hex_info_hash(&torrent.info_hash),
+            primary_tracker_host: primary_tracker_host(&torrent.announce),
+            state: faker_state_label(stats.state, stats.is_idling).to_string(),
+            is_tracker_invalid: stats.tracker_error.is_some(),
+            tracker_error: stats.tracker_error.clone(),
+            tracker_retry_attempt: stats.tracker_retry_attempt,
+            tracker_retry_at_ms: stats.tracker_retry_at_ms,
+            tags: Vec::new(),
+            total_size: torrent.total_size,
+            uploaded: stats.uploaded,
+            downloaded: stats.downloaded,
+            ratio: stats.ratio,
+            current_upload_rate: stats.current_upload_rate,
+            current_download_rate: stats.current_download_rate,
+            seeders: stats.seeders,
+            leechers: stats.leechers,
+            left: stats.left,
+            torrent_completion: stats.torrent_completion,
+            source: String::new(),
+            created_at: 0,
+            is_idling: stats.is_idling,
+            idling_reason: stats.idling_reason.clone(),
+            stop_condition_met: stats.stop_condition_met,
+            post_stop_action: stats.post_stop_action,
+            effective_stop_at_ratio: stats.effective_stop_at_ratio,
+        }
+    }
 }
 
 #[cfg(test)]

@@ -3,7 +3,9 @@ use super::persistence::InstanceSource;
 use super::state::AppState;
 use super::watch::WatchService;
 use rustatio_core::retry::{should_log_retry_failure, RetryQueue};
-use rustatio_core::{FakerState, FakerStats, PostStopAction, RatioFakerHandle};
+use rustatio_core::{
+    should_delete_instance, stats_dirty, FakerState, FakerStats, RatioFakerHandle,
+};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -151,10 +153,6 @@ async fn scheduler_loop(
     tracing::info!("Scheduler loop stopped");
 }
 
-fn should_delete(stats: &FakerStats) -> bool {
-    stats.stop_condition_met && stats.post_stop_action == PostStopAction::DeleteInstance
-}
-
 async fn snapshot(instances: &Arc<RwLock<HashMap<String, FakerInstance>>>) -> Vec<Scheduled> {
     let guard = instances.read().await;
     guard
@@ -183,15 +181,6 @@ async fn handle_file_delete(
     };
     let service = guard.as_deref();
     rustatio_watch::delete_tracked_file(service, &item.info_hash).await
-}
-
-fn runtime_changed(before: &FakerStats, after: &FakerStats) -> bool {
-    std::mem::discriminant(&after.state) != std::mem::discriminant(&before.state)
-        || after.stop_condition_met != before.stop_condition_met
-        || after.is_idling != before.is_idling
-        || after.tracker_error != before.tracker_error
-        || after.tracker_retry_attempt != before.tracker_retry_attempt
-        || after.tracker_retry_at_ms != before.tracker_retry_at_ms
 }
 
 async fn update_one(state: &AppState, item: &Scheduled, before: &FakerStats) -> Option<FakerStats> {
@@ -315,7 +304,7 @@ async fn update_instances(
         }
         retries.clear(&item.id);
         // A manual update can finish the workflow between scheduler ticks.
-        if item.can_delete && should_delete(&before) {
+        if item.can_delete && should_delete_instance(&before) {
             if item.watch_folder {
                 batch.verified_deletions.push(item.id.clone());
             } else {
@@ -326,7 +315,7 @@ async fn update_instances(
         let Some(after) = update_one(state, &item, &before).await else {
             continue;
         };
-        if item.can_delete && should_delete(&after) {
+        if item.can_delete && should_delete_instance(&after) {
             if item.watch_folder && after.delete_torrent_file {
                 handle_watch_delete(watch, retries, now, &item, &mut batch).await;
                 continue;
@@ -338,7 +327,7 @@ async fn update_instances(
             }
             continue;
         }
-        if runtime_changed(&before, &after) {
+        if stats_dirty(&before, &after) {
             batch.dirty = true;
         }
         batch.updated.push(item.id.clone());
@@ -353,7 +342,7 @@ async fn update_instances(
 mod tests {
     use super::*;
     use crate::services::events::EventBroadcaster;
-    use rustatio_core::{FakerConfig, RatioFaker, TorrentInfo, TRACKER_UNAVAILABLE};
+    use rustatio_core::{FakerConfig, PostStopAction, TorrentInfo, TRACKER_UNAVAILABLE};
 
     fn torrent(port: u16) -> TorrentInfo {
         TorrentInfo {
@@ -446,7 +435,7 @@ mod tests {
             instance.faker.restore_snapshot(stats).await;
         }
         let stats = state.update_instance_runtime("manual").await.map_err(anyhow::Error::msg)?;
-        assert!(should_delete(&stats));
+        assert!(should_delete_instance(&stats));
         update_instances(&state, &state.instances, None, &mut RetryQueue::default()).await;
         assert!(state.instances.read().await.is_empty());
         Ok(())
@@ -547,16 +536,5 @@ mod tests {
         assert_eq!(update_interval_from(Some("100")), Duration::from_millis(100));
         assert_eq!(update_interval_from(Some("0")), DEFAULT_UPDATE_INTERVAL);
         assert_eq!(update_interval_from(Some("invalid")), DEFAULT_UPDATE_INTERVAL);
-    }
-
-    #[test]
-    fn workflow_deletes_only_after_a_matching_delete_action() {
-        let mut stats = RatioFaker::stats_from_config(&FakerConfig::default());
-        stats.post_stop_action = PostStopAction::DeleteInstance;
-        assert!(!should_delete(&stats));
-        stats.stop_condition_met = true;
-        assert!(should_delete(&stats));
-        stats.post_stop_action = PostStopAction::StopSeeding;
-        assert!(!should_delete(&stats));
     }
 }

@@ -8,6 +8,7 @@ use super::persistence::{
 use super::runtime_stats::{runtime_from_stats, stats_from_runtime};
 use super::settings::Settings;
 use futures::{stream, StreamExt};
+use rustatio_core::{FakerStats, InstanceSummary};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::{broadcast, Mutex, RwLock};
@@ -65,43 +66,13 @@ struct ExistingInstanceState {
     completion_percent: Option<f64>,
 }
 
-fn build_summary(
-    id: &str,
-    instance: &FakerInstance,
-    stats: &rustatio_core::FakerStats,
-) -> rustatio_core::InstanceSummary {
-    let source =
-        rustatio_core::source_label(matches!(instance.source, InstanceSource::WatchFolder));
-    let state = rustatio_core::faker_state_label(stats.state, stats.is_idling);
-
-    rustatio_core::InstanceSummary {
-        id: id.to_string(),
-        name: instance.summary.name.clone(),
-        info_hash: hex::encode(instance.torrent_info_hash),
-        primary_tracker_host: rustatio_core::primary_tracker_host(&instance.summary.announce),
-        state: state.to_string(),
-        is_tracker_invalid: stats.tracker_error.is_some(),
-        tracker_error: stats.tracker_error.clone(),
-        tracker_retry_attempt: stats.tracker_retry_attempt,
-        tracker_retry_at_ms: stats.tracker_retry_at_ms,
+fn build_summary(id: &str, instance: &FakerInstance, stats: &FakerStats) -> InstanceSummary {
+    let watch_folder = matches!(instance.source, InstanceSource::WatchFolder);
+    InstanceSummary {
         tags: instance.tags.clone(),
-        total_size: instance.summary.total_size,
-        uploaded: stats.uploaded,
-        downloaded: stats.downloaded,
-        ratio: stats.ratio,
-        current_upload_rate: stats.current_upload_rate,
-        current_download_rate: stats.current_download_rate,
-        seeders: stats.seeders,
-        leechers: stats.leechers,
-        left: stats.left,
-        torrent_completion: stats.torrent_completion,
-        source: source.to_string(),
+        source: rustatio_core::source_label(watch_folder).to_string(),
         created_at: instance.created_at,
-        is_idling: stats.is_idling,
-        idling_reason: stats.idling_reason.clone(),
-        stop_condition_met: stats.stop_condition_met,
-        post_stop_action: stats.post_stop_action,
-        effective_stop_at_ratio: stats.effective_stop_at_ratio,
+        ..InstanceSummary::from_stats(id.to_string(), &instance.summary, stats)
     }
 }
 
@@ -486,7 +457,7 @@ impl AppState {
         Ok(())
     }
 
-    pub async fn get_stats(&self, id: &str) -> Result<rustatio_core::FakerStats, ServiceError> {
+    pub async fn get_stats(&self, id: &str) -> Result<FakerStats, ServiceError> {
         let faker = {
             let instances = self.instances.read().await;
             let instance = instances.get(id).ok_or(ServiceError::NotFound)?;
@@ -769,7 +740,7 @@ impl AppState {
         Ok(updated)
     }
 
-    pub async fn list_instance_summaries(&self) -> Vec<rustatio_core::InstanceSummary> {
+    pub async fn list_instance_summaries(&self) -> Vec<InstanceSummary> {
         let instances = self.instances.read().await;
         let mut result = Vec::with_capacity(instances.len());
 
@@ -781,10 +752,7 @@ impl AppState {
     }
 
     // Build summaries for a specific set of ids, without cloning full stats snapshots.
-    pub async fn instance_summaries_for(
-        &self,
-        ids: &[String],
-    ) -> Vec<rustatio_core::InstanceSummary> {
+    pub async fn instance_summaries_for(&self, ids: &[String]) -> Vec<InstanceSummary> {
         let instances = self.instances.read().await;
         ids.iter()
             .filter_map(|id| {
@@ -944,12 +912,7 @@ impl AppState {
         stream::iter(items)
             .for_each_concurrent(TRACKER_CONCURRENCY, |(id, faker)| async move {
                 let stats = faker.stats_snapshot();
-                if matches!(
-                    stats.state,
-                    rustatio_core::FakerState::Starting
-                        | rustatio_core::FakerState::Running
-                        | rustatio_core::FakerState::Paused
-                ) {
+                if stats.state.is_active() {
                     if let Err(e) = faker.stop().await {
                         tracing::warn!("Failed to stop instance {}: {}", id, e);
                     }

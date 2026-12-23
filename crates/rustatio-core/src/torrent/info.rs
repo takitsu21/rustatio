@@ -189,13 +189,7 @@ impl TorrentInfo {
             parsed.num_pieces,
             parsed.announce
         );
-        log_trace!(
-            "Info hash: {}",
-            parsed.info_hash.iter().fold(String::new(), |mut acc, b| {
-                let _ = write!(acc, "{b:02x}");
-                acc
-            })
-        );
+        log_trace!("Info hash: {}", hex_info_hash(&parsed.info_hash));
 
         Ok(Self {
             info_hash: parsed.info_hash,
@@ -240,10 +234,7 @@ impl TorrentInfo {
 
     /// Format `info_hash` as hex string (for debugging)
     pub fn info_hash_hex(&self) -> String {
-        self.info_hash.iter().fold(String::new(), |mut acc, b| {
-            let _ = write!(acc, "{b:02x}");
-            acc
-        })
+        hex_info_hash(&self.info_hash)
     }
 
     /// Build a lightweight summary (excludes file list)
@@ -551,6 +542,14 @@ fn raw_info_bytes(data: &[u8]) -> Result<&[u8]> {
             return Ok(&data[start..cursor]);
         }
     }
+}
+
+/// Format an `info_hash` as lowercase hex.
+pub fn hex_info_hash(hash: &[u8; 20]) -> String {
+    hash.iter().fold(String::new(), |mut acc, b| {
+        let _ = write!(acc, "{b:02x}");
+        acc
+    })
 }
 
 /// Calculate the SHA1 `info_hash` from raw torrent bytes

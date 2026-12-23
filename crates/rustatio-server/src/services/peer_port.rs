@@ -3,7 +3,7 @@
 use super::error::ServiceError;
 use super::state::AppState;
 use crate::util::env::env_bool;
-use rustatio_core::{FakerConfig, FakerState, PeerListenerService, PeerListenerStatus};
+use rustatio_core::{desired_peer_port, FakerConfig, PeerListenerService, PeerListenerStatus};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;
@@ -65,8 +65,7 @@ impl AppState {
         let mut has_synced_active = false;
 
         for instance in instances.values() {
-            let state = instance.faker.stats_snapshot().state;
-            if matches!(state, FakerState::Starting | FakerState::Running | FakerState::Paused) {
+            if instance.faker.stats_snapshot().state.is_active() {
                 if instance.config.vpn_port_sync {
                     has_synced_active = true;
                 } else {
@@ -75,28 +74,8 @@ impl AppState {
             }
         }
 
-        if has_synced_active {
-            if let Some(port) = self.current_forwarded_port() {
-                if manual_ports.is_empty() {
-                    return Ok(Some(port));
-                }
-
-                return Err(format!(
-                    "multiple active peer ports configured: {}, {}",
-                    port,
-                    manual_ports.iter().map(u16::to_string).collect::<Vec<_>>().join(", ")
-                ));
-            }
-        }
-
-        match manual_ports.len() {
-            0 => Ok(None),
-            1 => Ok(manual_ports.iter().next().copied()),
-            _ => Err(format!(
-                "multiple active peer ports configured: {}",
-                manual_ports.iter().map(u16::to_string).collect::<Vec<_>>().join(", ")
-            )),
-        }
+        let forwarded = self.current_forwarded_port().filter(|_| has_synced_active);
+        desired_peer_port(forwarded, &manual_ports)
     }
 
     pub async fn refresh_peer_listener_port(&self) {
@@ -148,11 +127,7 @@ impl AppState {
             config.port = port;
             let config = self.prepare_config(config).await;
 
-            let state = instance.faker.stats_snapshot().state;
-            let is_running =
-                matches!(state, FakerState::Starting | FakerState::Running | FakerState::Paused);
-
-            if is_running {
+            if instance.faker.stats_snapshot().state.is_active() {
                 instance.faker.set_runtime_port(port).await;
                 instance.config = config;
             } else {

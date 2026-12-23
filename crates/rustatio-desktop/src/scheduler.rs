@@ -2,7 +2,8 @@ use crate::state::{build_summary, AppState};
 use rustatio_core::logger::set_instance_context_str;
 use rustatio_core::retry::{should_log_retry_failure, RetryQueue};
 use rustatio_core::{
-    apply_runtime_stats, FakerState, FakerStats, InstanceSummary, PostStopAction, RatioFakerHandle,
+    apply_runtime_stats, should_delete_instance, stats_dirty, FakerState, FakerStats,
+    InstanceSummary, RatioFakerHandle,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -28,10 +29,6 @@ fn tracker_retryable(state: FakerState, tracker_error: Option<&str>) -> bool {
 fn should_update(state: FakerState, tracker_error: Option<&str>, retry_due: bool) -> bool {
     matches!(state, FakerState::Running)
         || (rustatio_core::should_retry_tracker(state, tracker_error) && retry_due)
-}
-
-fn should_delete(stats: &FakerStats) -> bool {
-    stats.stop_condition_met && stats.post_stop_action == PostStopAction::DeleteInstance
 }
 
 fn log_file_delete_error(attempt: u32, id: u32, error: &str) {
@@ -73,7 +70,9 @@ async fn tick(
     for task in instances {
         let id = task.id;
         let before = task.faker.stats_snapshot();
-        if should_delete(&before) || (before.stop_condition_met && before.delete_torrent_file) {
+        if should_delete_instance(&before)
+            || (before.stop_condition_met && before.delete_torrent_file)
+        {
             if before.delete_torrent_file && retries.waiting(&id, now) {
                 continue;
             }
@@ -110,7 +109,7 @@ async fn tick(
             }
             AfterOutcome::Failed => {
                 store(state, id, &after).await;
-                dirty |= changed(&before, &after);
+                dirty |= stats_dirty(&before, &after);
                 updated.push(id);
                 continue;
             }
@@ -118,7 +117,7 @@ async fn tick(
         }
 
         store(state, id, &after).await;
-        dirty |= changed(&before, &after);
+        dirty |= stats_dirty(&before, &after);
         updated.push(id);
     }
 
@@ -166,7 +165,7 @@ async fn apply_after_run(
             AfterOutcome::Failed
         };
     }
-    if should_delete(after) {
+    if should_delete_instance(after) {
         delete(state, task.id).await;
         return AfterOutcome::Removed;
     }
@@ -276,10 +275,6 @@ async fn store(state: &AppState, id: u32, stats: &FakerStats) {
     }
 }
 
-fn changed(before: &FakerStats, after: &FakerStats) -> bool {
-    rustatio_core::stats_dirty(before, after)
-}
-
 async fn summaries(state: &AppState, ids: &[u32]) -> Vec<InstanceSummary> {
     let fakers = state.fakers.read().await;
     ids.iter()
@@ -320,7 +315,9 @@ async fn publish(state: &AppState, app: &AppHandle, dirty: bool, updated: &[u32]
 mod tests {
     use super::*;
     use crate::state::FakerInstance;
-    use rustatio_core::{FakerConfig, RatioFaker, TorrentInfo, TRACKER_UNAVAILABLE};
+    use rustatio_core::{
+        FakerConfig, PostStopAction, RatioFaker, TorrentInfo, TRACKER_UNAVAILABLE,
+    };
     use rustatio_watch::InstanceSource;
 
     fn app_state() -> AppState {
@@ -486,18 +483,18 @@ mod tests {
     fn changed_compares_summary_fields() {
         let mut before = RatioFaker::stats_from_config(&rustatio_core::FakerConfig::default());
         let mut after = before.clone();
-        assert!(!changed(&before, &after));
+        assert!(!stats_dirty(&before, &after));
 
         after.state = FakerState::Running;
-        assert!(changed(&before, &after));
+        assert!(stats_dirty(&before, &after));
 
         after = before.clone();
         after.tracker_error = Some(TRACKER_UNAVAILABLE.to_string());
-        assert!(changed(&before, &after));
+        assert!(stats_dirty(&before, &after));
 
         before.uploaded = 100;
         after = before.clone();
         after.uploaded = 200;
-        assert!(!changed(&before, &after));
+        assert!(!stats_dirty(&before, &after));
     }
 }

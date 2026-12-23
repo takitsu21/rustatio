@@ -2,7 +2,7 @@ use crate::protocol::PeerHandshake;
 use crate::{log_debug, log_info, log_warn, FakerState, RatioFakerHandle};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -16,6 +16,25 @@ const MAX_BIND_RETRY_DELAY: Duration = Duration::from_secs(30);
 
 fn next_bind_retry_delay(delay: Duration) -> Duration {
     delay.saturating_mul(2).min(MAX_BIND_RETRY_DELAY)
+}
+
+/// Pick the port to listen on from the ones used by active instances.
+///
+/// `forwarded` is the VPN port when an active instance follows it. Only one
+/// port can be bound, so several different ports are an error.
+pub fn desired_peer_port(
+    forwarded: Option<u16>,
+    manual: &BTreeSet<u16>,
+) -> Result<Option<u16>, String> {
+    let ports: Vec<u16> = forwarded.into_iter().chain(manual.iter().copied()).collect();
+    match ports.as_slice() {
+        [] => Ok(None),
+        [port] => Ok(Some(*port)),
+        _ => Err(format!(
+            "multiple active peer ports configured: {}",
+            ports.iter().map(u16::to_string).collect::<Vec<_>>().join(", ")
+        )),
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -259,6 +278,22 @@ mod tests {
 
     struct StaticLookup {
         catalog: PeerCatalog,
+    }
+
+    #[test]
+    fn desired_peer_port_accepts_a_single_port_only() {
+        let manual = BTreeSet::from([50000]);
+        assert_eq!(desired_peer_port(None, &BTreeSet::new()), Ok(None));
+        assert_eq!(desired_peer_port(None, &manual), Ok(Some(50000)));
+        assert_eq!(desired_peer_port(Some(53226), &BTreeSet::new()), Ok(Some(53226)));
+        assert_eq!(
+            desired_peer_port(Some(53226), &manual),
+            Err("multiple active peer ports configured: 53226, 50000".to_string())
+        );
+        assert_eq!(
+            desired_peer_port(None, &BTreeSet::from([50001, 50000])),
+            Err("multiple active peer ports configured: 50000, 50001".to_string())
+        );
     }
 
     #[async_trait]
