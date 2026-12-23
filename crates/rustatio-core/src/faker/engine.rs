@@ -855,6 +855,11 @@ impl RatioFaker {
     }
 
     fn apply_derived_updates(stats: &mut FakerStats, now: Instant, inputs: &TickInputs) {
+        // The tick that completes the torrent was still downloading.
+        if inputs.left == 0 {
+            let elapsed_time = now.duration_since(inputs.start_time);
+            stats.total_seed_time += elapsed_time.saturating_sub(stats.elapsed_time);
+        }
         Self::update_derived_stats_with_size(
             stats,
             now,
@@ -1223,11 +1228,7 @@ impl RatioFaker {
             0.0
         };
 
-        let elapsed_time = now.duration_since(start_time);
-        if stats.left == 0 {
-            stats.total_seed_time += elapsed_time.saturating_sub(stats.elapsed_time);
-        }
-        stats.elapsed_time = elapsed_time;
+        stats.elapsed_time = now.duration_since(start_time);
 
         // Torrent completion percentage
         stats.torrent_completion = completion_from_left(torrent_size, stats.left);

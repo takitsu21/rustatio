@@ -597,6 +597,22 @@ fn seed_time_adds_up_across_sessions_once_the_torrent_is_complete(
 }
 
 #[test]
+fn the_tick_that_completes_the_torrent_is_not_seed_time() -> Result<()> {
+    let config =
+        FakerConfig { completion_percent: 0.0, download_rate: 1000.0, ..FakerConfig::default() };
+    let mut faker = RatioFaker::new(torrent([14; 20]), config, None)?;
+    faker.stats.state = FakerState::Running;
+    let now = faker.last_update;
+    faker.start_time = now;
+
+    assert!(faker.tick(now + Duration::from_mins(1)).completed);
+    assert!(faker.stats.total_seed_time.is_zero());
+    faker.tick(now + Duration::from_mins(2));
+    assert_eq!(faker.stats.total_seed_time.as_secs(), 60);
+    Ok(())
+}
+
+#[test]
 fn workflow_delete_file_sets_action_and_flag() -> std::result::Result<(), Box<dyn std::error::Error>>
 {
     let (mut faker, now) = running_faker(

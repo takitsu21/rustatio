@@ -155,6 +155,19 @@ pub fn has_other_torrent(id: u32, hash: &[u8; 20]) -> bool {
     })
 }
 
+/// Seed time to keep when a torrent is loaded into an id: zero unless it is the same one.
+pub fn seed_time_of(id: u32, hash: &[u8; 20]) -> Duration {
+    INSTANCES.with(|instances| {
+        instances
+            .borrow()
+            .get(&id)
+            .filter(|existing| existing.torrent.info_hash == *hash)
+            .map_or(Duration::ZERO, |existing| {
+                existing.faker.with_stats(|stats| stats.total_seed_time)
+            })
+    })
+}
+
 /// Preserve cumulative state when restarting the same torrent on an id, otherwise reset it.
 pub fn seed_for(id: u32, hash: &[u8; 20], new_name: &str) -> InstanceSeed {
     INSTANCES.with(|instances| {
@@ -203,7 +216,8 @@ pub fn allocate_id() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_instance, edit_instance, faker, put_instance, stop, Duration, InstanceSeed, INSTANCES,
+        build_instance, edit_instance, faker, put_instance, seed_time_of, stop, Duration,
+        InstanceSeed, INSTANCES,
     };
     use rustatio_core::faker::{FakerConfig, FakerState};
     use rustatio_core::torrent::TorrentInfo;
@@ -246,6 +260,24 @@ mod tests {
             assert_eq!(instance.created_at, 99);
             assert_eq!(instance.config.upload_rate, FakerConfig::default().upload_rate);
         }
+    }
+
+    #[test]
+    fn only_the_same_torrent_keeps_its_seed_time() -> Result<(), Box<dyn std::error::Error>> {
+        let seed = InstanceSeed {
+            cumulative_uploaded: 0,
+            cumulative_downloaded: 0,
+            seed_time: Duration::from_secs(60),
+            tags: Vec::new(),
+            created_at: 1,
+        };
+        let torrent = TorrentInfo { info_hash: [1; 20], total_size: 1024, ..Default::default() };
+        put_instance(9, build_instance(torrent, FakerConfig::default(), seed)?);
+
+        assert_eq!(seed_time_of(9, &[1; 20]).as_secs(), 60);
+        assert!(seed_time_of(9, &[2; 20]).is_zero());
+        assert!(seed_time_of(10, &[1; 20]).is_zero());
+        Ok(())
     }
 
     /// Tracker that answers the first announce and holds the second until released.
