@@ -584,13 +584,23 @@ async fn process_torrent_file<E: WatchEngine>(
         .unwrap_or_else(rustatio_core::faker::FakerConfig::default);
     let instance = NewInstance { id: new_id.clone(), info: torrent.to_info(), config, auto_start };
 
-    context.engine.create_instance(instance).await?;
-
-    context.loaded_hashes.write().await.insert(info_hash);
-
+    // Track the file first: a workflow can delete the instance and its file as
+    // soon as the instance exists.
     let canonical_path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let relative = relative_watch_path(&context.watch_dir, &canonical_path)?;
-    context.path_to_hash.write().await.insert(relative, info_hash);
+    let relative = relative_watch_path(&context.watch_dir, &canonical_path);
+    context.loaded_hashes.write().await.insert(info_hash);
+    if let Ok(relative) = &relative {
+        context.path_to_hash.write().await.insert(relative.clone(), info_hash);
+    }
+
+    if let Err(error) = context.engine.create_instance(instance).await {
+        if let Ok(relative) = &relative {
+            context.path_to_hash.write().await.remove(relative);
+        }
+        context.loaded_hashes.write().await.remove(&info_hash);
+        return Err(error);
+    }
+    relative?;
 
     tracing::info!("Loaded torrent '{}' from watch folder as instance", torrent.name);
 
@@ -723,6 +733,9 @@ mod tests {
         deleted: Arc<RwLock<Vec<[u8; 20]>>>,
         bulk_updates: BulkUpdates,
         gate: Option<Arc<tokio::sync::Notify>>,
+        /// Reached once the instance exists, then again before creation returns.
+        created: Option<Arc<tokio::sync::Barrier>>,
+        fail_create: bool,
     }
 
     type BulkUpdates = Arc<RwLock<Vec<(Vec<[u8; 20]>, InstanceSource)>>>;
@@ -734,7 +747,7 @@ mod tests {
                 started: Arc::new(RwLock::new(Vec::new())),
                 deleted: Arc::new(RwLock::new(Vec::new())),
                 bulk_updates: Arc::new(RwLock::new(Vec::new())),
-                gate: None,
+                ..Self::default()
             }
         }
 
@@ -753,6 +766,13 @@ mod tests {
         }
 
         async fn create_instance(&self, _instance: NewInstance) -> Result<(), String> {
+            if self.fail_create {
+                return Err("create failed".to_string());
+            }
+            if let Some(created) = &self.created {
+                created.wait().await;
+                created.wait().await;
+            }
             Ok(())
         }
 
@@ -1043,6 +1063,58 @@ mod tests {
         assert!(fixture.service.path_to_hash.read().await.is_empty());
         assert!(fixture.service.loaded_hashes.read().await.is_empty());
         assert!(fixture.engine.deleted.read().await.is_empty());
+        Ok(())
+    }
+
+    fn service_with_file(
+        engine: MockEngine,
+    ) -> Result<(TempDir, PathBuf, WatchService<MockEngine>), Box<dyn std::error::Error>> {
+        let temp = TempDir::new()?;
+        let file = temp.path().join("sample.torrent");
+        std::fs::write(&file, torrent_bytes())?;
+        let config = EngineConfig {
+            watch_dir: temp.path().to_path_buf(),
+            auto_start: false,
+            enabled: true,
+            max_depth: 1,
+        };
+        let service = WatchService::new(config, Arc::new(engine));
+        service.indexed.store(true, Ordering::Release);
+        Ok((temp, file, service))
+    }
+
+    #[tokio::test]
+    async fn file_can_be_deleted_as_soon_as_its_instance_exists(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let created = Arc::new(tokio::sync::Barrier::new(2));
+        let engine = MockEngine { created: Some(Arc::clone(&created)), ..MockEngine::default() };
+        let (_temp, file, service) = service_with_file(engine)?;
+        let hash = TorrentSummary::from_bytes(&torrent_bytes())?.info_hash;
+
+        let (loaded, deleted) = tokio::join!(service.reload_file("sample.torrent"), async {
+            created.wait().await;
+            let deleted = delete_tracked_file(Some(&service), &hash).await;
+            created.wait().await;
+            deleted
+        });
+        loaded?;
+        deleted?;
+
+        assert!(!file.exists(), "the file must be deleted with its instance");
+        assert!(service.path_to_hash.read().await.is_empty());
+        assert!(service.loaded_hashes.read().await.is_empty(), "the torrent can be added again");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failed_creation_leaves_nothing_tracked() -> Result<(), Box<dyn std::error::Error>> {
+        let engine = MockEngine { fail_create: true, ..MockEngine::default() };
+        let (_temp, file, service) = service_with_file(engine)?;
+
+        assert!(service.reload_file("sample.torrent").await.is_err());
+        assert!(file.exists());
+        assert!(service.path_to_hash.read().await.is_empty());
+        assert!(service.loaded_hashes.read().await.is_empty());
         Ok(())
     }
 
