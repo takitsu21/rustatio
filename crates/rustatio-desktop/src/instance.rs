@@ -107,6 +107,30 @@ impl AppState {
         Ok(())
     }
 
+    /// Load a torrent into an existing instance. The same torrent keeps its seed time.
+    pub async fn replace_torrent(
+        &self,
+        id: u32,
+        torrent: TorrentInfo,
+        config: FakerConfig,
+    ) -> Result<(), AppError> {
+        let source = InstanceSource::Manual;
+        let built = self.build_instance(torrent, config, Vec::new(), source).await?;
+        let mut fakers = self.fakers.write().await;
+        let instance = fakers.get_mut(&id).ok_or(AppError::NotFound(id))?;
+        if instance.torrent.info_hash == built.torrent.info_hash {
+            let mut stats = built.faker.stats_snapshot();
+            stats.total_seed_time = instance.faker.with_stats(|stats| stats.total_seed_time);
+            built.faker.restore_snapshot(stats).await;
+        }
+        instance.torrent = built.torrent;
+        instance.summary = built.summary;
+        instance.faker = built.faker;
+        instance.source = built.source;
+        drop(fakers);
+        Ok(())
+    }
+
     pub async fn faker(&self, id: u32) -> Result<Arc<RatioFakerHandle>, AppError> {
         let fakers = self.fakers.read().await;
         fakers.get(&id).map(|item| Arc::clone(&item.faker)).ok_or(AppError::NotFound(id))

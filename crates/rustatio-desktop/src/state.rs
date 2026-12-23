@@ -566,6 +566,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn loading_the_same_torrent_again_keeps_its_seed_time() -> Result<(), AppError> {
+        let state = app_state();
+        insert_instance(&state, 5, FakerConfig::default()).await;
+        let faker = state.faker(5).await?;
+        let mut stats = faker.stats_snapshot();
+        stats.total_seed_time = std::time::Duration::from_secs(7200);
+        faker.restore_snapshot(stats).await;
+
+        let other = rustatio_core::torrent::TorrentInfo { info_hash: [8; 20], ..torrent() };
+        for (torrent, seconds) in [(torrent(), 7200), (other, 0)] {
+            state.replace_torrent(5, torrent, FakerConfig::default()).await?;
+            let stats = state.faker(5).await?.stats_snapshot();
+            assert_eq!(stats.total_seed_time.as_secs(), seconds);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn bulk_deletion_is_saved_immediately() -> std::io::Result<()> {
         let _file = StateFile::new().await?;
         let state = app_state();
