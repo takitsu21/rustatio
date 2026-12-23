@@ -23,6 +23,8 @@ pub struct AppState {
     pub log_sender: broadcast::Sender<LogEvent>,
     pub instance_sender: broadcast::Sender<InstanceEvent>,
     persistence: Arc<Persistence>,
+    /// Held from snapshot to disk so an older snapshot never overwrites a newer one.
+    save_lock: Arc<Mutex<()>>,
     default_config: Arc<RwLock<Option<rustatio_core::FakerConfig>>>,
     default_preset: Arc<RwLock<Option<DefaultPreset>>>,
     watch_settings: Arc<RwLock<Option<WatchSettings>>>,
@@ -128,6 +130,7 @@ impl AppState {
             log_sender,
             instance_sender,
             persistence: Arc::new(Persistence::new(data_dir)),
+            save_lock: Arc::default(),
             default_config: Arc::new(RwLock::new(None)),
             default_preset: Arc::new(RwLock::new(None)),
             watch_settings: Arc::new(RwLock::new(None)),
@@ -562,6 +565,12 @@ impl AppState {
     }
 
     pub async fn save_state(&self) -> Result<(), String> {
+        let _saving = self.save_lock.lock().await;
+        let persisted = self.build_persisted_state().await;
+        self.persistence.save(&persisted).await
+    }
+
+    async fn build_persisted_state(&self) -> PersistedState {
         let instances = self.instances.read().await;
 
         let default_config = self.default_config.read().await.clone();
@@ -604,7 +613,7 @@ impl AppState {
             );
         }
 
-        self.persistence.save(&persisted).await
+        persisted
     }
 
     #[allow(clippy::unused_self)]
@@ -778,13 +787,22 @@ impl AppState {
         }
         let faker_config = Self::build_faker_config(&context, &existing);
         let instance = self.build_instance(context, faker_config, existing).await?;
-        self.insert_instance(id.clone(), instance).await?;
-        self.emit_instance_event(InstanceEvent::Created {
-            id,
-            torrent_name,
-            info_hash,
-            auto_started,
-        });
+        {
+            // Emit under the lock so a concurrent delete cannot announce itself first.
+            let mut instances = self.instances.write().await;
+            instances.insert(id.clone(), instance);
+            self.emit_instance_event(InstanceEvent::Created {
+                id,
+                torrent_name,
+                info_hash,
+                auto_started,
+            });
+        }
+
+        if let Err(e) = self.save_state().await {
+            tracing::warn!("Failed to save state after creating instance: {}", e);
+        }
+
         Ok(())
     }
 
@@ -909,12 +927,15 @@ impl AppState {
         // Stop the faker if running before removing
         let _ = faker.stop().await;
 
-        let removed = self.instances.write().await.remove(id).is_some();
-        if !removed {
-            return Ok(None);
+        {
+            // Emit under the lock so events follow the order of the changes.
+            let mut instances = self.instances.write().await;
+            if instances.remove(id).is_none() {
+                return Ok(None);
+            }
+            self.emit_instance_event(InstanceEvent::Deleted { id: id.to_string() });
         }
 
-        self.emit_instance_event(InstanceEvent::Deleted { id: id.to_string() });
         Ok(Some(DeletedInstance { id: id.to_string(), source, info_hash }))
     }
 
@@ -1250,16 +1271,6 @@ impl AppState {
         })
     }
 
-    async fn insert_instance(&self, id: String, instance: FakerInstance) -> Result<(), String> {
-        self.instances.write().await.insert(id, instance);
-
-        if let Err(e) = self.save_state().await {
-            tracing::warn!("Failed to save state after creating instance: {}", e);
-        }
-
-        Ok(())
-    }
-
     pub async fn delete_instance_by_info_hash(&self, info_hash: &[u8; 20]) -> Result<(), String> {
         let Some(id) = self.find_instance_by_info_hash(info_hash).await else {
             return Ok(());
@@ -1509,6 +1520,69 @@ mod tests {
             .stats_snapshot();
         assert!(matches!(stats.state, rustatio_core::FakerState::Stopped));
         assert_eq!(stats.announce_count, 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn slow_saves_do_not_block_instances_or_lose_newer_changes() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let state = AppState::new(&dir.path().to_string_lossy());
+        insert_test_instance(&state, "first", torrent(), InstanceSource::Manual).await;
+
+        let disk = state.persistence.block_writes().await;
+        let spawn_save = || {
+            let state = state.clone();
+            tokio::spawn(async move { state.save_state().await })
+        };
+        let older = spawn_save();
+        tokio::task::yield_now().await;
+
+        let instances = tokio::time::timeout(Duration::from_secs(1), state.instances.write()).await;
+        assert!(instances.is_ok(), "a pending disk write must not hold the instances lock");
+        drop(instances);
+
+        insert_test_instance(&state, "second", torrent_with_hash(8), InstanceSource::Manual).await;
+        let newer = spawn_save();
+        tokio::task::yield_now().await;
+        drop(disk);
+        older.await?.map_err(anyhow::Error::msg)?;
+        newer.await?.map_err(anyhow::Error::msg)?;
+
+        let saved = state.persistence.load().await;
+        let ids: BTreeSet<_> = saved.instances.into_keys().collect();
+        assert_eq!(ids, BTreeSet::from(["first".to_string(), "second".to_string()]));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn deleting_during_a_slow_create_save_keeps_event_order() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let state = AppState::new(&dir.path().to_string_lossy());
+        let mut events = state.subscribe_instance_events();
+
+        let disk = state.persistence.block_writes().await;
+        let create = state.create_instance("a", torrent(), FakerConfig::default());
+        tokio::pin!(create);
+        while !state.instance_exists("a").await {
+            assert!(futures::poll!(&mut create).is_pending());
+            tokio::task::yield_now().await;
+        }
+
+        let delete = state.delete_instance("a", true);
+        tokio::pin!(delete);
+        while state.instance_exists("a").await {
+            assert!(futures::poll!(&mut delete).is_pending());
+            tokio::task::yield_now().await;
+        }
+
+        drop(disk);
+        let (created, deleted) = tokio::join!(create, delete);
+        created.map_err(anyhow::Error::msg)?;
+        deleted.map_err(anyhow::Error::msg)?;
+
+        assert!(matches!(events.try_recv()?, InstanceEvent::Created { id, .. } if id == "a"));
+        assert!(matches!(events.try_recv()?, InstanceEvent::Deleted { id } if id == "a"));
+        assert!(events.try_recv().is_err());
         Ok(())
     }
 
