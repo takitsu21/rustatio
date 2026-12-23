@@ -4,13 +4,14 @@
   import { getTrackerIssue, getInstanceState } from '$lib/core/status.js';
   import { instances, activeInstanceId, instanceActions } from '$lib/core/instanceStore.js';
   import { gridInstances, viewMode } from '$lib/grid/gridStore.js';
-  import { getStateMeta, getTone } from '$lib/core/statusMeta.js';
+  import { getStateMeta } from '$lib/core/statusMeta.js';
   import { getWindow, getScrollTopForIndex } from '$lib/core/virtual.js';
   import { getZoom } from '$lib/core/zoomStore.svelte.js';
   import { cn, sameId } from '$lib/core/utils.js';
   import Button from '$lib/components/ui/button.svelte';
   import ConfirmDialog from '../common/ConfirmDialog.svelte';
   import Github from '../common/Github.svelte';
+  import StatusIcon from '../common/StatusIcon.svelte';
   import ResizeHandle from '../common/ResizeHandle.svelte';
   import { loadWidth } from '$lib/core/width.js';
   import {
@@ -22,7 +23,7 @@
     Pause,
     Search,
     X,
-    FolderOpen,
+    Trash2,
     FolderSearch,
     Settings,
     LayoutGrid,
@@ -63,6 +64,7 @@
   // Instance list virtualization + search
   const LIST_BUFFER_ROWS = 8;
   let search = $state('');
+  let searchEl = $state(null);
   let listEl = $state(null);
   let listScrollTop = $state(0);
   let listViewportH = $state(0);
@@ -81,7 +83,7 @@
   let maximum = $derived(
     Math.max(11, Math.min(32, viewportRem * 0.45, isGridMode ? viewportRem - 30 : 32))
   );
-  let width = $derived(Math.min(maximum, Math.max(11, preferred ?? 13)));
+  let width = $derived(Math.min(maximum, Math.max(11, preferred ?? 15)));
 
   let filteredInstances = $derived.by(() => {
     const query = search.trim().toLowerCase();
@@ -224,10 +226,7 @@
     }
   }
 
-  async function handleRemoveInstance(event, id) {
-    event.stopPropagation();
-    event.preventDefault();
-
+  async function handleRemoveInstance(id) {
     try {
       await instanceActions.removeInstance(id);
     } catch (error) {
@@ -235,10 +234,7 @@
     }
   }
 
-  function handleForceRemoveInstance(event, id, name) {
-    event.stopPropagation();
-    event.preventDefault();
-
+  function handleForceRemoveInstance(id, name) {
     forceDeleteTarget = {
       id,
       name: name || 'this instance',
@@ -325,7 +321,7 @@
   </div>
 
   <!-- Navigation -->
-  <nav class="shrink-0 space-y-0.5 border-b border-border p-1.5">
+  <nav class="shrink-0 space-y-0.5 p-1.5">
     <button
       class={cn(
         'flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors cursor-pointer',
@@ -398,59 +394,63 @@
     </button>
   </nav>
 
-  <!-- Instances -->
-  <div class="shrink-0 border-b border-border">
-    <div
-      class={cn(
-        'flex items-center justify-between gap-1 px-2.5 py-1.5',
-        isCompact && 'lg:justify-center lg:px-0'
-      )}
-    >
-      <span class={cn('flex items-center gap-2', isCompact && 'lg:hidden')}>
-        <span class="text-[0.6875rem] font-semibold text-muted-foreground"> Instances </span>
-        {#if search.trim()}
-          <span class="tabular-nums text-[0.6875rem] text-muted-foreground">
-            {filteredInstances.length} / {$instances.length}
-          </span>
-        {/if}
-      </span>
-      <button
-        class="inline-flex h-5 w-5 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer"
-        onclick={handleAddInstance}
-        title="New instance"
-        aria-label="New instance"
-      >
-        <Plus size={13} strokeWidth={2.5} />
-      </button>
-    </div>
-
+  <!-- Find or add an instance -->
+  <div
+    class={cn(
+      'flex shrink-0 items-center gap-1 px-1.5 pt-1 pb-2',
+      isCompact && 'lg:justify-center'
+    )}
+  >
     {#if !isCompact}
-      <div class="px-1.5 pb-1.5">
-        <div class="relative">
-          <Search
-            size={12}
-            class="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground"
-          />
-          <input
-            value={search}
-            oninput={e => (search = e.target.value)}
-            placeholder="Search instances…"
-            aria-label="Search sidebar instances"
-            class="h-7 w-full border border-input bg-background pl-6.5 pr-6 text-xs text-foreground placeholder:text-muted-foreground transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/35 focus-visible:outline-none"
-          />
-          {#if search}
+      <div class="relative min-w-0 flex-1">
+        <Search
+          size={12}
+          class="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground"
+          aria-hidden="true"
+        />
+        <input
+          bind:this={searchEl}
+          value={search}
+          oninput={e => (search = e.target.value)}
+          placeholder="Search instances…"
+          aria-label="Search sidebar instances"
+          class={cn(
+            'h-7 w-full border border-input bg-background pl-6.5 text-xs text-foreground text-ellipsis placeholder:text-muted-foreground transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/35 focus-visible:outline-none',
+            search ? 'pr-18' : 'pr-2'
+          )}
+        />
+        {#if search}
+          <div class="absolute inset-y-0 right-0.5 flex items-center">
+            <span class="tabular-nums text-[0.6875rem] text-muted-foreground" aria-hidden="true">
+              {filteredInstances.length}/{$instances.length}
+            </span>
             <button
-              class="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
-              onclick={() => (search = '')}
+              class="inline-flex h-6 w-6 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
+              onclick={() => {
+                search = '';
+                // This button unmounts, so hand focus back to the field
+                searchEl?.focus();
+              }}
               title="Clear search"
               aria-label="Clear search"
             >
               <X size={11} />
             </button>
-          {/if}
-        </div>
+          </div>
+        {/if}
+        <span class="sr-only" role="status">
+          {search.trim() ? `${filteredInstances.length} of ${$instances.length} instances` : ''}
+        </span>
       </div>
     {/if}
+    <button
+      class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer"
+      onclick={handleAddInstance}
+      title="New instance"
+      aria-label="New instance"
+    >
+      <Plus size={14} strokeWidth={2.5} />
+    </button>
   </div>
 
   <!-- Instance list -->
@@ -461,115 +461,145 @@
     onscroll={handleListScroll}
   >
     {#if filteredInstances.length === 0}
-      <div class={cn('px-3 py-4 text-xs text-muted-foreground', isCompact && 'lg:hidden')}>
+      <div class={cn('px-3.5 py-2 text-xs text-muted-foreground', isCompact && 'lg:hidden')}>
         {search.trim()
           ? 'No instances match your search.'
           : 'No instances yet. Import torrents in the Instances view.'}
       </div>
     {/if}
 
-    {#if view.offsetY > 0}
-      <div style="height: {view.offsetY}px" aria-hidden="true"></div>
-    {/if}
+    <ul
+      aria-label="Instances"
+      class="px-1.5"
+      style:padding-top="{view.offsetY}px"
+      style:padding-bottom="{bottomSpacer}px"
+    >
+      {#each visibleInstances as instance, index (instance.id)}
+        {@const state = gridStates.get(String(instance.id)) ?? getInstanceState(instance)}
+        {@const meta = getStateMeta(state)}
+        {@const label = getInstanceLabel(instance)}
+        {@const ratio = instance.stats?.ratio > 0 ? `${instance.stats.ratio.toFixed(2)}x` : null}
+        <!-- Only the detail view shows this instance, so other views leave the nav entry selected -->
+        {@const isActive = $viewMode === 'standard' && sameId($activeInstanceId, instance.id)}
+        {@const issueMessage = getIssueMessage(instance)}
+        {@const isWatched = instance.source === 'watch_folder'}
 
-    {#each visibleInstances as instance (instance.id)}
-      {@const state = gridStates.get(String(instance.id)) ?? getInstanceState(instance)}
-      {@const meta = getStateMeta(state)}
-      {@const tone = getTone(meta.tone)}
-      {@const isActive = sameId($activeInstanceId, instance.id)}
-      {@const issueMessage = getIssueMessage(instance)}
-
-      <div
-        class={cn(
-          'group flex h-7 w-full -outline-offset-2 items-center gap-2 border-l-2 px-2 py-1.5 text-left transition-colors cursor-pointer',
-          isActive ? 'border-l-primary bg-selected' : 'border-l-transparent hover:bg-muted/60',
-          isCompact && 'lg:justify-center lg:px-0'
-        )}
-        onclick={() => handleSelectInstance(instance.id)}
-        onkeydown={e => {
-          if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
-          e.preventDefault();
-          handleSelectInstance(instance.id);
-        }}
-        role="button"
-        tabindex="0"
-        title="{getInstanceLabel(instance)} · {meta.label}"
-      >
-        <span class={cn('h-1.5 w-1.5 flex-shrink-0 rounded-full', tone.dot)} aria-label={meta.label}
-        ></span>
-
-        <span
+        <li
           class={cn(
-            'min-w-0 flex-1 truncate text-xs',
-            isActive ? 'font-medium text-foreground' : 'text-muted-foreground',
-            isCompact && 'lg:hidden'
+            'group relative flex h-7 items-center rounded-md transition-colors',
+            isActive ? 'bg-selected' : 'hover:bg-muted/60'
           )}
+          aria-setsize={filteredInstances.length}
+          aria-posinset={view.startIndex + index + 1}
         >
-          {getInstanceLabel(instance)}
-        </span>
-
-        {#if issueMessage && !isCompact}
-          <span
-            class="flex-shrink-0 text-stat-ratio"
-            title={issueMessage}
-            aria-label={issueMessage}
+          <button
+            class={cn(
+              'flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-md px-2 text-left -outline-offset-2 cursor-pointer',
+              isCompact
+                ? 'lg:justify-center lg:px-0'
+                : [
+                    '[@media(hover:none)]:pr-8',
+                    !ratio && 'group-hover:pr-8 group-has-focus-visible:pr-8',
+                  ]
+            )}
+            onclick={() => handleSelectInstance(instance.id)}
+            title={[label, meta.label, ratio && `Ratio ${ratio}`, issueMessage]
+              .filter(Boolean)
+              .join(' · ')}
+            aria-current={isActive ? 'true' : undefined}
           >
-            <AlertTriangle size={11} />
-          </span>
-        {/if}
+            <!-- As wide as the nav icons, so names line up with the nav labels -->
+            <span class="flex w-3.5 shrink-0 items-center justify-center" aria-hidden="true">
+              {#if state === 'stopped'}
+                <!-- Most rows are stopped, so they stay quiet and live ones stand out -->
+                <span class="h-1.5 w-1.5 rounded-full border border-muted-foreground/70"></span>
+              {:else}
+                <StatusIcon {meta} size={meta.spin ? 10 : 8} solid />
+              {/if}
+            </span>
 
-        {#if !isCompact && instance.stats && instance.stats.ratio > 0}
-          <span
-            class="flex-shrink-0 tabular-nums text-[0.6875rem] font-semibold {instance.stats
-              .ratio >= 1
-              ? 'text-stat-upload'
-              : 'text-stat-ratio'}"
-            title="Current ratio"
-          >
-            {instance.stats.ratio.toFixed(2)}x
-          </span>
-        {/if}
+            <span
+              class={cn(
+                'min-w-0 flex-1 truncate text-xs',
+                isActive && 'font-medium',
+                isActive || state !== 'stopped' ? 'text-foreground' : 'text-muted-foreground',
+                isCompact && 'lg:sr-only'
+              )}
+            >
+              {label}
+            </span>
+            <span class="sr-only">{meta.label}</span>
 
-        {#if !isCompact}
-          {#if instance.source !== 'watch_folder'}
+            {#if issueMessage}
+              <span class={cn('shrink-0 text-stat-ratio', isCompact && 'lg:sr-only')}>
+                <AlertTriangle size={11} aria-hidden="true" />
+                <span class="sr-only">{issueMessage}</span>
+              </span>
+            {/if}
+
+            {#if !isCompact && ratio}
+              <!-- Hidden in place while the close button covers it, so nothing shifts -->
+              <span
+                class={cn(
+                  'shrink-0 tabular-nums text-[0.6875rem] [@media(hover:hover)]:group-hover:opacity-0 [@media(hover:hover)]:group-has-focus-visible:opacity-0',
+                  instance.stats.ratio >= 1 ? 'text-stat-upload' : 'text-stat-ratio'
+                )}
+              >
+                {ratio}
+              </span>
+            {/if}
+          </button>
+
+          {#if !isCompact}
+            <!-- Appears on hover or keyboard focus, over the ratio.
+                 Always shown beside it on touch screens, which cannot hover. -->
             <button
-              class="flex-shrink-0 p-0.5 text-muted-foreground opacity-0 transition-colors hover:text-stat-danger group-hover:opacity-100 focus-visible:opacity-100 cursor-pointer"
-              onclick={e => handleRemoveInstance(e, instance.id)}
-              title="Close instance"
-              aria-label="Close instance"
+              class="absolute right-1 flex h-6 w-0 items-center justify-center overflow-hidden rounded-sm text-muted-foreground transition-colors hover:text-stat-danger group-hover:w-6 group-has-focus-visible:w-6 [@media(hover:none)]:w-6 cursor-pointer"
+              onclick={() =>
+                isWatched
+                  ? handleForceRemoveInstance(instance.id, instance.torrent?.name || instance.name)
+                  : handleRemoveInstance(instance.id)}
+              title={isWatched ? 'Force delete (file may be missing)' : 'Close instance'}
+              aria-label="{isWatched ? 'Force delete' : 'Close'} {label}"
             >
-              <X size={12} strokeWidth={2.5} />
-            </button>
-          {:else}
-            <button
-              class="flex-shrink-0 p-0.5 text-muted-foreground opacity-0 transition-colors hover:text-stat-danger group-hover:opacity-100 focus-visible:opacity-100 cursor-pointer"
-              onclick={e =>
-                handleForceRemoveInstance(e, instance.id, instance.torrent?.name || instance.name)}
-              title="Force delete (file may be missing)"
-              aria-label="Force delete instance"
-            >
-              <FolderOpen size={11} />
+              {#if isWatched}
+                <Trash2 size={11} />
+              {:else}
+                <X size={12} strokeWidth={2.5} />
+              {/if}
             </button>
           {/if}
-        {/if}
-      </div>
-    {/each}
-
-    {#if bottomSpacer > 0}
-      <div style="height: {bottomSpacer}px" aria-hidden="true"></div>
-    {/if}
+        </li>
+      {/each}
+    </ul>
   </div>
 
   <!-- Bulk actions -->
   {#if hasMultipleInstancesWithTorrents}
-    <div class="shrink-0 border-t border-border p-1.5">
-      <div class={cn('grid grid-cols-4 gap-1', isCompact && 'lg:grid-cols-1')}>
+    <div
+      class={cn(
+        'flex shrink-0 items-center border-t border-border px-1.5 pt-1.5',
+        isCompact && 'lg:justify-center'
+      )}
+      role="group"
+      aria-label="All instances"
+    >
+      <span
+        class={cn(
+          'min-w-0 flex-1 truncate px-2 text-[0.6875rem] text-muted-foreground',
+          isCompact && 'lg:hidden'
+        )}
+        aria-hidden="true"
+      >
+        All instances
+      </span>
+      <div class={cn('flex shrink-0', isCompact && 'lg:flex-col')}>
         <Button
           onclick={onStartAll}
           disabled={!hasStoppedInstancesWithTorrents}
           size="icon"
-          class="h-6 w-full text-stat-upload"
-          variant="outline"
+          class="h-6 w-6 hover:text-stat-upload"
+          variant="ghost"
           title="Start all instances"
           aria-label="Start all instances"
         >
@@ -582,8 +612,8 @@
           onclick={onPauseAll}
           disabled={!hasUnpausedRunningInstances}
           size="icon"
-          class="h-6 w-full text-stat-ratio"
-          variant="outline"
+          class="h-6 w-6 hover:text-stat-ratio"
+          variant="ghost"
           title="Pause all running instances"
           aria-label="Pause all running instances"
         >
@@ -596,8 +626,8 @@
           onclick={onResumeAll}
           disabled={!hasPausedInstances}
           size="icon"
-          class="h-6 w-full text-stat-upload"
-          variant="outline"
+          class="h-6 w-6 hover:text-stat-upload"
+          variant="ghost"
           title="Resume all paused instances"
           aria-label="Resume all paused instances"
         >
@@ -610,8 +640,8 @@
           onclick={onStopAll}
           disabled={!hasRunningInstances}
           size="icon"
-          class="h-6 w-full text-stat-danger"
-          variant="outline"
+          class="h-6 w-6 hover:text-stat-danger"
+          variant="ghost"
           title="Stop all instances"
           aria-label="Stop all instances"
         >
@@ -624,13 +654,13 @@
   {/if}
 
   <!-- Footer -->
-  <div class="shrink-0 border-t border-border p-1.5">
+  <div class={cn('shrink-0 p-1.5', !hasMultipleInstancesWithTorrents && 'border-t border-border')}>
     <a
       href={repository}
       target="_blank"
       rel="noopener noreferrer"
       class={cn(
-        'flex items-center gap-2 px-1.5 py-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
+        'flex items-center gap-2 rounded-md px-2 py-1 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground',
         isCompact && 'lg:justify-center lg:px-0'
       )}
       title="View Rustatio on GitHub · v{appVersion}"
