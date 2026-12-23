@@ -1,5 +1,5 @@
 use crate::state;
-use rustatio_core::faker::FakerConfig;
+use rustatio_core::faker::{FakerConfig, RatioFakerHandle};
 use rustatio_core::torrent::{ClientType, TorrentInfo};
 use wasm_bindgen::prelude::*;
 
@@ -26,7 +26,7 @@ pub fn list_instances() -> Result<JsValue, JsValue> {
                 id: id.to_string(),
                 torrent: &instance.summary,
                 config: &instance.config,
-                stats: instance.faker.get_stats(),
+                stats: instance.faker.stats_snapshot(),
             })
             .collect();
         state::to_js(&entries)
@@ -95,22 +95,9 @@ fn register(id: u32, torrent: TorrentInfo, config: FakerConfig) -> Result<(), Js
 }
 
 #[wasm_bindgen]
-pub fn update_instance_config(id: u32, config_json: JsValue) -> Result<(), JsValue> {
+pub async fn update_instance_config(id: u32, config_json: JsValue) -> Result<(), JsValue> {
     let config: FakerConfig = state::from_js(config_json)?;
-
-    state::INSTANCES.with(|instances| {
-        let mut instances_ref = instances.borrow_mut();
-        let instance = instances_ref
-            .get_mut(&id)
-            .ok_or_else(|| JsValue::from_str(&format!("Instance {id} not found")))?;
-
-        instance
-            .faker
-            .update_config(config.clone(), None)
-            .map_err(|e| JsValue::from_str(&format!("Failed to update faker config: {e}")))?;
-        instance.config = config;
-        Ok(())
-    })
+    state::update_config(id, config.clone(), config).await.map_err(state::js_error)
 }
 
 #[wasm_bindgen]
@@ -127,116 +114,70 @@ pub async fn start_faker(
     config.initial_uploaded = seed.cumulative_uploaded;
     config.initial_downloaded = seed.cumulative_downloaded;
 
-    let mut instance = state::build_instance(torrent, config, seed).map_err(state::js_error)?;
-    instance.faker.start().await.map_err(state::js_error)?;
+    let instance = state::build_instance(torrent, config, seed).map_err(state::js_error)?;
+    let faker = instance.faker.clone();
     state::put_instance(id, instance);
-
-    Ok(())
+    faker.start().await.map_err(state::js_error)
 }
 
-async fn update_stats(id: u32, stats_only: bool) -> Result<JsValue, JsValue> {
+/// Handle used by one command, whose logs are labelled with the instance.
+fn faker_for(id: u32) -> Result<RatioFakerHandle, JsValue> {
     rustatio_core::logger::set_instance_context(Some(id));
-    state::with_instance(id, |mut instance| async move {
-        let update = if stats_only {
-            instance.faker.update_stats_only().await
-        } else {
-            instance.faker.update().await
-        };
-        if let Err(error) = update {
-            return (instance, Err(state::js_error(error)));
-        }
-        let stats = instance.faker.get_stats();
-        let result = state::to_js(&stats);
-        (instance, result)
-    })
-    .await
+    state::faker(id).map_err(state::js_error)
 }
 
 #[wasm_bindgen]
 pub async fn update_faker(id: u32) -> Result<JsValue, JsValue> {
-    update_stats(id, false).await
+    let faker = faker_for(id)?;
+    faker.update().await.map_err(state::js_error)?;
+    state::to_js(&faker.stats_snapshot())
 }
 
 #[wasm_bindgen]
 pub async fn update_stats_only(id: u32) -> Result<JsValue, JsValue> {
-    update_stats(id, true).await
+    let faker = faker_for(id)?;
+    faker.update_stats_only().await.map_err(state::js_error)?;
+    state::to_js(&faker.stats_snapshot())
 }
 
 #[wasm_bindgen]
-pub async fn get_stats(id: u32) -> Result<JsValue, JsValue> {
-    state::with_instance(id, |instance| async move {
-        let stats = instance.faker.get_stats();
-        let result = state::to_js(&stats);
-        (instance, result)
-    })
-    .await
+pub fn get_stats(id: u32) -> Result<JsValue, JsValue> {
+    let faker = state::faker(id).map_err(state::js_error)?;
+    state::to_js(&faker.stats_snapshot())
 }
 
 #[wasm_bindgen]
 pub async fn stop_faker(id: u32) -> Result<(), JsValue> {
     rustatio_core::logger::set_instance_context(Some(id));
-    state::with_instance(id, |mut instance| async move {
-        let final_stats = instance.faker.get_stats();
-
-        let result = instance.faker.stop().await.map_err(state::js_error);
-
-        instance.cumulative_uploaded = final_stats.uploaded;
-        instance.cumulative_downloaded = final_stats.downloaded;
-
-        rustatio_core::log_info!(
-            "Faker stopped - Cumulative: uploaded={} bytes, downloaded={} bytes",
-            instance.cumulative_uploaded,
-            instance.cumulative_downloaded
-        );
-
-        (instance, result)
-    })
-    .await
+    let stats = state::stop(id).await.map_err(state::js_error)?;
+    rustatio_core::log_info!(
+        "Faker stopped - Cumulative: uploaded={} bytes, downloaded={} bytes",
+        stats.uploaded,
+        stats.downloaded
+    );
+    Ok(())
 }
 
 #[wasm_bindgen]
 pub async fn pause_faker(id: u32) -> Result<(), JsValue> {
-    rustatio_core::logger::set_instance_context(Some(id));
-    state::with_instance(id, |mut instance| async move {
-        let result = instance.faker.pause().map_err(state::js_error);
-        (instance, result)
-    })
-    .await
+    faker_for(id)?.pause().await.map_err(state::js_error)
 }
 
 #[wasm_bindgen]
 pub async fn resume_faker(id: u32) -> Result<(), JsValue> {
-    rustatio_core::logger::set_instance_context(Some(id));
-    state::with_instance(id, |mut instance| async move {
-        let result = instance.faker.resume().map_err(state::js_error);
-        (instance, result)
-    })
-    .await
+    faker_for(id)?.resume().await.map_err(state::js_error)
 }
 
 #[wasm_bindgen]
 pub async fn recover_tracker_faker(id: u32) -> Result<JsValue, JsValue> {
-    rustatio_core::logger::set_instance_context(Some(id));
-    state::with_instance(id, |mut instance| async move {
-        let result = instance.faker.recover_tracker().await;
-        (instance, result.map_err(state::js_error).and_then(|stats| state::to_js(&stats)))
-    })
-    .await
+    let stats = faker_for(id)?.recover_tracker().await.map_err(state::js_error)?;
+    state::to_js(&stats)
 }
 
 #[wasm_bindgen]
 pub async fn scrape_tracker(id: u32) -> Result<JsValue, JsValue> {
-    rustatio_core::logger::set_instance_context(Some(id));
-    state::with_instance(id, |instance| async move {
-        match instance.faker.scrape().await {
-            Ok(scrape_response) => {
-                let result = state::to_js(&scrape_response);
-                (instance, result)
-            }
-            Err(error) => (instance, Err(state::js_error(error))),
-        }
-    })
-    .await
+    let scrape = faker_for(id)?.scrape().await.map_err(state::js_error)?;
+    state::to_js(&scrape)
 }
 
 #[wasm_bindgen]
@@ -249,9 +190,8 @@ pub fn get_client_types() -> Result<JsValue, JsValue> {
 pub fn get_instance_torrent(id: u32) -> Result<JsValue, JsValue> {
     state::INSTANCES.with(|instances| {
         let instances_ref = instances.borrow();
-        let instance = instances_ref
-            .get(&id)
-            .ok_or_else(|| JsValue::from_str(&format!("Instance {id} not found")))?;
+        let instance =
+            instances_ref.get(&id).ok_or_else(|| JsValue::from_str(&state::not_found(id)))?;
         state::to_js(&*instance.torrent)
     })
 }
@@ -260,9 +200,8 @@ pub fn get_instance_torrent(id: u32) -> Result<JsValue, JsValue> {
 pub fn get_instance_summary(id: u32) -> Result<JsValue, JsValue> {
     state::INSTANCES.with(|instances| {
         let instances_ref = instances.borrow();
-        let instance = instances_ref
-            .get(&id)
-            .ok_or_else(|| JsValue::from_str(&format!("Instance {id} not found")))?;
+        let instance =
+            instances_ref.get(&id).ok_or_else(|| JsValue::from_str(&state::not_found(id)))?;
         state::to_js(&*instance.summary)
     })
 }

@@ -2,12 +2,16 @@ use super::config::FakerConfig;
 use super::engine::RatioFaker;
 use super::stats::{FakerState, FakerStats};
 use super::Result;
-use crate::peer_listener::handle_is_connectable;
-use crate::protocol::peer::{peer_id_to_array, PeerProtocolError};
 use crate::protocol::tracker::ScrapeResponse;
 use instant::Instant;
 use std::sync::Arc;
 use tokio::sync::{watch, Mutex};
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{
+    peer_listener::handle_is_connectable,
+    protocol::peer::{peer_id_to_array, PeerProtocolError},
+};
 
 #[derive(Clone)]
 pub struct RatioFakerHandle {
@@ -204,6 +208,7 @@ impl RatioFakerHandle {
         guard.peer_id().to_string()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub async fn peer_id_bytes(&self) -> std::result::Result<[u8; 20], PeerProtocolError> {
         let peer_id = self.peer_id().await;
         peer_id_to_array(&peer_id)
@@ -225,6 +230,7 @@ impl RatioFakerHandle {
         let _ = self.stats_tx.send(guard.stats_snapshot());
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub async fn is_peer_connectable(&self) -> bool {
         let guard = self.inner.lock().await;
         handle_is_connectable(guard.state())

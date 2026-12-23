@@ -1448,7 +1448,7 @@ const wasmApi = {
   upsertCustomPreset: upsertLocalCustomPreset,
   deleteCustomPreset: deleteLocalCustomPreset,
   updateInstanceConfig: async (id, config) => {
-    wasm.update_instance_config(Number(id), config);
+    await wasm.update_instance_config(Number(id), config);
   },
   // Grid operations
   gridImport: async (files, config = {}) => {
@@ -1475,7 +1475,7 @@ const wasmApi = {
     const failed = [];
     for (const { id, config } of entries) {
       try {
-        wasm.update_instance_config(Number(id), config);
+        await wasm.update_instance_config(Number(id), config);
         succeeded.push(id);
       } catch (e) {
         failed.push({ id, error: e?.toString() });

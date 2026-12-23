@@ -414,7 +414,6 @@ impl RatioFaker {
         self.scrape_supported = true;
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn begin_restore_running(&mut self) -> AnnouncePlan {
         log_info!("Restoring active ratio faker for torrent: {}", self.torrent.name);
 
@@ -1063,12 +1062,10 @@ impl RatioFaker {
         Ok(response)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) const fn state(&self) -> FakerState {
         self.stats.state
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) const fn set_port(&mut self, port: u16) {
         self.config.port = port;
     }

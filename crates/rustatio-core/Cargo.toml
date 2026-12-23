@@ -28,8 +28,8 @@ schemars = { version = "1", optional = true, features = ["derive"] }
 # HTTP client - works on both native and WASM
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "gzip"], optional = true }
 
-# Async runtime
-tokio = { version = "1.48", default-features = false, features = ["sync", "time", "macros", "rt", "net", "io-util"], optional = true }
+# Locks and channels only: the runtime parts below do not build for the web
+tokio = { version = "1.48", default-features = false, features = ["sync"], optional = true }
 
 # Native-only dependencies
 tauri = { version = "2.10", optional = true }
@@ -41,9 +41,10 @@ js-sys = { version = "0.3", optional = true }
 web-sys = { version = "0.3", features = ["Window", "Storage", "console"], optional = true }
 percent-encoding = "2.3"
 
-# Native-only extra: SOCKS proxy support for tracker traffic (not available in browsers)
+# Native-only extras: SOCKS proxy support for tracker traffic, and the async runtime
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "gzip", "socks"], optional = true }
+tokio = { version = "1.48", default-features = false, features = ["sync", "time", "macros", "rt", "net", "io-util"], optional = true }
 
 [dev-dependencies]
 mockall = "=0.15.0"
@@ -54,7 +55,7 @@ default = ["native"]
 native = ["dep:tokio", "dep:reqwest"]
 mcp = ["dep:schemars"]
 desktop = ["native", "dep:tauri"]
-wasm = ["dep:wasm-bindgen", "dep:js-sys", "dep:web-sys", "dep:reqwest"]
+wasm = ["dep:wasm-bindgen", "dep:js-sys", "dep:web-sys", "dep:reqwest", "dep:tokio"]
 
 [lints]
 workspace = true
