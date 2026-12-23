@@ -37,8 +37,15 @@ impl GridImport {
     pub async fn from_folder(app: &AppState, path: &Path) -> std::io::Result<Self> {
         let mut import = Self::default();
         let mut entries = tokio::fs::read_dir(path).await?;
-        while let Some(entry) = entries.next_entry().await? {
-            let file_path = entry.path();
+        loop {
+            let file_path = match entries.next_entry().await {
+                Ok(Some(entry)) => entry.path(),
+                Ok(None) => break,
+                Err(e) => {
+                    import.add_error(format!("Failed to read a directory entry: {e}"));
+                    continue;
+                }
+            };
             if file_path.extension().and_then(|e| e.to_str()) != Some("torrent") {
                 continue;
             }
