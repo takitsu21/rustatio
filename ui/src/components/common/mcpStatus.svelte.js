@@ -1,7 +1,5 @@
 import { api, getRunMode } from '$lib/api.js';
 
-const desktop = getRunMode() === 'desktop';
-const supported = getRunMode() !== 'wasm';
 const POLL_MS = 5000;
 
 let state = $state(null);
@@ -11,11 +9,11 @@ let subscribers = 0;
 let timer = null;
 
 export function isMcpDesktop() {
-  return desktop;
+  return getRunMode() === 'desktop';
 }
 
 export function isMcpSupported() {
-  return supported;
+  return getRunMode() !== 'wasm';
 }
 
 export function getMcpState() {
@@ -37,7 +35,7 @@ export function setMcpState(next) {
 }
 
 export async function refreshMcpStatus({ reportError = false } = {}) {
-  if (!supported) return state;
+  if (!isMcpSupported()) return state;
 
   try {
     const next = await api.getMcpStatus();
@@ -54,7 +52,7 @@ export async function refreshMcpStatus({ reportError = false } = {}) {
 }
 
 export function subscribeMcpPolling() {
-  if (!supported) return () => {};
+  if (!isMcpSupported()) return () => {};
 
   subscribers += 1;
   if (subscribers === 1) {

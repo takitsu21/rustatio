@@ -59,8 +59,10 @@
     'mb-2 flex items-center gap-2 text-[0.6875rem] font-semibold text-muted-foreground';
 
   const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+  // A remote server needs the files themselves, not paths on this computer
+  const isDesktop = getRunMode() === 'desktop';
   const isServer = getRunMode() === 'server';
-  const isWasm = !isTauri && !isServer;
+  const isWasm = getRunMode() === 'wasm';
   const MODE_OPTIONS = [
     { value: 'seed', label: 'Seed (100% complete)' },
     { value: 'leech', label: 'Leech (0% complete)' },
@@ -223,7 +225,7 @@
   const selectedPreset = $derived(allPresets.find(p => p.id === selectedPresetId));
 
   async function handleFileSelect(e) {
-    if (isTauri) {
+    if (isDesktop) {
       const { open } = await import('@tauri-apps/plugin-dialog');
       const selected = await open({
         multiple: true,
@@ -262,7 +264,7 @@
   }
 
   async function handleBrowseFolder() {
-    if (isTauri) {
+    if (isDesktop) {
       const { open } = await import('@tauri-apps/plugin-dialog');
       const selected = await open({ directory: true });
       if (selected) {
@@ -565,7 +567,7 @@
                 ? 'Choose the .torrent files to import'
                 : 'Drop .torrent files here, or browse for them'}
             </p>
-            {#if !isTauri}
+            {#if !isDesktop}
               <input
                 type="file"
                 accept=".torrent"
@@ -579,7 +581,7 @@
               size="sm"
               variant="secondary"
               class="cursor-pointer"
-              onclick={isTauri
+              onclick={isDesktop
                 ? handleFileSelect
                 : () => document.getElementById('grid-file-input')?.click()}
             >
@@ -682,7 +684,7 @@
                   placeholder="/path/to/torrents"
                   class="flex-1"
                 />
-                {#if isTauri || isServer}
+                {#if isDesktop || isServer}
                   <Button variant="secondary" onclick={handleBrowseFolder}>
                     {#snippet children()}
                       Browse

@@ -7,11 +7,13 @@
     initWasm,
     api,
     listenToLogs,
+    getRemoteServer,
     listenToInstanceEvents,
     getRunMode,
     checkAuthStatus,
     verifyAuthToken,
     getAuthToken,
+    remoteConnected,
   } from './lib/api.js';
 
   // Import instance stores
@@ -35,6 +37,8 @@
   import Sidebar from './components/layout/Sidebar.svelte';
   import DetailHeader from './components/layout/DetailHeader.svelte';
   import TransferRail from './components/layout/TransferRail.svelte';
+  import ServersDialog from './components/layout/ServersDialog.svelte';
+  import ServerUnavailable from './components/layout/ServerUnavailable.svelte';
   import SettingsDialog from './components/layout/SettingsDialog.svelte';
   import McpApproval from './components/common/McpApproval.svelte';
   import TorrentSelector from './components/common/TorrentSelector.svelte';
@@ -58,7 +62,7 @@
   } from './lib/core/fakerConfig.js';
 
   // Import grid store
-  import { viewMode, gridInstances } from './lib/grid/gridStore.js';
+  import { viewMode, gridActions, gridInstances } from './lib/grid/gridStore.js';
   import { focusWatchQuery } from './lib/watch/watchViewState.js';
   import { aggregateInstances, aggregateSummaries } from './lib/core/aggregate.js';
   import { resetZoom, zoomIn, zoomOut } from './lib/core/zoomStore.svelte.js';
@@ -114,6 +118,8 @@
 
   // Settings dialog
   let showSettings = $state(false);
+  let showServers = $state(false);
+  let serverUnavailable = $state(false);
   let settingsTab = $state('general');
 
   // Store cleanup functions
@@ -124,6 +130,7 @@
   let instanceEventsCleanup = null;
   let logsCleanup = null;
   let closeRequestedCleanup = null;
+  let unsubRemoteConnected = null;
   let windowVisible = $state(true);
   let checkVisibility = null;
   let desktopReconcileIntervalId = null;
@@ -312,20 +319,52 @@
     }
   }
 
+  // The window must stay closable even when a remote server is unreachable
+  async function listenForCloseRequests() {
+    try {
+      const { listen } = await import('@tauri-apps/api/event');
+      closeRequestedCleanup = await listen('app-close-requested', () => {
+        const behavior = localStorage.getItem('rustatio-close-behavior');
+        if (behavior === 'tray') {
+          handleCloseToTray();
+        } else if (behavior === 'quit') {
+          handleQuitFromPrompt();
+        } else {
+          closePromptVisible = true;
+        }
+      });
+    } catch (error) {
+      console.error('Failed to subscribe to close prompt events:', error);
+    }
+  }
+
   // Load configuration on mount
   onMount(async () => {
+    if (isTauri) await listenForCloseRequests();
+
     try {
       // Initialize WASM/detect server mode
       await initWasm();
 
       // Check if authentication is required (server mode only)
-      const { authEnabled } = await checkAuthStatus();
+      const status = await checkAuthStatus().catch(error => {
+        console.error('Remote server is unreachable:', error);
+      });
+      if (!status) {
+        showServerUnavailable();
+        return;
+      }
+      const { authEnabled } = status;
 
       if (authEnabled) {
         // Check if we have a valid token stored
         const storedToken = getAuthToken();
         if (storedToken) {
-          const { valid } = await verifyAuthToken();
+          const { valid, rejected } = await verifyAuthToken();
+          if (!valid && !rejected && getRemoteServer()) {
+            showServerUnavailable();
+            return;
+          }
           if (!valid) {
             // Token is invalid, show auth dialog
             showAuthDialog = true;
@@ -347,10 +386,24 @@
     } catch (error) {
       console.error('Failed to initialize app:', error);
       devLog('error', 'Failed to initialize:', error);
+      if (getRemoteServer()) {
+        showServerUnavailable();
+        return;
+      }
       // Still show UI even if there's an error
       isInitialized = true;
     }
 
+    await finishSetup();
+  });
+
+  function showServerUnavailable() {
+    serverUnavailable = true;
+    isInitialized = true;
+  }
+
+  // Theme, shortcuts and store subscriptions, once the backend is ready
+  async function finishSetup() {
     // Initialize theme
     initializeTheme();
 
@@ -473,6 +526,20 @@
       }
     });
 
+    // Changes made during an outage were never pushed to us
+    let wasConnected = true;
+    unsubRemoteConnected = remoteConnected.subscribe(connected => {
+      if (connected && !wasConnected) {
+        instanceActions.reconcileWithBackend({ pruneMissingLoaded: true });
+        api
+          .listInstances()
+          .then(applyRemoteConfigs)
+          .catch(error => console.warn('Failed to refresh instance settings:', error));
+        if (get(viewMode) === 'grid') gridActions.fetchSummaries();
+      }
+      wasConnected = connected;
+    });
+
     // Set up beforeunload warning for WASM mode only
     // In WASM mode, refreshing the page stops all running torrents
     // Server mode persists state, so no warning needed there
@@ -493,7 +560,7 @@
       window.addEventListener('beforeunload', beforeUnloadHandler);
     }
 
-    if (runMode === 'desktop') {
+    if (isTauri) {
       import('@tauri-apps/api/window')
         .then(({ getCurrentWindow }) => {
           checkVisibility = createVisibilityCheck(getCurrentWindow(), setWindowVisible);
@@ -503,26 +570,11 @@
       window.addEventListener('focus', refreshVisibility);
       window.addEventListener('blur', refreshVisibility);
 
-      try {
-        const { listen } = await import('@tauri-apps/api/event');
-        closeRequestedCleanup = await listen('app-close-requested', () => {
-          const behavior = localStorage.getItem('rustatio-close-behavior');
-          if (behavior === 'tray') {
-            handleCloseToTray();
-          } else if (behavior === 'quit') {
-            handleQuitFromPrompt();
-          } else {
-            closePromptVisible = true;
-          }
-        });
-      } catch (error) {
-        console.error('Failed to subscribe to close prompt events:', error);
-      }
-
       desktopReconcileIntervalId = setInterval(() => {
         // The tray can hide an already unfocused window without a blur event.
         if (get(viewMode) === 'standard') refreshVisibility();
-        instanceActions.reconcileWithBackend();
+        // A remote server pushes its changes instead
+        if (!isServerMode) instanceActions.reconcileWithBackend();
       }, 3000);
     }
 
@@ -532,7 +584,7 @@
 
     // Mark initialization as complete
     isInitializing = false;
-  });
+  }
 
   function refreshVisibility() {
     checkVisibility?.().catch(error => console.warn('Failed to check window visibility:', error));
@@ -685,6 +737,8 @@
         } else if (event.type === 'deleted') {
           // Remove instance from frontend store
           instanceActions.removeInstanceFromStore(event.id);
+        } else if (event.type === 'updated') {
+          applyRemoteConfigs(event.instances);
         } else if (event.type === 'summaries') {
           // Push update: merge all summaries, then run stop-condition handling
           // only for instances that actually changed.
@@ -713,10 +767,16 @@
     showAuthDialog = false;
 
     // Continue initialization after successful auth
-    await continueInitialization();
+    try {
+      await continueInitialization();
+    } catch (error) {
+      if (!getRemoteServer()) throw error;
+      console.error('Failed to initialize app:', error);
+      showServerUnavailable();
+      return;
+    }
 
-    // Initialize theme (needs to happen after isInitialized is set)
-    initializeTheme();
+    await finishSetup();
   }
 
   // Config is saved via saveSession in instanceStore.js
@@ -745,6 +805,9 @@
     }
     if (unsubActiveInstanceId) {
       unsubActiveInstanceId();
+    }
+    if (unsubRemoteConnected) {
+      unsubRemoteConnected();
     }
 
     // Clean up instance events subscription
@@ -840,7 +903,7 @@
 
       // For desktop (Tauri): save the full file path
       // For web: save the torrent name (we'll serialize the torrent object itself)
-      const torrentPath = isTauri ? file : file.name;
+      const torrentPath = getRunMode() === 'desktop' ? file : file.name;
 
       // Update instance with torrent info
       const summary = await api.getInstanceSummary(instanceId).catch(() => null);
@@ -1661,6 +1724,18 @@
     return `${h}h ${m}m ${s}s`;
   }
 
+  // Settings changed by another client. An edit still waiting to be sent wins.
+  function applyRemoteConfigs(updates) {
+    // The client's default port must not replace the port that came with it
+    previousClientInstanceId = null;
+    instanceActions.applyConfigs(
+      updates.filter(({ id }) => !(configSyncTimeout && sameId(id, syncingId)))
+    );
+    const active = get(activeInstance);
+    previousClient = active?.selectedClient ?? null;
+    previousClientInstanceId = active?.id ?? null;
+  }
+
   // Sync instance config to server (debounced)
   // This ensures form changes persist across page refreshes in server mode
   function syncConfigToServer(instanceId) {
@@ -1747,9 +1822,11 @@
     <div class="w-15 h-15 border-4 border-muted border-t-primary rounded-full animate-spin"></div>
     <p class="text-xl text-muted-foreground">Loading Rustatio...</p>
   </div>
+{:else if serverUnavailable}
+  <ServerUnavailable onOpenServers={() => (showServers = true)} />
 {:else if showAuthDialog}
   <!-- Authentication Page (shown when auth is required but not authenticated) -->
-  <AuthPage onAuthenticated={handleAuthenticated} />
+  <AuthPage onAuthenticated={handleAuthenticated} onOpenServers={() => (showServers = true)} />
 {:else}
   <div class="flex h-screen bg-background text-foreground">
     <!-- Sidebar -->
@@ -1768,6 +1845,7 @@
       <!-- Top bar -->
       <Header
         onToggleSidebar={() => (sidebarOpen = !sidebarOpen)}
+        onOpenServers={() => (showServers = true)}
         onOpenSettings={() => (showSettings = true)}
       />
 
@@ -1970,6 +2048,10 @@
   count={$instances.length}
   applyWorkflow={saveWorkflow}
 />
+
+{#if isTauri}
+  <ServersDialog bind:isOpen={showServers} />
+{/if}
 
 <McpApproval />
 

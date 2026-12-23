@@ -1,4 +1,7 @@
+import { writable } from 'svelte/store';
 import { createEventStream } from './serverStream.js';
+import { createFetchEventSource } from './fetchEventSource.js';
+import { getActiveServer, saveServer } from './core/servers.js';
 import { formatBytes } from './core/format.js';
 import { readStorageJson, writeStorageJson, removeStorageItem } from './core/storage.js';
 
@@ -11,6 +14,10 @@ let isServerMode = false;
 let runModeDetected = false;
 // Relative, so the UI also works under a reverse proxy sub-path
 let serverBaseUrl = '.';
+// Saved server the desktop app is controlling, or null when it runs locally
+let remoteServer = null;
+// False while the desktop app has lost the live connection to its remote server
+export const remoteConnected = writable(true);
 
 let initialized = false;
 let wasm = null;
@@ -25,6 +32,16 @@ let eventStream = null;
 
 function getEventStream() {
   if (!eventStream) {
+    if (remoteServer) {
+      const token = getAuthToken();
+      const Source = createFetchEventSource(remoteFetch, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        onStatus: connected => remoteConnected.set(connected),
+      });
+      eventStream = createEventStream(`${serverBaseUrl}/api/stream`, Source);
+      return eventStream;
+    }
+
     // Include auth token as query parameter since EventSource doesn't support headers
     const token = getAuthToken();
     const authQuery = token ? `?token=${encodeURIComponent(token)}` : '';
@@ -32,6 +49,105 @@ function getEventStream() {
   }
 
   return eventStream;
+}
+
+// Requests to a remote server go through Rust: the webview would block plain
+// HTTP servers as mixed content.
+async function remoteFetch(url, options = {}) {
+  const { fetch } = await import('@tauri-apps/plugin-http');
+  try {
+    return await fetch(url, { connectTimeout: 10000, ...options });
+  } catch (error) {
+    // The plugin rejects with plain strings
+    throw error instanceof Error ? error : new Error(String(error));
+  }
+}
+
+// connectTimeout does not cover a server that accepts the connection and then
+// stays silent. Writes are left alone: uploads and imports can take minutes.
+function request(url, options = {}) {
+  if (!remoteServer) return fetch(url, options);
+  const isRead = (options.method ?? 'GET') === 'GET';
+  const signal = options.signal ?? (isRead ? AbortSignal.timeout(30000) : undefined);
+  return remoteFetch(url, { ...options, signal });
+}
+
+/** The saved server the desktop app is controlling, or null. */
+export function getRemoteServer() {
+  return remoteServer;
+}
+
+/** Address of the server behind the UI, with a trailing slash. */
+export function getServerUrl() {
+  return remoteServer ? `${remoteServer.url}/` : window.location.href;
+}
+
+// Base URL of the server that finally answered the status request
+function redirectedBase(finalUrl) {
+  const path = '/api/auth/status';
+  if (!finalUrl) return null;
+  const { origin, pathname } = new URL(finalUrl);
+  return pathname.endsWith(path) ? origin + pathname.slice(0, -path.length) : null;
+}
+
+// The token may only follow a redirect within the same origin or to HTTPS on
+// the same host; anywhere else is not the server the user entered.
+function isTrustedRedirect(from, to) {
+  const source = new URL(from);
+  const target = new URL(to);
+  if (source.origin === target.origin) return true;
+  return source.hostname === target.hostname && target.protocol === 'https:';
+}
+
+/**
+ * Check that a Rustatio server answers at `url` and accepts `token`.
+ * Redirects are resolved here, because following them on every request would
+ * drop the token and turn POST into GET.
+ * @returns {Promise<{url: string}|{field: 'url'|'token', message: string}>} The address to
+ * save, or the problem
+ */
+export async function testServer(url, token, fetcher = remoteFetch) {
+  const signal = AbortSignal.timeout(15000);
+  let status;
+  let target;
+  try {
+    const response = await fetcher(`${url}/api/auth/status`, { signal });
+    status = await response.json().catch(() => null);
+    target = redirectedBase(response.url) ?? url;
+  } catch (error) {
+    console.warn('Server connection test failed:', error);
+    return {
+      field: 'url',
+      message: `Could not reach ${url}. Check the address and that the server is running.`,
+    };
+  }
+  if (typeof status?.data?.auth_enabled !== 'boolean') {
+    return { field: 'url', message: `No Rustatio server found at ${url}.` };
+  }
+  if (!isTrustedRedirect(url, target)) {
+    return {
+      field: 'url',
+      message: `This address redirects to ${target}. If you trust it, enter that address instead.`,
+    };
+  }
+  url = target;
+  if (!status.data.auth_enabled) return { url };
+  if (!token) return { field: 'token', message: 'This server requires an access token.' };
+
+  try {
+    const response = await fetcher(`${url}/api/auth/verify`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal,
+    });
+    if (response.ok) return { url };
+    if (response.status === 401 || response.status === 403) {
+      return { field: 'token', message: 'The server rejected this access token.' };
+    }
+    return { field: 'url', message: `The server answered with HTTP ${response.status}.` };
+  } catch (error) {
+    console.warn('Server token check failed:', error);
+    return { field: 'url', message: `Lost the connection to ${url}. Try again.` };
+  }
 }
 
 // =============================================================================
@@ -79,6 +195,7 @@ async function deleteLocalCustomPreset(id) {
  * @returns {string|null} The stored token or null if not set
  */
 export function getAuthToken() {
+  if (remoteServer) return memoryAuthToken ?? (remoteServer.token || null);
   return memoryAuthToken ?? localStorage.getItem(AUTH_TOKEN_KEY);
 }
 
@@ -90,6 +207,11 @@ export function getAuthToken() {
 export function setAuthToken(token, remember = true) {
   const value = token && token.trim() ? token.trim() : null;
   memoryAuthToken = value;
+
+  if (remoteServer) {
+    remoteServer = saveServer({ ...remoteServer, token: remember ? value : null });
+    return;
+  }
 
   if (value && remember) {
     localStorage.setItem(AUTH_TOKEN_KEY, value);
@@ -103,6 +225,10 @@ export function setAuthToken(token, remember = true) {
  */
 export function clearAuthToken() {
   memoryAuthToken = null;
+  if (remoteServer) {
+    remoteServer = saveServer({ ...remoteServer, token: null });
+    return;
+  }
   localStorage.removeItem(AUTH_TOKEN_KEY);
 }
 
@@ -116,10 +242,15 @@ export async function checkAuthStatus() {
   }
 
   try {
-    const response = await fetch(`${serverBaseUrl}/api/auth/status`);
+    const response = await request(`${serverBaseUrl}/api/auth/status`);
     const data = await response.json();
+    if (remoteServer && typeof data?.data?.auth_enabled !== 'boolean') {
+      throw new Error(`Unexpected answer from the server (HTTP ${response.status})`);
+    }
     return { authEnabled: data.data?.auth_enabled || false };
   } catch (error) {
+    // Never carry on against a remote server that does not answer
+    if (remoteServer) throw error;
     console.warn('Failed to check auth status:', error);
     return { authEnabled: false };
   }
@@ -127,7 +258,8 @@ export async function checkAuthStatus() {
 
 /**
  * Verify the current authentication token
- * @returns {Promise<{valid: boolean, error?: string}>}
+ * @returns {Promise<{valid: boolean, rejected?: boolean, error?: string}>} `rejected` is
+ * true only when the server refused the token, not when it could not be checked
  */
 export async function verifyAuthToken() {
   if (!isServerMode) {
@@ -140,7 +272,7 @@ export async function verifyAuthToken() {
   }
 
   try {
-    const response = await fetch(`${serverBaseUrl}/api/auth/verify`, {
+    const response = await request(`${serverBaseUrl}/api/auth/verify`, {
       headers: {
         Authorization: `Bearer ${token}`,
       },
@@ -150,8 +282,12 @@ export async function verifyAuthToken() {
       return { valid: true };
     }
 
-    const data = await response.json();
-    return { valid: false, error: data.error || 'Invalid token' };
+    const rejected = response.status === 401 || response.status === 403;
+    const data = await response.json().catch(() => null);
+    const fallback = rejected
+      ? 'Invalid token'
+      : `The server answered with HTTP ${response.status}`;
+    return { valid: false, rejected, error: data?.error || fallback };
   } catch (error) {
     return { valid: false, error: error.message };
   }
@@ -185,7 +321,14 @@ export async function initRunMode() {
   if (runModeDetected) return isServerMode;
   runModeDetected = true;
 
-  if (isTauri) return false;
+  if (isTauri) {
+    remoteServer = getActiveServer();
+    if (remoteServer) {
+      serverBaseUrl = remoteServer.url;
+      isServerMode = true;
+    }
+    return isServerMode;
+  }
 
   await detectServerMode();
   return isServerMode;
@@ -249,7 +392,7 @@ export function setProxyUrl(url) {
 
 // Logging infrastructure
 export async function listenToLogs(callback) {
-  if (isTauri) {
+  if (isTauri && !isServerMode) {
     // For Tauri, use event listener
     try {
       const { listen } = await import('@tauri-apps/api/event');
@@ -282,7 +425,7 @@ export async function listenToLogs(callback) {
 // Server mode: SSE for watch folder events and pushed summaries
 // Tauri mode: listens for restored instances plus scheduler summaries/deletions.
 export function listenToInstanceEvents(callback) {
-  if (isTauri) {
+  if (isTauri && !isServerMode) {
     let disposed = false;
     const unlisteners = [];
 
@@ -336,7 +479,7 @@ export function listenToInstanceEvents(callback) {
 
 // Web-version logging wrapper (called when WASM logs to console)
 export function emitLog(level, message) {
-  if (!isTauri) {
+  if (!isTauri || isServerMode) {
     const logEvent = {
       timestamp: Date.now(),
       level,
@@ -364,7 +507,7 @@ async function serverFetch(endpoint, options = {}, logMessage = null) {
   }
 
   try {
-    const response = await fetch(url, {
+    const response = await request(url, {
       ...options,
       headers,
     });
@@ -416,7 +559,7 @@ async function serverUpload(
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${serverBaseUrl}/api${endpoint}`, {
+  const response = await request(`${serverBaseUrl}/api${endpoint}`, {
     method: 'POST',
     body: formData,
     headers,
@@ -1358,21 +1501,24 @@ const wasmApi = {
 // Dynamic API getter that returns the appropriate implementation
 // based on the detected runtime environment
 function getApi() {
-  if (isTauri) {
-    return tauriApi;
-  }
   if (isServerMode) {
     return serverApi;
   }
+  if (isTauri) {
+    return tauriApi;
+  }
   return wasmApi;
 }
+
+// The window and the local MCP server belong to this app, whichever backend it controls
+const SHELL_METHODS = new Set(['closeToTray', 'quitApp', 'cancelClosePrompt', 'respondMcpAccess']);
 
 // Export a proxy that always uses the correct API
 export const api = new Proxy(
   {},
   {
     get(_, prop) {
-      const currentApi = getApi();
+      const currentApi = isTauri && SHELL_METHODS.has(prop) ? tauriApi : getApi();
       return currentApi[prop];
     },
   }
@@ -1380,7 +1526,7 @@ export const api = new Proxy(
 
 // Export mode detection for UI
 export function getRunMode() {
-  if (isTauri) return 'desktop';
   if (isServerMode) return 'server';
+  if (isTauri) return 'desktop';
   return 'wasm';
 }

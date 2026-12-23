@@ -17,7 +17,7 @@ use crate::api::ServerState;
 use crate::services::{EventBroadcaster, InstanceEvent, LogEvent};
 
 const fn instance_event_name(instance_event: &InstanceEvent) -> &'static str {
-    // Keep the existing `instance` event name for lifecycle events (created/deleted)
+    // Keep the existing `instance` event name for lifecycle events (created/deleted/updated)
     // so existing custom scripts are unaffected; summaries get their own event name.
     match instance_event {
         InstanceEvent::Summaries { .. } => "summaries",
@@ -83,7 +83,7 @@ pub async fn logs_sse(
     path = "/events",
     tag = "events",
     summary = "Stream instance events via SSE",
-    description = "Server-Sent Events stream for real-time instance updates. Lifecycle events use the 'instance' event name with InstanceEvent data (created/deleted). Stats batches use the 'summaries' event name with a Summaries payload; existing 'instance' listeners are unaffected.",
+    description = "Server-Sent Events stream for real-time instance updates. Lifecycle events use the 'instance' event name with InstanceEvent data (created/deleted/updated). Stats batches use the 'summaries' event name with a Summaries payload; existing 'instance' listeners are unaffected.",
     security(("bearer_auth" = [])),
     responses(
         (status = 200, description = "SSE stream established", content_type = "text/event-stream"),
@@ -113,7 +113,7 @@ pub async fn instances_sse(
     path = "/stream",
     tag = "events",
     summary = "Stream logs and instance events via SSE",
-    description = "Multiplexed Server-Sent Events stream for clients that need both logs and instance updates over one connection. Log messages use the 'log' event name. Lifecycle events use the 'instance' event name with InstanceEvent data (created/deleted). Stats batches use the 'summaries' event name with a Summaries payload, sent once on connect and then on every update. The separate '/logs' and '/events' endpoints remain available.",
+    description = "Multiplexed Server-Sent Events stream for clients that need both logs and instance updates over one connection. Log messages use the 'log' event name. Lifecycle events use the 'instance' event name with InstanceEvent data (created/deleted/updated). Stats batches use the 'summaries' event name with a Summaries payload, sent once on connect and then on every update. The separate '/logs' and '/events' endpoints remain available.",
     security(("bearer_auth" = [])),
     responses(
         (status = 200, description = "SSE stream established", content_type = "text/event-stream"),

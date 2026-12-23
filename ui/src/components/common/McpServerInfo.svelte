@@ -1,6 +1,6 @@
 <script>
   import { onMount } from 'svelte';
-  import { getAuthToken } from '$lib/api.js';
+  import { getAuthToken, getServerUrl } from '$lib/api.js';
   import { isClientActive } from '$lib/mcp.js';
   import McpClientsList from './McpClientsList.svelte';
   import McpConfigBlock from './McpConfigBlock.svelte';
@@ -25,7 +25,7 @@
 
   const endpoint =
     typeof window !== 'undefined'
-      ? new URL('mcp', window.location.href).href
+      ? new URL('mcp', getServerUrl()).href
       : 'http://localhost:8080/mcp';
   const token = getAuthToken() ?? '';
   const bearer = token ? `Bearer ${token}` : 'Bearer YOUR_AUTH_TOKEN';

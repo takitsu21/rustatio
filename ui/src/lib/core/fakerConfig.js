@@ -11,6 +11,28 @@ export async function registerTorrent(api, instance, file, clientVersions, isSer
   return torrent;
 }
 
+function sameValue(a, b) {
+  if (a === b || (a == null && b == null)) return true;
+  if (a == null || b == null || typeof a !== 'object' || typeof b !== 'object') return false;
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].every(key =>
+    sameValue(a[key], b[key])
+  );
+}
+
+/**
+ * Whether an instance already has the settings of a server config. Comparing the
+ * config it would send keeps the form as typed when our own edits come back.
+ */
+export function matchesConfig(instance, config) {
+  const local = buildFakerConfig(instance, {}, { isServerMode: true });
+  // Set by the running session or derived from the completion, not by the user
+  const ignored = new Set(['initial_downloaded', 'effective_stop_at_ratio']);
+  if (instance.isRunning) ignored.add('completion_percent');
+  return [...new Set([...Object.keys(local), 'workflow'])].every(
+    key => ignored.has(key) || sameValue(local[key], config[key])
+  );
+}
+
 export function getCalculatedInitialDownloaded(instance) {
   const torrentSize = instance?.torrent?.total_size || 0;
   const completionPercent = parseFloat(instance?.completionPercent ?? 0);

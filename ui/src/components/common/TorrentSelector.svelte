@@ -1,5 +1,6 @@
 <script>
   import Card from '$lib/components/ui/card.svelte';
+  import { getRunMode } from '$lib/api.js';
   import Button from '$lib/components/ui/button.svelte';
   import {
     FileText,
@@ -19,8 +20,8 @@
   let isDragging = $state(false);
   let fileInput;
 
-  // Check if running in Tauri
-  const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+  // A remote server needs the file itself, not a path on this computer
+  const usesLocalPaths = getRunMode() === 'desktop';
 
   function getAllTrackers(torrent) {
     if (!torrent) return [];
@@ -37,7 +38,7 @@
   }
 
   async function handleFileSelect() {
-    if (isTauri) {
+    if (usesLocalPaths) {
       // Use Tauri file dialog
       const { open } = await import('@tauri-apps/plugin-dialog');
       const selected = await open({

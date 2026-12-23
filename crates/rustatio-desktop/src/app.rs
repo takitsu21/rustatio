@@ -117,6 +117,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_os::init())
+        .plugin(tauri_plugin_http::init())
         .plugin(mcp::plugin())
         .manage(app_state)
         .invoke_handler(tauri::generate_handler![
