@@ -53,9 +53,10 @@
       windowsArm: `${base}/Rustatio_${versionNumber}_arm64-setup.exe`,
       portable: `${base}/Rustatio_${versionNumber}_x64-portable.zip`,
       portableArm: `${base}/Rustatio_${versionNumber}_arm64-portable.zip`,
-      macos: `${base}/Rustatio_${versionNumber}_x64.dmg`,
+      macos: `${base}/Rustatio_${versionNumber}_universal.dmg`,
       debian: `${base}/Rustatio_${versionNumber}_amd64.deb`,
-      fedora: `${base}/Rustatio_${versionNumber}_x86_64.rpm`,
+      fedora: `${base}/Rustatio-${versionNumber}-1.x86_64.rpm`,
+      fedoraArm: `${base}/Rustatio-${versionNumber}-1.aarch64.rpm`,
       linux: `${base}/Rustatio_${versionNumber}_amd64.AppImage`,
     };
   }
@@ -138,7 +139,8 @@
       { label: 'Windows ARM64 portable (.zip)', os: 'windows', url: assets.portableArm },
       { label: 'macOS (.dmg)', os: 'macos', url: assets.macos },
       { label: 'Debian/Ubuntu (.deb)', os: 'debian', url: assets.debian },
-      { label: 'Fedora/RHEL (.rpm)', os: 'fedora', url: assets.fedora },
+      { label: 'Fedora/RHEL x64 (.rpm)', os: 'fedora', url: assets.fedora },
+      { label: 'Fedora/RHEL ARM64 (.rpm)', os: 'fedora', url: assets.fedoraArm },
       { label: 'Linux (AppImage)', os: 'linux', url: assets.linux },
     ];
   }

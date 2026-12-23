@@ -12,7 +12,15 @@ permissions:
 
 jobs:
   verify:
-    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+          - arch: aarch64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -22,31 +30,45 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
+          ARCH: ${{ matrix.arch }}
         run: |
+          gh release download "$TAG" --pattern "*.$ARCH.rpm" --output "$RUNNER_TEMP/update.rpm"
           previous=$(gh api --paginate 'repos/{owner}/{repo}/releases?per_page=100' |
             jq -s -er --arg tag "$TAG" -f scripts/rpm-baseline.jq)
-          echo "Testing RPM upgrade from $previous to $TAG"
           digest=$(gh release view "$previous" --json assets \
-            --jq '.assets[] | select(.name | endswith(".x86_64.rpm")) | .digest')
+            --jq ".assets[] | select(.name | endswith(\".$ARCH.rpm\")) | \"\(.digest)\"")
+          # The first ARM64 RPM has no earlier release to upgrade from.
+          if [[ "$ARCH" == aarch64 && -z "$digest" ]]; then
+            echo "No $ARCH RPM in $previous; testing a fresh install of $TAG"
+            exit 0
+          fi
+          echo "Testing $ARCH RPM upgrade from $previous to $TAG"
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || {
             echo "Missing or invalid RPM digest for $previous" >&2
             exit 1
           }
-          gh release download "$previous" --pattern '*.x86_64.rpm' --output "$RUNNER_TEMP/baseline.rpm"
+          gh release download "$previous" --pattern "*.$ARCH.rpm" --output "$RUNNER_TEMP/baseline.rpm"
           echo "${digest#sha256:}  $RUNNER_TEMP/baseline.rpm" | sha256sum -c -
-          gh release download "$TAG" --pattern '*.x86_64.rpm' --output "$RUNNER_TEMP/update.rpm"
       - name: Test RPM upgrade on Fedora
         env:
           TAG: ${{ inputs.tag }}
         run: |
+          packages=(update.rpm)
+          if [[ -f "$RUNNER_TEMP/baseline.rpm" ]]; then
+            packages+=(baseline.rpm)
+          fi
           tar -cf - docs/rustatio-rpm.asc scripts/verify-rpm.sh \
-            -C "$RUNNER_TEMP" baseline.rpm update.rpm |
+            -C "$RUNNER_TEMP" "${packages[@]}" |
             docker run --rm -i -e TAG -w /test fedora:latest bash -euc '
               tar -xf -
               bash scripts/verify-rpm.sh update.rpm
               test "v$(rpm -qp --qf "%{VERSION}" update.rpm)" = "$TAG"
               rpmkeys --import docs/rustatio-rpm.asc
-              dnf -qy --setopt=install_weak_deps=False install ./baseline.rpm
-              rpm -U update.rpm
+              if [ -f baseline.rpm ]; then
+                dnf -qy --setopt=install_weak_deps=False install ./baseline.rpm
+                rpm -U update.rpm
+              else
+                dnf -qy --setopt=install_weak_deps=False install ./update.rpm
+              fi
               test "$(rpm -q rustatio)" = "$(rpm -qp update.rpm)"
             '

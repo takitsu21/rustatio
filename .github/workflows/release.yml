@@ -476,7 +476,7 @@ jobs:
             arch: "amd64"
             os_name: "Linux"
           - platform: "ubuntu-26.04-arm"
-            args: "--target aarch64-unknown-linux-gnu --bundles deb"
+            args: "--target aarch64-unknown-linux-gnu --bundles deb,rpm"
             name: "Linux-arm64"
             arch: "arm64"
             os_name: "Linux"
@@ -582,8 +582,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
-          TAURI_SIGNING_RPM_KEY: ${{ matrix.name == 'Linux-amd64' && secrets.RPM_PRIVATE_KEY || '' }}
-          TAURI_SIGNING_RPM_KEY_PASSPHRASE: ${{ matrix.name == 'Linux-amd64' && secrets.RPM_KEY_PASSPHRASE || '' }}
+          TAURI_SIGNING_RPM_KEY: ${{ runner.os == 'Linux' && secrets.RPM_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_RPM_KEY_PASSPHRASE: ${{ runner.os == 'Linux' && secrets.RPM_KEY_PASSPHRASE || '' }}
         with:
           projectPath: crates/rustatio-desktop
           tagName: ${{ needs.prepare-release.outputs.tag }}
@@ -609,11 +609,11 @@ jobs:
           gh release upload "$TAG" "$archive" --clobber
 
       - name: Verify RPM signature before publishing
-        if: matrix.name == 'Linux-amd64'
+        if: runner.os == 'Linux'
         env:
           TARGET: ${{ steps.target.outputs.target }}
           VERSION: ${{ needs.prepare-release.outputs.version }}
-        run: bash scripts/verify-rpm.sh "target/$TARGET/release/bundle/rpm/Rustatio-$VERSION-1.x86_64.rpm"
+        run: bash scripts/verify-rpm.sh "target/$TARGET/release/bundle/rpm/Rustatio-$VERSION-1.${TARGET%%-*}.rpm"
 
       - name: Test native Debian package installation
         if: runner.os == 'Linux'
