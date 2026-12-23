@@ -1,5 +1,5 @@
-use rustatio_core::{FakerConfig, PresetSettings};
-use rustatio_watch::{WatchStatus, WatchedFile};
+use rustatio_core::faker::{FakerConfig, PresetSettings};
+use rustatio_watch::types::{WatchStatus, WatchedFile};
 use std::sync::Arc;
 use tauri::State;
 

@@ -7,14 +7,14 @@ use axum::{
     Router,
 };
 use futures::stream::Stream;
-use rustatio_core::InstanceSummary;
+use rustatio_core::grid::InstanceSummary;
 use std::convert::Infallible;
 use tokio::sync::broadcast;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
 
 use crate::api::ServerState;
-use crate::services::{EventBroadcaster, InstanceEvent, LogEvent};
+use crate::services::events::{EventBroadcaster, InstanceEvent, LogEvent};
 
 const fn instance_event_name(instance_event: &InstanceEvent) -> &'static str {
     // Keep the existing `instance` event name for lifecycle events (created/deleted/updated)

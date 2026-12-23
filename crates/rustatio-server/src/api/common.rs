@@ -8,7 +8,7 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use rustatio_core::TorrentSummary;
+use rustatio_core::torrent::TorrentSummary;
 use serde::Serialize;
 use utoipa::ToSchema;
 

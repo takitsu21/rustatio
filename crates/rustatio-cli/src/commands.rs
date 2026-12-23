@@ -230,7 +230,7 @@ pub async fn run(cli: Cli) -> Result<()> {
                 std::process::exit(1);
             }
 
-            let torrent_info = rustatio_core::TorrentInfo::from_file(&torrent)?;
+            let torrent_info = rustatio_core::torrent::TorrentInfo::from_file(&torrent)?;
 
             if json {
                 let output = TorrentInfoOutput::from(&torrent_info);
@@ -260,7 +260,7 @@ pub async fn run(cli: Cli) -> Result<()> {
         }
 
         Commands::Config { init, path, show, json: json_output } => {
-            let config_path = rustatio_core::AppConfig::default_path();
+            let config_path = rustatio_core::config::AppConfig::default_path();
 
             if path {
                 if json_output {
@@ -288,7 +288,7 @@ pub async fn run(cli: Cli) -> Result<()> {
                 }
 
                 // Write default config
-                let config = rustatio_core::AppConfig::default();
+                let config = rustatio_core::config::AppConfig::default();
                 config.save(&config_path)?;
 
                 if json_output {
@@ -316,7 +316,7 @@ pub async fn run(cli: Cli) -> Result<()> {
                 let content = std::fs::read_to_string(&config_path)?;
 
                 if json_output {
-                    let config = rustatio_core::AppConfig::load(&config_path)?;
+                    let config = rustatio_core::config::AppConfig::load(&config_path)?;
                     println!("{}", serde_json::to_string_pretty(&config)?);
                 } else {
                     println!("# Config file: {}", config_path.display());
@@ -452,7 +452,7 @@ pub async fn run(cli: Cli) -> Result<()> {
 /// Dispatch a configured run to the requested output mode.
 async fn launch(
     config: RunnerConfig,
-    torrent: rustatio_core::TorrentInfo,
+    torrent: rustatio_core::torrent::TorrentInfo,
     json: bool,
 ) -> Result<()> {
     if json {
@@ -466,9 +466,9 @@ async fn launch(
 fn load_config(
     config_path: Option<&std::path::PathBuf>,
     json_mode: bool,
-) -> rustatio_core::AppConfig {
-    config_path.map_or_else(rustatio_core::AppConfig::load_or_default, |path| {
-        match rustatio_core::AppConfig::load(path) {
+) -> rustatio_core::config::AppConfig {
+    config_path.map_or_else(rustatio_core::config::AppConfig::load_or_default, |path| {
+        match rustatio_core::config::AppConfig::load(path) {
             Ok(config) => config,
             Err(e) => {
                 if json_mode {
@@ -477,13 +477,13 @@ fn load_config(
                     eprintln!("Warning: Failed to load config from {}: {e}", path.display());
                     eprintln!("Using default configuration.");
                 }
-                rustatio_core::AppConfig::default()
+                rustatio_core::config::AppConfig::default()
             }
         }
     })
 }
 
-fn print_torrent_info(torrent: &rustatio_core::TorrentInfo) {
+fn print_torrent_info(torrent: &rustatio_core::torrent::TorrentInfo) {
     println!("Torrent Information");
     println!("===================");
     println!();

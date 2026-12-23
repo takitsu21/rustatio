@@ -1,5 +1,6 @@
+use rustatio_core::config::AppConfig;
+use rustatio_core::torrent::{ClientInfo, ClientType};
 use rustatio_core::validation;
-use rustatio_core::{AppConfig, ClientInfo, ClientType};
 use tauri::State;
 
 use crate::state::AppState;

@@ -1,8 +1,8 @@
 use super::error::ServiceError;
 use super::state::AppState;
 use async_trait::async_trait;
+use rustatio_core::faker::{FakerState, FakerStats, RatioFakerHandle};
 use rustatio_core::logger::set_instance_context_str;
-use rustatio_core::{FakerState, FakerStats, RatioFakerHandle};
 use std::sync::Arc;
 
 fn resolve_label(id: &str, name: &str) -> String {

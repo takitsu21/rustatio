@@ -1,7 +1,7 @@
 //! Conversion between live stats and the runtime saved in the state file.
 
 use super::persistence::PersistedRuntime;
-use rustatio_core::{FakerState, FakerStats, PostStopAction};
+use rustatio_core::faker::{FakerState, FakerStats, PostStopAction};
 use std::time::Duration;
 
 pub fn runtime_from_stats(stats: &FakerStats) -> PersistedRuntime {
@@ -92,7 +92,7 @@ pub fn stats_from_runtime(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustatio_core::{FakerConfig, RatioFaker};
+    use rustatio_core::faker::{FakerConfig, RatioFaker};
     use std::sync::Arc;
 
     #[test]

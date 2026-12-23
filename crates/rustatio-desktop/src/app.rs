@@ -1,4 +1,5 @@
-use rustatio_core::{AppConfig, PeerListenerService, PeerListenerStatus};
+use rustatio_core::config::AppConfig;
+use rustatio_core::peer_listener::{PeerListenerService, PeerListenerStatus};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -76,9 +77,9 @@ pub fn run() {
     let http_client = Arc::new(RwLock::new(initial_http_client));
     let app_state = AppState {
         fakers: Arc::clone(&fakers_for_exit),
-        catalog: Arc::new(rustatio_core::CatalogService::new_with_client(
+        catalog: Arc::new(rustatio_core::torrent::CatalogService::new_with_client(
             portable::data_dir()
-                .map_or_else(rustatio_core::CatalogService::default_cache_path, |dir| {
+                .map_or_else(rustatio_core::torrent::CatalogService::default_cache_path, |dir| {
                     dir.join("client-versions.json")
                 }),
             None,

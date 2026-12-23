@@ -5,7 +5,7 @@ use tokio::task::JoinSet;
 
 use crate::logging::{format_instance_message, log_and_emit};
 use crate::state::{now_secs, AppState, FakerInstance};
-use rustatio_watch::InstanceSource;
+use rustatio_watch::types::InstanceSource;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -55,7 +55,7 @@ impl GridFakerAction {
         }
     }
 
-    async fn apply(self, faker: &rustatio_core::RatioFakerHandle) -> Result<(), String> {
+    async fn apply(self, faker: &rustatio_core::faker::RatioFakerHandle) -> Result<(), String> {
         let result = match self {
             Self::Pause => faker.pause().await,
             Self::Resume => faker.resume().await,
@@ -97,7 +97,7 @@ async fn run_faker_action(
 async fn apply_instance_config(
     state: &AppState,
     id: u32,
-    config: rustatio_core::FakerConfig,
+    config: rustatio_core::faker::FakerConfig,
 ) -> Result<(), String> {
     let (faker, cumulative_uploaded, cumulative_downloaded) = {
         let fakers = state.fakers.read().await;
@@ -125,7 +125,7 @@ async fn apply_instance_config(
 }
 
 async fn update_grid_configs(
-    entries: Vec<(u32, rustatio_core::FakerConfig)>,
+    entries: Vec<(u32, rustatio_core::faker::FakerConfig)>,
     state: &AppState,
     app: &AppHandle,
     message: &str,
@@ -148,7 +148,7 @@ async fn update_grid_configs(
 
 async fn import_torrent_files(
     paths: Vec<std::path::PathBuf>,
-    config: &rustatio_core::GridImportSettings,
+    config: &rustatio_core::grid::GridImportSettings,
     state: &AppState,
     app: &AppHandle,
 ) -> GridImportResponse {
@@ -178,7 +178,7 @@ async fn import_torrent_files(
         paths
             .into_iter()
             .map(|path| {
-                let result = rustatio_core::TorrentInfo::from_file_summary(&path);
+                let result = rustatio_core::torrent::TorrentInfo::from_file_summary(&path);
                 (path, result)
             })
             .collect::<Vec<_>>()
@@ -225,7 +225,7 @@ async fn import_torrent_files(
         let torrent_arc = Arc::new(torrent.without_files());
         let summary_arc = Arc::new(torrent_arc.summary());
 
-        let faker = match rustatio_core::RatioFaker::new(
+        let faker = match rustatio_core::faker::RatioFaker::new(
             Arc::clone(&torrent_arc),
             faker_config.clone(),
             Some(client.clone()),
@@ -266,7 +266,7 @@ async fn import_torrent_files(
         fakers_lock.insert(
             instance_id,
             FakerInstance {
-                faker: Arc::new(rustatio_core::RatioFakerHandle::new(faker)),
+                faker: Arc::new(rustatio_core::faker::RatioFakerHandle::new(faker)),
                 torrent,
                 summary,
                 config: faker_config,
@@ -281,7 +281,7 @@ async fn import_torrent_files(
         imported.push(GridImportedInstance {
             id: instance_id,
             name: torrent_name,
-            info_hash: rustatio_core::hex_info_hash(&hash),
+            info_hash: rustatio_core::torrent::hex_info_hash(&hash),
         });
 
         if config.auto_start {
@@ -364,7 +364,7 @@ async fn import_torrent_files(
 #[tauri::command]
 pub async fn grid_import_folder(
     path: String,
-    config: rustatio_core::GridImportSettings,
+    config: rustatio_core::grid::GridImportSettings,
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<GridImportResponse, String> {
@@ -411,7 +411,7 @@ pub async fn grid_import_folder(
 #[tauri::command]
 pub async fn grid_import_files(
     paths: Vec<String>,
-    config: rustatio_core::GridImportSettings,
+    config: rustatio_core::grid::GridImportSettings,
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<GridImportResponse, String> {
@@ -519,7 +519,7 @@ pub async fn grid_stop(
             });
         }
 
-        let mut stats_updates: Vec<(u32, rustatio_core::FakerStats)> = Vec::new();
+        let mut stats_updates: Vec<(u32, rustatio_core::faker::FakerStats)> = Vec::new();
         while let Some(result) = join_set.join_next().await {
             match result {
                 Ok((id, stats, Ok(()))) => {
@@ -612,11 +612,11 @@ pub async fn grid_delete(
 #[tauri::command]
 pub async fn grid_update_config(
     ids: Vec<u32>,
-    config: rustatio_core::PresetSettings,
+    config: rustatio_core::faker::PresetSettings,
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<GridActionResponse, String> {
-    let faker_config: rustatio_core::FakerConfig = config.into();
+    let faker_config: rustatio_core::faker::FakerConfig = config.into();
     let entries: Vec<_> = {
         let fakers = state.fakers.read().await;
         ids.into_iter()
@@ -644,7 +644,7 @@ pub async fn grid_update_config(
 #[serde(rename_all = "camelCase")]
 pub struct BulkConfigEntry {
     id: u32,
-    config: rustatio_core::FakerConfig,
+    config: rustatio_core::faker::FakerConfig,
 }
 
 #[tauri::command]
@@ -710,7 +710,7 @@ pub async fn set_instance_tags(
 #[tauri::command]
 pub async fn list_summaries(
     state: State<'_, AppState>,
-) -> Result<Vec<rustatio_core::InstanceSummary>, String> {
+) -> Result<Vec<rustatio_core::grid::InstanceSummary>, String> {
     let mut summaries = {
         let fakers = state.fakers.read().await;
         fakers
@@ -728,7 +728,8 @@ pub async fn list_summaries(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustatio_core::{FakerConfig, RatioFaker, RatioFakerHandle, TorrentInfo};
+    use rustatio_core::faker::{FakerConfig, RatioFaker, RatioFakerHandle};
+    use rustatio_core::torrent::TorrentInfo;
 
     fn app_state() -> AppState {
         crate::state::test_app_state()

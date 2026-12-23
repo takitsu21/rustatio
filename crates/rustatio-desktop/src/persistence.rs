@@ -1,4 +1,6 @@
-use rustatio_core::{FakerConfig, FakerState, ProxySettings, TorrentSummary};
+use rustatio_core::faker::{FakerConfig, FakerState};
+use rustatio_core::proxy::ProxySettings;
+use rustatio_core::torrent::TorrentSummary;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 #[cfg(test)]
@@ -7,7 +9,7 @@ use std::path::PathBuf;
 #[cfg(test)]
 use std::sync::{Mutex, OnceLock};
 
-pub use rustatio_mcp::{DefaultRecord as DefaultPreset, PresetRecord as CustomPreset};
+pub use rustatio_mcp::presets::{DefaultRecord as DefaultPreset, PresetRecord as CustomPreset};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PersistedInstance {

@@ -1,4 +1,6 @@
-use rustatio_core::{desired_peer_port, FakerStats, InstanceSummary};
+use rustatio_core::faker::FakerStats;
+use rustatio_core::grid::InstanceSummary;
+use rustatio_core::peer_listener::desired_peer_port;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::AtomicBool;
@@ -10,32 +12,35 @@ use crate::persistence::{
     CustomPreset, DefaultPreset, McpSettings, PersistedInstance, PersistedState, WatchSettings,
 };
 
-type PeerListenerHandle = Arc<Mutex<rustatio_core::PeerListenerService>>;
+type PeerListenerHandle = Arc<Mutex<rustatio_core::peer_listener::PeerListenerService>>;
 
 struct PersistedMetadata {
-    default_config: Option<rustatio_core::FakerConfig>,
+    default_config: Option<rustatio_core::faker::FakerConfig>,
     default_preset: Option<DefaultPreset>,
     custom_presets: Vec<CustomPreset>,
     workflows: rustatio_core::workflow::Library,
     watch_settings: Option<WatchSettings>,
-    proxy_settings: Option<rustatio_core::ProxySettings>,
+    proxy_settings: Option<rustatio_core::proxy::ProxySettings>,
     mcp: McpSettings,
 }
 
 pub struct FakerInstance {
-    pub faker: Arc<rustatio_core::RatioFakerHandle>,
-    pub torrent: Arc<rustatio_core::TorrentInfo>,
-    pub summary: Arc<rustatio_core::TorrentSummary>,
-    pub config: rustatio_core::FakerConfig,
+    pub faker: Arc<rustatio_core::faker::RatioFakerHandle>,
+    pub torrent: Arc<rustatio_core::torrent::TorrentInfo>,
+    pub summary: Arc<rustatio_core::torrent::TorrentSummary>,
+    pub config: rustatio_core::faker::FakerConfig,
     pub cumulative_uploaded: u64,
     pub cumulative_downloaded: u64,
     pub tags: Vec<String>,
     pub created_at: u64,
-    pub source: rustatio_watch::InstanceSource,
+    pub source: rustatio_watch::types::InstanceSource,
 }
 
-pub const fn source_label(source: rustatio_watch::InstanceSource) -> &'static str {
-    rustatio_core::source_label(matches!(source, rustatio_watch::InstanceSource::WatchFolder))
+pub const fn source_label(source: rustatio_watch::types::InstanceSource) -> &'static str {
+    rustatio_core::faker::source_label(matches!(
+        source,
+        rustatio_watch::types::InstanceSource::WatchFolder
+    ))
 }
 
 pub fn build_summary(id: u32, instance: &FakerInstance, stats: &FakerStats) -> InstanceSummary {
@@ -50,9 +55,9 @@ pub fn build_summary(id: u32, instance: &FakerInstance, stats: &FakerStats) -> I
 #[derive(Clone, Serialize, Deserialize)]
 pub struct InstanceInfo {
     pub id: String,
-    pub torrent: rustatio_core::TorrentSummary,
-    pub config: rustatio_core::FakerConfig,
-    pub stats: rustatio_core::FakerStats,
+    pub torrent: rustatio_core::torrent::TorrentSummary,
+    pub config: rustatio_core::faker::FakerConfig,
+    pub stats: rustatio_core::faker::FakerStats,
     pub created_at: u64,
     pub source: String,
     pub tags: Vec<String>,
@@ -61,13 +66,13 @@ pub struct InstanceInfo {
 #[derive(Clone)]
 pub struct AppState {
     pub fakers: Arc<RwLock<HashMap<u32, FakerInstance>>>,
-    pub catalog: Arc<rustatio_core::CatalogService>,
+    pub catalog: Arc<rustatio_core::torrent::CatalogService>,
     pub next_instance_id: Arc<RwLock<u32>>,
-    pub config: Arc<RwLock<rustatio_core::AppConfig>>,
+    pub config: Arc<RwLock<rustatio_core::config::AppConfig>>,
     pub http_client: Arc<RwLock<rustatio_core::reqwest::Client>>,
-    pub proxy_settings: Arc<RwLock<Option<rustatio_core::ProxySettings>>>,
+    pub proxy_settings: Arc<RwLock<Option<rustatio_core::proxy::ProxySettings>>>,
     pub watch: Arc<RwLock<Option<crate::watch::DesktopWatchService>>>,
-    pub default_config: Arc<RwLock<Option<rustatio_core::FakerConfig>>>,
+    pub default_config: Arc<RwLock<Option<rustatio_core::faker::FakerConfig>>>,
     pub default_preset: Arc<RwLock<Option<DefaultPreset>>>,
     pub custom_presets: Arc<RwLock<Vec<CustomPreset>>>,
     pub workflows: Arc<RwLock<rustatio_core::workflow::Library>>,
@@ -76,11 +81,11 @@ pub struct AppState {
     pub should_exit: Arc<AtomicBool>,
     pub close_prompt_open: Arc<AtomicBool>,
     pub peer_listener: Arc<RwLock<Option<PeerListenerHandle>>>,
-    pub peer_listener_status: Arc<RwLock<rustatio_core::PeerListenerStatus>>,
+    pub peer_listener_status: Arc<RwLock<rustatio_core::peer_listener::PeerListenerStatus>>,
 }
 
 impl AppState {
-    pub async fn resolve_client_version(&self, config: &mut rustatio_core::FakerConfig) {
+    pub async fn resolve_client_version(&self, config: &mut rustatio_core::faker::FakerConfig) {
         if config.client_version.is_none() {
             config.client_version = self.catalog.default_version(config.client_type).await;
         }
@@ -88,36 +93,36 @@ impl AppState {
 
     pub async fn build_instance_parts(
         &self,
-        torrent: rustatio_core::TorrentInfo,
-        mut config: rustatio_core::FakerConfig,
+        torrent: rustatio_core::torrent::TorrentInfo,
+        mut config: rustatio_core::faker::FakerConfig,
     ) -> Result<
         (
-            Arc<rustatio_core::TorrentInfo>,
-            Arc<rustatio_core::TorrentSummary>,
-            Arc<rustatio_core::RatioFakerHandle>,
+            Arc<rustatio_core::torrent::TorrentInfo>,
+            Arc<rustatio_core::torrent::TorrentSummary>,
+            Arc<rustatio_core::faker::RatioFakerHandle>,
         ),
         String,
     > {
         self.resolve_client_version(&mut config).await;
         let torrent = Arc::new(torrent.without_files());
         let summary = Arc::new(torrent.summary());
-        let faker = rustatio_core::RatioFaker::new(
+        let faker = rustatio_core::faker::RatioFaker::new(
             Arc::clone(&torrent),
             config,
             Some(self.http_client().await),
         )
         .map_err(|error| format!("Failed to create faker: {error}"))?;
 
-        Ok((torrent, summary, Arc::new(rustatio_core::RatioFakerHandle::new(faker))))
+        Ok((torrent, summary, Arc::new(rustatio_core::faker::RatioFakerHandle::new(faker))))
     }
 
     pub async fn create_torrent_instance(
         &self,
         id: u32,
-        torrent: rustatio_core::TorrentInfo,
-        mut config: rustatio_core::FakerConfig,
+        torrent: rustatio_core::torrent::TorrentInfo,
+        mut config: rustatio_core::faker::FakerConfig,
         tags: Vec<String>,
-    ) -> Result<Arc<rustatio_core::RatioFakerHandle>, String> {
+    ) -> Result<Arc<rustatio_core::faker::RatioFakerHandle>, String> {
         self.resolve_client_version(&mut config).await;
         let (torrent, summary, faker) = self.build_instance_parts(torrent, config.clone()).await?;
         self.fakers.write().await.insert(
@@ -131,7 +136,7 @@ impl AppState {
                 cumulative_downloaded: 0,
                 tags,
                 created_at: now_secs(),
-                source: rustatio_watch::InstanceSource::Manual,
+                source: rustatio_watch::types::InstanceSource::Manual,
             },
         );
 
@@ -149,11 +154,14 @@ impl AppState {
         self.refresh_peer_listener_port().await;
     }
 
-    pub async fn set_peer_listener_status(&self, status: rustatio_core::PeerListenerStatus) {
+    pub async fn set_peer_listener_status(
+        &self,
+        status: rustatio_core::peer_listener::PeerListenerStatus,
+    ) {
         *self.peer_listener_status.write().await = status;
     }
 
-    pub async fn peer_listener_status(&self) -> rustatio_core::PeerListenerStatus {
+    pub async fn peer_listener_status(&self) -> rustatio_core::peer_listener::PeerListenerStatus {
         self.peer_listener_status.read().await.clone()
     }
 
@@ -163,7 +171,7 @@ impl AppState {
     }
 
     /// Current proxy settings (defaults to disabled when unset).
-    pub async fn proxy_settings(&self) -> rustatio_core::ProxySettings {
+    pub async fn proxy_settings(&self) -> rustatio_core::proxy::ProxySettings {
         self.proxy_settings.read().await.clone().unwrap_or_default()
     }
 
@@ -239,7 +247,7 @@ impl AppState {
     /// all instances.
     pub async fn set_proxy_settings(
         &self,
-        settings: rustatio_core::ProxySettings,
+        settings: rustatio_core::proxy::ProxySettings,
     ) -> Result<(), String> {
         settings.validate()?;
 
@@ -261,7 +269,7 @@ impl AppState {
     }
 
     async fn apply_http_client(&self, client: rustatio_core::reqwest::Client) {
-        let fakers: Vec<Arc<rustatio_core::RatioFakerHandle>> = {
+        let fakers: Vec<Arc<rustatio_core::faker::RatioFakerHandle>> = {
             let instances = self.fakers.read().await;
             instances.values().map(|instance| Arc::clone(&instance.faker)).collect()
         };
@@ -297,7 +305,7 @@ impl AppState {
                 log::warn!("Peer listener disabled: {err}");
                 listener.lock().await.set_desired_port(None);
                 let current = self.peer_listener_status().await;
-                self.set_peer_listener_status(rustatio_core::PeerListenerStatus {
+                self.set_peer_listener_status(rustatio_core::peer_listener::PeerListenerStatus {
                     enabled: true,
                     desired_port: None,
                     bound_port: None,
@@ -347,7 +355,7 @@ impl AppState {
     pub async fn apply_instance_config(
         &self,
         instance_id: u32,
-        mut config: rustatio_core::FakerConfig,
+        mut config: rustatio_core::faker::FakerConfig,
     ) -> Result<(), String> {
         self.resolve_client_version(&mut config).await;
         let old_config = {
@@ -401,8 +409,10 @@ impl AppState {
             let mut fakers = self.fakers.write().await;
             match fakers.get(&instance_id) {
                 Some(instance)
-                    if matches!(instance.source, rustatio_watch::InstanceSource::WatchFolder)
-                        && !force =>
+                    if matches!(
+                        instance.source,
+                        rustatio_watch::types::InstanceSource::WatchFolder
+                    ) && !force =>
                 {
                     return Err(
                         "Cannot delete watch folder instance. Delete the torrent file from the watch folder instead."
@@ -418,7 +428,7 @@ impl AppState {
             return Ok((false, None));
         };
 
-        if force && matches!(instance.source, rustatio_watch::InstanceSource::WatchFolder) {
+        if force && matches!(instance.source, rustatio_watch::types::InstanceSource::WatchFolder) {
             let info_hash = instance.summary.info_hash;
             let watch_guard = self.watch.read().await;
             if let Some(watch) = watch_guard.as_ref() {
@@ -449,7 +459,10 @@ fn build_persisted_instance(id: u32, instance: &FakerInstance, now: u64) -> Pers
         created_at: instance.created_at,
         updated_at: now,
         tags: instance.tags.clone(),
-        from_watch_folder: matches!(instance.source, rustatio_watch::InstanceSource::WatchFolder),
+        from_watch_folder: matches!(
+            instance.source,
+            rustatio_watch::types::InstanceSource::WatchFolder
+        ),
     }
 }
 
@@ -489,9 +502,9 @@ pub fn now_secs() -> u64 {
 pub fn test_app_state() -> AppState {
     AppState {
         fakers: Arc::new(RwLock::new(HashMap::new())),
-        catalog: Arc::new(rustatio_core::CatalogService::bundled_only()),
+        catalog: Arc::new(rustatio_core::torrent::CatalogService::bundled_only()),
         next_instance_id: Arc::new(RwLock::new(1)),
-        config: Arc::new(RwLock::new(rustatio_core::AppConfig::default())),
+        config: Arc::new(RwLock::new(rustatio_core::config::AppConfig::default())),
         http_client: Arc::new(RwLock::new(rustatio_core::reqwest::Client::new())),
         proxy_settings: Arc::new(RwLock::new(None)),
         watch: Arc::new(RwLock::new(None)),
@@ -504,7 +517,9 @@ pub fn test_app_state() -> AppState {
         should_exit: Arc::new(AtomicBool::new(false)),
         close_prompt_open: Arc::new(AtomicBool::new(false)),
         peer_listener: Arc::new(RwLock::new(None)),
-        peer_listener_status: Arc::new(RwLock::new(rustatio_core::PeerListenerStatus::default())),
+        peer_listener_status: Arc::new(RwLock::new(
+            rustatio_core::peer_listener::PeerListenerStatus::default(),
+        )),
     }
 }
 
@@ -513,8 +528,9 @@ mod tests {
     use crate::persistence;
     use crate::persistence::{CustomPreset, DefaultPreset};
     use crate::state::{AppState, FakerInstance, InstanceInfo};
-    use rustatio_core::{FakerConfig, PresetSettings, ProxySettings};
-    use rustatio_watch::InstanceSource;
+    use rustatio_core::faker::{FakerConfig, PresetSettings};
+    use rustatio_core::proxy::ProxySettings;
+    use rustatio_watch::types::InstanceSource;
     use std::sync::Arc;
     use tokio::sync::Mutex;
 
@@ -522,8 +538,8 @@ mod tests {
         crate::persistence::test_state_path_lock()
     }
 
-    fn torrent() -> rustatio_core::TorrentInfo {
-        rustatio_core::TorrentInfo {
+    fn torrent() -> rustatio_core::torrent::TorrentInfo {
+        rustatio_core::torrent::TorrentInfo {
             info_hash: [3u8; 20],
             announce: "https://tracker.test/announce".to_string(),
             announce_list: None,
@@ -544,11 +560,11 @@ mod tests {
         crate::state::test_app_state()
     }
 
-    async fn insert_instance(state: &AppState, id: u32, config: rustatio_core::FakerConfig) {
+    async fn insert_instance(state: &AppState, id: u32, config: rustatio_core::faker::FakerConfig) {
         let info = torrent();
         let torrent = Arc::new(info.clone());
         let summary = Arc::new(info.summary());
-        let faker = rustatio_core::RatioFaker::new(
+        let faker = rustatio_core::faker::RatioFaker::new(
             Arc::clone(&torrent),
             config.clone(),
             Some(state.http_client().await),
@@ -559,7 +575,7 @@ mod tests {
         state.fakers.write().await.insert(
             id,
             FakerInstance {
-                faker: Arc::new(rustatio_core::RatioFakerHandle::new(faker)),
+                faker: Arc::new(rustatio_core::faker::RatioFakerHandle::new(faker)),
                 torrent,
                 summary,
                 config,
@@ -574,25 +590,26 @@ mod tests {
 
     #[test]
     fn labels_map_states_and_sources() {
-        let label = |stats: &rustatio_core::FakerStats| {
-            rustatio_core::faker_state_label(stats.state, stats.is_idling)
+        let label = |stats: &rustatio_core::faker::FakerStats| {
+            rustatio_core::faker::faker_state_label(stats.state, stats.is_idling)
         };
-        let mut stats =
-            rustatio_core::RatioFaker::stats_from_config(&rustatio_core::FakerConfig::default());
-        stats.state = rustatio_core::FakerState::Paused;
+        let mut stats = rustatio_core::faker::RatioFaker::stats_from_config(
+            &rustatio_core::faker::FakerConfig::default(),
+        );
+        stats.state = rustatio_core::faker::FakerState::Paused;
         stats.is_idling = true;
         assert_eq!(label(&stats), "paused");
 
-        stats.state = rustatio_core::FakerState::Running;
+        stats.state = rustatio_core::faker::FakerState::Running;
         stats.is_idling = true;
         assert_eq!(label(&stats), "idle");
 
-        stats.state = rustatio_core::FakerState::Running;
+        stats.state = rustatio_core::faker::FakerState::Running;
         stats.is_idling = false;
         assert_eq!(label(&stats), "running");
         assert_eq!(
-            label(&rustatio_core::RatioFaker::stats_from_config(
-                &rustatio_core::FakerConfig::default()
+            label(&rustatio_core::faker::RatioFaker::stats_from_config(
+                &rustatio_core::faker::FakerConfig::default()
             )),
             "stopped"
         );
@@ -604,7 +621,7 @@ mod tests {
     #[tokio::test]
     async fn build_summary_exposes_instance_metadata_and_source() {
         let state = app_state();
-        insert_instance(&state, 5, rustatio_core::FakerConfig::default()).await;
+        insert_instance(&state, 5, rustatio_core::faker::FakerConfig::default()).await;
 
         let fakers = state.fakers.read().await;
         assert!(fakers.contains_key(&5));
@@ -629,7 +646,7 @@ mod tests {
     #[tokio::test]
     async fn build_persisted_state_keeps_instance_config_as_source_of_truth() {
         let state = app_state();
-        let config = rustatio_core::FakerConfig {
+        let config = rustatio_core::faker::FakerConfig {
             upload_rate: 321.0,
             port: 51413,
             stop_at_ratio: Some(3.5),
@@ -654,7 +671,7 @@ mod tests {
     #[tokio::test]
     async fn build_persisted_state_blocking_matches_async_snapshot() {
         let state = app_state();
-        let config = rustatio_core::FakerConfig {
+        let config = rustatio_core::faker::FakerConfig {
             upload_rate: 321.0,
             port: 51413,
             stop_at_ratio: Some(3.5),
@@ -743,9 +760,9 @@ mod tests {
         let info = InstanceInfo {
             id: "5".to_string(),
             torrent: torrent().summary(),
-            config: rustatio_core::FakerConfig::default(),
-            stats: rustatio_core::RatioFaker::stats_from_config(
-                &rustatio_core::FakerConfig::default(),
+            config: rustatio_core::faker::FakerConfig::default(),
+            stats: rustatio_core::faker::RatioFaker::stats_from_config(
+                &rustatio_core::faker::FakerConfig::default(),
             ),
             created_at: 7,
             source: "watch_folder".to_string(),
@@ -814,9 +831,9 @@ mod tests {
         persistence::set_test_state_file_path(Some(path));
 
         let state = app_state();
-        insert_instance(&state, 5, rustatio_core::FakerConfig::default()).await;
+        insert_instance(&state, 5, rustatio_core::faker::FakerConfig::default()).await;
 
-        let updated = rustatio_core::FakerConfig {
+        let updated = rustatio_core::faker::FakerConfig {
             upload_rate: 444.0,
             download_rate: 222.0,
             port: 51413,
@@ -851,14 +868,14 @@ mod tests {
         persistence::set_test_state_file_path(Some(path));
 
         let state = app_state();
-        let original = rustatio_core::FakerConfig {
+        let original = rustatio_core::faker::FakerConfig {
             upload_rate: 111.0,
             port: 40000,
             ..FakerConfig::default()
         };
         insert_instance(&state, 5, original.clone()).await;
 
-        let updated = rustatio_core::FakerConfig {
+        let updated = rustatio_core::faker::FakerConfig {
             upload_rate: 444.0,
             port: 51413,
             ..FakerConfig::default()
@@ -888,14 +905,14 @@ mod tests {
         persistence::set_test_state_file_path(Some(path));
 
         let state = app_state();
-        let updated = rustatio_core::FakerConfig {
+        let updated = rustatio_core::faker::FakerConfig {
             upload_rate: 777.0,
             port: 42424,
             stop_at_ratio: Some(5.0),
             ..FakerConfig::default()
         };
 
-        insert_instance(&state, 5, rustatio_core::FakerConfig::default()).await;
+        insert_instance(&state, 5, rustatio_core::faker::FakerConfig::default()).await;
 
         {
             let mut fakers = state.fakers.write().await;
@@ -922,7 +939,7 @@ mod tests {
     #[tokio::test]
     async fn proxy_settings_are_included_in_persisted_state() {
         let state = app_state();
-        let settings = rustatio_core::ProxySettings {
+        let settings = rustatio_core::proxy::ProxySettings {
             enabled: true,
             url: "socks5h://127.0.0.1:1080".to_string(),
             ..ProxySettings::default()
@@ -945,7 +962,7 @@ mod tests {
     #[tokio::test]
     async fn delete_instance_requires_force_for_watch_folder_instances() {
         let state = app_state();
-        insert_instance(&state, 5, rustatio_core::FakerConfig::default()).await;
+        insert_instance(&state, 5, rustatio_core::faker::FakerConfig::default()).await;
 
         let result = state.delete_instance(5, false).await;
         assert!(matches!(result, Err(message) if message.contains("watch folder")));
@@ -980,13 +997,13 @@ mod tests {
     #[tokio::test]
     async fn set_proxy_settings_rejects_invalid_url() {
         let state = app_state();
-        let invalid = rustatio_core::ProxySettings {
+        let invalid = rustatio_core::proxy::ProxySettings {
             enabled: true,
             url: "ftp://proxy:21".to_string(),
             ..ProxySettings::default()
         };
 
         assert!(state.set_proxy_settings(invalid).await.is_err());
-        assert_eq!(state.proxy_settings().await, rustatio_core::ProxySettings::default());
+        assert_eq!(state.proxy_settings().await, rustatio_core::proxy::ProxySettings::default());
     }
 }

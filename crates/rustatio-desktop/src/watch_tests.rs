@@ -2,8 +2,10 @@
 mod tests {
     use crate::state::AppState;
     use crate::watch::{default_watch_dir, DesktopWatchEngine};
-    use rustatio_core::{FakerConfig, TorrentInfo};
-    use rustatio_watch::{InstanceSource, NewInstance, WatchEngine};
+    use rustatio_core::faker::FakerConfig;
+    use rustatio_core::torrent::TorrentInfo;
+    use rustatio_watch::engine::{NewInstance, WatchEngine};
+    use rustatio_watch::types::InstanceSource;
     use std::env;
     use std::sync::{Arc, Mutex, OnceLock};
     use tempfile::TempDir;
@@ -76,11 +78,11 @@ mod tests {
     fn persisted_instance_from_watch_folder_defaults_false() {
         let instance = crate::persistence::PersistedInstance {
             id: 42,
-            torrent: rustatio_core::TorrentSummary::default(),
-            config: rustatio_core::FakerConfig::default(),
+            torrent: rustatio_core::torrent::TorrentSummary::default(),
+            config: rustatio_core::faker::FakerConfig::default(),
             cumulative_uploaded: 0,
             cumulative_downloaded: 0,
-            state: rustatio_core::FakerState::Stopped,
+            state: rustatio_core::faker::FakerState::Stopped,
             created_at: 1,
             updated_at: 1,
             tags: vec![],

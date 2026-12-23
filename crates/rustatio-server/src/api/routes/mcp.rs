@@ -39,7 +39,8 @@ pub fn router() -> Router<ServerState> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::{new_watch_service, AppState, WatchConfig};
+    use crate::services::state::AppState;
+    use crate::services::watch::{new_watch_service, WatchConfig};
     use serde_json::Value;
     use std::error::Error;
     use std::sync::Arc;

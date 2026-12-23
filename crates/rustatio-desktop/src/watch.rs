@@ -1,9 +1,8 @@
 use crate::persistence::WatchSettings;
 use crate::state::{AppState, FakerInstance};
-use rustatio_core::FakerConfig;
-use rustatio_watch::{
-    EngineConfig, InstanceSource, InstanceState, NewInstance, WatchEngine, WatchService,
-};
+use rustatio_core::faker::FakerConfig;
+use rustatio_watch::engine::{InstanceState, NewInstance, WatchEngine, WatchService};
+use rustatio_watch::types::{EngineConfig, InstanceSource};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::RwLock;

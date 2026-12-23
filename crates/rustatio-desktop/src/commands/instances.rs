@@ -1,6 +1,7 @@
+use rustatio_core::faker::FakerConfig;
+use rustatio_core::torrent::{TorrentInfo, TorrentSummary};
 use rustatio_core::validation;
-use rustatio_core::{FakerConfig, TorrentInfo, TorrentSummary};
-use rustatio_watch::InstanceSource;
+use rustatio_watch::types::InstanceSource;
 use tauri::{AppHandle, State};
 
 use crate::logging::log_and_emit;

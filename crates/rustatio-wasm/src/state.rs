@@ -1,4 +1,5 @@
-use rustatio_core::{FakerConfig, FakerError, RatioFaker, TorrentInfo, TorrentSummary};
+use rustatio_core::faker::{FakerConfig, FakerError, RatioFaker};
+use rustatio_core::torrent::{TorrentInfo, TorrentSummary};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::cell::RefCell;
@@ -179,7 +180,8 @@ pub fn allocate_id() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::{build_instance, info_hash_hex, InstanceSeed};
-    use rustatio_core::{FakerConfig, TorrentInfo};
+    use rustatio_core::faker::FakerConfig;
+    use rustatio_core::torrent::TorrentInfo;
 
     #[test]
     fn formats_info_hash_as_lowercase_hex() {

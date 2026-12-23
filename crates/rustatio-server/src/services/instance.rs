@@ -5,10 +5,10 @@ use std::sync::Arc;
 use utoipa::ToSchema;
 
 pub struct FakerInstance {
-    pub faker: Arc<rustatio_core::RatioFakerHandle>,
-    pub torrent: Arc<rustatio_core::TorrentInfo>,
-    pub summary: Arc<rustatio_core::TorrentSummary>,
-    pub config: rustatio_core::FakerConfig,
+    pub faker: Arc<rustatio_core::faker::RatioFakerHandle>,
+    pub torrent: Arc<rustatio_core::torrent::TorrentInfo>,
+    pub summary: Arc<rustatio_core::torrent::TorrentSummary>,
+    pub config: rustatio_core::faker::FakerConfig,
     pub torrent_info_hash: [u8; 20],
     pub cumulative_uploaded: u64,
     pub cumulative_downloaded: u64,
@@ -23,10 +23,10 @@ pub struct ServerPeerLookup {
 }
 
 #[async_trait]
-impl rustatio_core::PeerLookup for ServerPeerLookup {
-    async fn snapshot(&self) -> rustatio_core::PeerCatalog {
+impl rustatio_core::peer_listener::PeerLookup for ServerPeerLookup {
+    async fn snapshot(&self) -> rustatio_core::peer_listener::PeerCatalog {
         let guard = self.instances.read().await;
-        let mut out = rustatio_core::PeerCatalog::new();
+        let mut out = rustatio_core::peer_listener::PeerCatalog::new();
         for instance in guard.values() {
             out.entry(instance.torrent_info_hash)
                 .and_modify(|entry| {
@@ -42,11 +42,11 @@ impl rustatio_core::PeerLookup for ServerPeerLookup {
 pub struct InstanceInfo {
     pub id: String,
     #[schema(value_type = Object)]
-    pub torrent: Arc<rustatio_core::TorrentSummary>,
+    pub torrent: Arc<rustatio_core::torrent::TorrentSummary>,
     #[schema(value_type = Object)]
-    pub config: rustatio_core::FakerConfig,
+    pub config: rustatio_core::faker::FakerConfig,
     #[schema(value_type = Object)]
-    pub stats: rustatio_core::FakerStats,
+    pub stats: rustatio_core::faker::FakerStats,
     pub created_at: u64,
     pub source: InstanceSource,
     pub tags: Vec<String>,

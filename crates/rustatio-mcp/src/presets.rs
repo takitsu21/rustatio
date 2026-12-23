@@ -2,10 +2,10 @@
 
 use crate::inputs::{DeletePresetInput, PresetInput, SetDefaultPresetInput};
 use async_trait::async_trait;
+use rustatio_core::faker::PresetSettings;
 use rustatio_core::validation::{
     validate_percentage, validate_port, validate_rate, validate_update_interval,
 };
-use rustatio_core::PresetSettings;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -298,7 +298,7 @@ mod tests {
     };
     use crate::inputs::{DeletePresetInput, PresetInput, SetDefaultPresetInput};
     use async_trait::async_trait;
-    use rustatio_core::PresetSettings;
+    use rustatio_core::faker::PresetSettings;
 
     fn preset(settings: PresetSettings) -> PresetInput {
         PresetInput {

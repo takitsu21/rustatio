@@ -254,7 +254,7 @@ pub enum ClientArg {
     Rtorrent,
 }
 
-impl From<ClientArg> for rustatio_core::ClientType {
+impl From<ClientArg> for rustatio_core::torrent::ClientType {
     fn from(client: ClientArg) -> Self {
         match client {
             ClientArg::Qbittorrent => Self::QBittorrent,
@@ -277,7 +277,7 @@ pub enum PostStopActionArg {
     DeleteInstance,
 }
 
-impl From<PostStopActionArg> for rustatio_core::PostStopAction {
+impl From<PostStopActionArg> for rustatio_core::faker::PostStopAction {
     fn from(action: PostStopActionArg) -> Self {
         match action {
             PostStopActionArg::Idle => Self::Idle,

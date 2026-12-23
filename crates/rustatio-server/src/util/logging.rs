@@ -1,4 +1,4 @@
-use crate::services::LogEvent;
+use crate::services::events::LogEvent;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 use tracing::field::{Field, Visit};

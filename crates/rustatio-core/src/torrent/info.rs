@@ -1,5 +1,5 @@
 use crate::protocol::bencode;
-use crate::protocol::BencodeError;
+use crate::protocol::bencode::BencodeError;
 use crate::{log_debug, log_error, log_trace};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};

@@ -3,7 +3,7 @@ use crate::scan::{is_torrent_file, scan_torrent_paths};
 use crate::types::{EngineConfig, InstanceSource, WatchStatus, WatchedFile, WatchedFileStatus};
 use async_trait::async_trait;
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use rustatio_core::TorrentSummary;
+use rustatio_core::torrent::TorrentSummary;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -20,22 +20,22 @@ pub struct InstanceState {
 }
 
 impl InstanceState {
-    pub fn label(stats: &rustatio_core::FakerStats) -> &'static str {
+    pub fn label(stats: &rustatio_core::faker::FakerStats) -> &'static str {
         if stats.stop_condition_met
             && (stats.delete_torrent_file
-                || stats.post_stop_action == rustatio_core::PostStopAction::DeleteInstance)
+                || stats.post_stop_action == rustatio_core::faker::PostStopAction::DeleteInstance)
         {
             "deleting"
         } else {
-            rustatio_core::faker_state_label(stats.state, stats.is_idling)
+            rustatio_core::faker::faker_state_label(stats.state, stats.is_idling)
         }
     }
 }
 
 pub struct NewInstance {
     pub id: String,
-    pub info: rustatio_core::TorrentInfo,
-    pub config: rustatio_core::FakerConfig,
+    pub info: rustatio_core::torrent::TorrentInfo,
+    pub config: rustatio_core::faker::FakerConfig,
     pub auto_start: bool,
 }
 
@@ -60,7 +60,7 @@ pub trait WatchEngine: Send + Sync {
         }
         Ok(())
     }
-    async fn default_config(&self) -> Option<rustatio_core::FakerConfig>;
+    async fn default_config(&self) -> Option<rustatio_core::faker::FakerConfig>;
     fn next_instance_id(&self) -> String;
 }
 
@@ -577,8 +577,11 @@ async fn process_torrent_file<E: WatchEngine>(
     }
 
     let new_id = context.engine.next_instance_id();
-    let config =
-        context.engine.default_config().await.unwrap_or_else(rustatio_core::FakerConfig::default);
+    let config = context
+        .engine
+        .default_config()
+        .await
+        .unwrap_or_else(rustatio_core::faker::FakerConfig::default);
     let instance = NewInstance { id: new_id.clone(), info: torrent.to_info(), config, auto_start };
 
     context.engine.create_instance(instance).await?;
@@ -786,7 +789,7 @@ mod tests {
             Ok(())
         }
 
-        async fn default_config(&self) -> Option<rustatio_core::FakerConfig> {
+        async fn default_config(&self) -> Option<rustatio_core::faker::FakerConfig> {
             None
         }
 

@@ -1,5 +1,6 @@
-use crate::protocol::PeerHandshake;
-use crate::{log_debug, log_info, log_warn, FakerState, RatioFakerHandle};
+use crate::faker::{FakerState, RatioFakerHandle};
+use crate::protocol::peer::PeerHandshake;
+use crate::{log_debug, log_info, log_warn};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
@@ -273,8 +274,9 @@ pub const fn handle_is_connectable(state: FakerState) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::peer_id_to_array;
-    use crate::{FakerConfig, RatioFaker, TorrentFile, TorrentInfo};
+    use crate::faker::{FakerConfig, RatioFaker};
+    use crate::protocol::peer::peer_id_to_array;
+    use crate::torrent::{TorrentFile, TorrentInfo};
 
     struct StaticLookup {
         catalog: PeerCatalog,

@@ -1,4 +1,4 @@
-use rustatio_core::ProxySettings;
+use rustatio_core::proxy::ProxySettings;
 use serde::Serialize;
 use std::sync::atomic::Ordering;
 use tauri::{Manager, State};

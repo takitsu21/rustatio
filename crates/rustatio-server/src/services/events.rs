@@ -1,4 +1,5 @@
-use rustatio_core::{FakerConfig, InstanceSummary};
+use rustatio_core::faker::FakerConfig;
+use rustatio_core::grid::InstanceSummary;
 use serde::Serialize;
 use tokio::sync::broadcast;
 use utoipa::ToSchema;

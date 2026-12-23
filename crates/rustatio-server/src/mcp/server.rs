@@ -39,13 +39,13 @@ impl McpServer {
 
     async fn batch(
         &self,
-        input: rustatio_mcp::BatchInput,
-        action: rustatio_mcp::BatchAction,
+        input: rustatio_mcp::inputs::BatchInput,
+        action: rustatio_mcp::view::BatchAction,
     ) -> CallToolResult {
         if let Some(error) = self.readonly_error() {
             return error;
         }
-        match rustatio_mcp::normalize_ids(&input.ids) {
+        match rustatio_mcp::inputs::normalize_ids(&input.ids) {
             Ok(ids) => ops::tool_ok(ops::run_batch(&self.state.app, &ids, action).await),
             Err(error) => ops::tool_error(error),
         }

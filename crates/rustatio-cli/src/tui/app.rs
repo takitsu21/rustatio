@@ -14,7 +14,8 @@ use ratatui::{
     widgets::{Block, Borders, Gauge, Paragraph},
     Frame, Terminal,
 };
-use rustatio_core::{ClientConfig, ClientType, FakerState, FakerStats, TorrentInfo};
+use rustatio_core::faker::{FakerState, FakerStats};
+use rustatio_core::torrent::{ClientConfig, ClientType, TorrentInfo};
 use std::io;
 use std::sync::mpsc;
 use std::sync::Arc;

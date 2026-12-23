@@ -1,10 +1,11 @@
 use crate::state::{build_summary, AppState};
+use rustatio_core::faker::{
+    apply_runtime_stats, should_delete_instance, stats_dirty, FakerState, FakerStats,
+    RatioFakerHandle,
+};
+use rustatio_core::grid::InstanceSummary;
 use rustatio_core::logger::set_instance_context_str;
 use rustatio_core::retry::{should_log_retry_failure, RetryQueue};
-use rustatio_core::{
-    apply_runtime_stats, should_delete_instance, stats_dirty, FakerState, FakerStats,
-    InstanceSummary, RatioFakerHandle,
-};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -23,12 +24,12 @@ struct Task {
 }
 
 fn tracker_retryable(state: FakerState, tracker_error: Option<&str>) -> bool {
-    rustatio_core::should_retry_tracker(state, tracker_error)
+    rustatio_core::faker::should_retry_tracker(state, tracker_error)
 }
 
 fn should_update(state: FakerState, tracker_error: Option<&str>, retry_due: bool) -> bool {
     matches!(state, FakerState::Running)
-        || (rustatio_core::should_retry_tracker(state, tracker_error) && retry_due)
+        || (rustatio_core::faker::should_retry_tracker(state, tracker_error) && retry_due)
 }
 
 fn log_file_delete_error(attempt: u32, id: u32, error: &str) {
@@ -178,7 +179,7 @@ async fn handle_file_delete(state: &AppState, task: &Task) -> Result<(), String>
         return Ok(());
     }
     let guard = state.watch.read().await;
-    rustatio_watch::delete_tracked_file(guard.as_ref(), &task.info_hash).await?;
+    rustatio_watch::engine::delete_tracked_file(guard.as_ref(), &task.info_hash).await?;
     drop(guard);
     delete(state, task.id).await;
     Ok(())
@@ -206,7 +207,7 @@ async fn snapshot(state: &AppState) -> Vec<Task> {
                 info_hash: instance.summary.info_hash,
                 watch_folder: matches!(
                     instance.source,
-                    rustatio_watch::InstanceSource::WatchFolder
+                    rustatio_watch::types::InstanceSource::WatchFolder
                 ),
             }
         })
@@ -250,7 +251,7 @@ async fn delete(state: &AppState, id: u32) {
         return;
     };
 
-    if matches!(instance.source, rustatio_watch::InstanceSource::WatchFolder) {
+    if matches!(instance.source, rustatio_watch::types::InstanceSource::WatchFolder) {
         remove_hash(state, instance.summary.info_hash).await;
     }
 
@@ -315,10 +316,9 @@ async fn publish(state: &AppState, app: &AppHandle, dirty: bool, updated: &[u32]
 mod tests {
     use super::*;
     use crate::state::FakerInstance;
-    use rustatio_core::{
-        FakerConfig, PostStopAction, RatioFaker, TorrentInfo, TRACKER_UNAVAILABLE,
-    };
-    use rustatio_watch::InstanceSource;
+    use rustatio_core::faker::{FakerConfig, PostStopAction, RatioFaker, TRACKER_UNAVAILABLE};
+    use rustatio_core::torrent::TorrentInfo;
+    use rustatio_watch::types::InstanceSource;
 
     fn app_state() -> AppState {
         crate::state::test_app_state()
@@ -481,7 +481,8 @@ mod tests {
 
     #[test]
     fn changed_compares_summary_fields() {
-        let mut before = RatioFaker::stats_from_config(&rustatio_core::FakerConfig::default());
+        let mut before =
+            RatioFaker::stats_from_config(&rustatio_core::faker::FakerConfig::default());
         let mut after = before.clone();
         assert!(!stats_dirty(&before, &after));
 

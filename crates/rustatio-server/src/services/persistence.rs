@@ -1,13 +1,15 @@
 use crate::util::env::env_bool;
-use rustatio_core::{FakerConfig, FakerState, ProxySettings, TorrentSummary};
+use rustatio_core::faker::{FakerConfig, FakerState};
+use rustatio_core::proxy::ProxySettings;
+use rustatio_core::torrent::TorrentSummary;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use tokio::fs;
 use utoipa::ToSchema;
 
-pub use rustatio_mcp::{DefaultRecord as DefaultPreset, PresetRecord as CustomPreset};
-pub use rustatio_watch::InstanceSource;
+pub use rustatio_mcp::presets::{DefaultRecord as DefaultPreset, PresetRecord as CustomPreset};
+pub use rustatio_watch::types::InstanceSource;
 
 pub const STATE_VERSION: u32 = 1;
 
@@ -71,7 +73,7 @@ pub struct PersistedRuntime {
     #[serde(default)]
     pub tracker_error: Option<String>,
     #[serde(default)]
-    pub post_stop_action: Option<rustatio_core::PostStopAction>,
+    pub post_stop_action: Option<rustatio_core::faker::PostStopAction>,
     #[serde(default)]
     pub delete_torrent_file: bool,
     pub announce_count: u32,
@@ -270,7 +272,8 @@ pub use rustatio_core::persistence::now_timestamp;
 #[cfg(test)]
 mod tests {
     use super::{InstanceSource, PersistedInstance, PersistedState, Persistence, WatchSettings};
-    use rustatio_core::{FakerConfig, FakerState, TorrentInfo};
+    use rustatio_core::faker::{FakerConfig, FakerState};
+    use rustatio_core::torrent::TorrentInfo;
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex, OnceLock};
 

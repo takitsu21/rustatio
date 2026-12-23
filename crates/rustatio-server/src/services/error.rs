@@ -1,4 +1,4 @@
-use rustatio_core::FakerError;
+use rustatio_core::faker::FakerError;
 
 /// Failure of a server operation. HTTP and MCP turn it into text at their boundary.
 #[derive(Debug, thiserror::Error)]

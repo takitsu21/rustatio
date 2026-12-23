@@ -2,10 +2,10 @@ use super::instance::FakerInstance;
 use super::persistence::InstanceSource;
 use super::state::AppState;
 use super::watch::WatchService;
-use rustatio_core::retry::{should_log_retry_failure, RetryQueue};
-use rustatio_core::{
+use rustatio_core::faker::{
     should_delete_instance, stats_dirty, FakerState, FakerStats, RatioFakerHandle,
 };
+use rustatio_core::retry::{should_log_retry_failure, RetryQueue};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -180,7 +180,7 @@ async fn handle_file_delete(
         None => None,
     };
     let service = guard.as_deref();
-    rustatio_watch::delete_tracked_file(service, &item.info_hash).await
+    rustatio_watch::engine::delete_tracked_file(service, &item.info_hash).await
 }
 
 async fn update_one(state: &AppState, item: &Scheduled, before: &FakerStats) -> Option<FakerStats> {
@@ -342,7 +342,8 @@ async fn update_instances(
 mod tests {
     use super::*;
     use crate::services::events::EventBroadcaster;
-    use rustatio_core::{FakerConfig, PostStopAction, TorrentInfo, TRACKER_UNAVAILABLE};
+    use rustatio_core::faker::{FakerConfig, PostStopAction, TRACKER_UNAVAILABLE};
+    use rustatio_core::torrent::TorrentInfo;
 
     fn torrent(port: u16) -> TorrentInfo {
         TorrentInfo {

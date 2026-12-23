@@ -1,10 +1,10 @@
-use crate::protocol::{
+use crate::protocol::tracker::{
     AnnounceRequest, AnnounceResponse, TrackerClient, TrackerError, TrackerEvent,
 };
 use crate::torrent::{ClientConfig, ClientType, TorrentInfo};
 use crate::{log_debug, log_info, log_trace, log_warn};
 #[cfg(not(target_arch = "wasm32"))]
-use crate::{peer_listener::handle_is_connectable, protocol::peer_id_to_array};
+use crate::{peer_listener::handle_is_connectable, protocol::peer::peer_id_to_array};
 use instant::Instant;
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
@@ -633,7 +633,7 @@ struct ScrapePlan {
 }
 
 impl ScrapePlan {
-    async fn execute(&self) -> Result<crate::protocol::ScrapeResponse> {
+    async fn execute(&self) -> Result<crate::protocol::tracker::ScrapeResponse> {
         self.tracker_client
             .scrape(&self.tracker_url, &self.info_hash)
             .await
@@ -1363,7 +1363,7 @@ impl RatioFaker {
 
     fn apply_scrape_result(
         &mut self,
-        result: &Result<crate::protocol::ScrapeResponse>,
+        result: &Result<crate::protocol::tracker::ScrapeResponse>,
         now: Instant,
     ) {
         match result {
@@ -1543,7 +1543,7 @@ impl RatioFaker {
     }
 
     /// Scrape the tracker for stats
-    pub async fn scrape(&self) -> Result<crate::protocol::ScrapeResponse> {
+    pub async fn scrape(&self) -> Result<crate::protocol::tracker::ScrapeResponse> {
         let plan = self.build_scrape_plan();
         let response = plan.execute().await?;
         log_info!(
@@ -2036,7 +2036,7 @@ impl RatioFakerHandle {
         self.tick(false).await
     }
 
-    pub async fn scrape(&self) -> Result<crate::protocol::ScrapeResponse> {
+    pub async fn scrape(&self) -> Result<crate::protocol::tracker::ScrapeResponse> {
         let plan = {
             let guard = self.inner.lock().await;
             guard.build_scrape_plan()
@@ -2083,7 +2083,7 @@ impl RatioFakerHandle {
 
     pub async fn peer_id_bytes(
         &self,
-    ) -> std::result::Result<[u8; 20], crate::protocol::PeerProtocolError> {
+    ) -> std::result::Result<[u8; 20], crate::protocol::peer::PeerProtocolError> {
         let peer_id = self.peer_id().await;
         peer_id_to_array(&peer_id)
     }

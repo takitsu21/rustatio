@@ -77,7 +77,7 @@ pub struct GridImportSettings {
 }
 
 impl GridImportSettings {
-    pub fn faker_config(&self, library: &crate::workflow::Library) -> crate::FakerConfig {
+    pub fn faker_config(&self, library: &crate::workflow::Library) -> crate::faker::FakerConfig {
         let config = self.resolve_for_instance().into();
         if self.override_workflow {
             config

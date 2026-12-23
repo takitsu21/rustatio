@@ -5,7 +5,8 @@ use axum::{
     routing::{get, post, put},
     Json, Router,
 };
-use rustatio_core::{FakerConfig, GridImportSettings, InstanceSummary, PresetSettings};
+use rustatio_core::faker::{FakerConfig, PresetSettings};
+use rustatio_core::grid::{GridImportSettings, InstanceSummary};
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
@@ -13,7 +14,10 @@ use crate::api::{
     common::{read_torrent_field, ApiError, ApiSuccess, TorrentFieldError},
     ServerState,
 };
-use crate::services::{AppState, GridImport, InstanceLifecycle, ServiceError};
+use crate::services::error::ServiceError;
+use crate::services::grid_import::GridImport;
+use crate::services::lifecycle::InstanceLifecycle;
+use crate::services::state::AppState;
 
 #[derive(Deserialize)]
 pub struct GridIdsRequest {

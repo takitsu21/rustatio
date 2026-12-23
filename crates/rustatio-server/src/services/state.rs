@@ -8,7 +8,8 @@ use super::persistence::{
 use super::runtime_stats::{runtime_from_stats, stats_from_runtime};
 use super::settings::Settings;
 use futures::{stream, StreamExt};
-use rustatio_core::{FakerStats, InstanceSummary};
+use rustatio_core::faker::FakerStats;
+use rustatio_core::grid::InstanceSummary;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::{broadcast, Mutex, RwLock};
@@ -22,7 +23,7 @@ pub struct AppState {
     pub settings: Arc<Settings>,
     pub(super) peer_port: Arc<PeerPort>,
     pub(super) http_client: Arc<RwLock<reqwest::Client>>,
-    pub catalog: Arc<rustatio_core::CatalogService>,
+    pub catalog: Arc<rustatio_core::torrent::CatalogService>,
     pub log_sender: broadcast::Sender<LogEvent>,
     pub instance_sender: broadcast::Sender<InstanceEvent>,
     persistence: Arc<Persistence>,
@@ -39,17 +40,17 @@ pub struct DeletedInstance {
 
 pub struct InstanceBuildContext {
     id: String,
-    torrent: Arc<rustatio_core::TorrentInfo>,
-    summary: Arc<rustatio_core::TorrentSummary>,
-    config: rustatio_core::FakerConfig,
+    torrent: Arc<rustatio_core::torrent::TorrentInfo>,
+    summary: Arc<rustatio_core::torrent::TorrentSummary>,
+    config: rustatio_core::faker::FakerConfig,
     source: InstanceSource,
 }
 
 impl InstanceBuildContext {
     pub fn new(
         id: &str,
-        torrent: rustatio_core::TorrentInfo,
-        config: rustatio_core::FakerConfig,
+        torrent: rustatio_core::torrent::TorrentInfo,
+        config: rustatio_core::faker::FakerConfig,
         source: InstanceSource,
     ) -> Self {
         let summary = Arc::new(torrent.summary());
@@ -70,7 +71,7 @@ fn build_summary(id: &str, instance: &FakerInstance, stats: &FakerStats) -> Inst
     let watch_folder = matches!(instance.source, InstanceSource::WatchFolder);
     InstanceSummary {
         tags: instance.tags.clone(),
-        source: rustatio_core::source_label(watch_folder).to_string(),
+        source: rustatio_core::faker::source_label(watch_folder).to_string(),
         created_at: instance.created_at,
         ..InstanceSummary::from_stats(id.to_string(), &instance.summary, stats)
     }
@@ -84,7 +85,7 @@ impl AppState {
             Arc::new(RwLock::new(rustatio_core::proxy::build_client(None).unwrap_or_default()));
         Self {
             instances: Arc::new(RwLock::new(HashMap::new())),
-            catalog: Arc::new(rustatio_core::CatalogService::new_with_client(
+            catalog: Arc::new(rustatio_core::torrent::CatalogService::new_with_client(
                 std::path::Path::new(data_dir).join("client-versions.json"),
                 None,
                 Arc::clone(&http_client),
@@ -101,7 +102,7 @@ impl AppState {
     }
 
     const fn apply_cumulative_totals(
-        config: &mut rustatio_core::FakerConfig,
+        config: &mut rustatio_core::faker::FakerConfig,
         uploaded: u64,
         downloaded: u64,
     ) {
@@ -109,7 +110,10 @@ impl AppState {
         config.initial_downloaded = downloaded;
     }
 
-    pub(super) async fn resolve_client_version(&self, config: &mut rustatio_core::FakerConfig) {
+    pub(super) async fn resolve_client_version(
+        &self,
+        config: &mut rustatio_core::faker::FakerConfig,
+    ) {
         if config.client_version.is_none() {
             config.client_version = self.catalog.default_version(config.client_type).await;
         }
@@ -142,14 +146,14 @@ impl AppState {
             let summary = Arc::new(persisted.torrent.clone());
             let torrent = Arc::new(persisted.torrent.to_info());
 
-            match rustatio_core::RatioFaker::new(
+            match rustatio_core::faker::RatioFaker::new(
                 Arc::clone(&torrent),
                 faker_config,
                 Some(self.http_client().await),
             ) {
                 Ok(faker) => {
                     let mut restored_stats = runtime.map_or_else(
-                        || rustatio_core::RatioFaker::stats_from_config(&persisted.config),
+                        || rustatio_core::faker::RatioFaker::stats_from_config(&persisted.config),
                         |value| {
                             stats_from_runtime(
                                 value,
@@ -161,13 +165,14 @@ impl AppState {
 
                     if matches!(
                         persisted.state,
-                        rustatio_core::FakerState::Starting | rustatio_core::FakerState::Running
+                        rustatio_core::faker::FakerState::Starting
+                            | rustatio_core::faker::FakerState::Running
                     ) {
-                        restored_stats.state = rustatio_core::FakerState::Running;
+                        restored_stats.state = rustatio_core::faker::FakerState::Running;
                         auto_start_ids.push(id.clone());
                     }
                     let instance = FakerInstance {
-                        faker: Arc::new(rustatio_core::RatioFakerHandle::new(faker)),
+                        faker: Arc::new(rustatio_core::faker::RatioFakerHandle::new(faker)),
                         torrent,
                         summary,
                         config: persisted.config.clone(),
@@ -214,7 +219,8 @@ impl AppState {
                 instance.faker.with_stats(|stats| {
                     matches!(
                         stats.state,
-                        rustatio_core::FakerState::Running | rustatio_core::FakerState::Starting
+                        rustatio_core::faker::FakerState::Running
+                            | rustatio_core::faker::FakerState::Starting
                     ) && stats.next_announce.is_none()
                 })
             })
@@ -284,8 +290,8 @@ impl AppState {
 
     pub(super) async fn prepare_config(
         &self,
-        mut config: rustatio_core::FakerConfig,
-    ) -> rustatio_core::FakerConfig {
+        mut config: rustatio_core::faker::FakerConfig,
+    ) -> rustatio_core::faker::FakerConfig {
         self.apply_forwarded_port_to_config(&mut config);
         self.resolve_client_version(&mut config).await;
         config
@@ -293,8 +299,8 @@ impl AppState {
 
     fn faker_config_for_instance(
         instance: &FakerInstance,
-        config: &rustatio_core::FakerConfig,
-    ) -> rustatio_core::FakerConfig {
+        config: &rustatio_core::faker::FakerConfig,
+    ) -> rustatio_core::faker::FakerConfig {
         let mut faker_config = config.clone();
         Self::apply_cumulative_totals(
             &mut faker_config,
@@ -307,7 +313,7 @@ impl AppState {
     pub(super) async fn apply_instance_config(
         &self,
         instance: &mut FakerInstance,
-        config: rustatio_core::FakerConfig,
+        config: rustatio_core::faker::FakerConfig,
     ) -> Result<(), ServiceError> {
         let faker_config = Self::faker_config_for_instance(instance, &config);
         instance.faker.update_config(faker_config, Some(self.http_client().await)).await?;
@@ -318,7 +324,7 @@ impl AppState {
     pub async fn update_instance_config(
         &self,
         id: &str,
-        config: rustatio_core::FakerConfig,
+        config: rustatio_core::faker::FakerConfig,
     ) -> Result<(), ServiceError> {
         let config = self.prepare_config(config).await;
         {
@@ -340,14 +346,14 @@ impl AppState {
     pub async fn update_instance_config_only(
         &self,
         id: &str,
-        config: rustatio_core::FakerConfig,
+        config: rustatio_core::faker::FakerConfig,
     ) -> Result<(), ServiceError> {
         self.update_instance_config(id, config).await
     }
 
     pub async fn bulk_update_configs(
         &self,
-        entries: Vec<(String, rustatio_core::FakerConfig)>,
+        entries: Vec<(String, rustatio_core::faker::FakerConfig)>,
     ) -> (Vec<String>, Vec<(String, ServiceError)>) {
         let mut prepared = Vec::with_capacity(entries.len());
         for (id, config) in entries {
@@ -384,8 +390,8 @@ impl AppState {
     pub async fn create_instance(
         &self,
         id: &str,
-        torrent: rustatio_core::TorrentInfo,
-        config: rustatio_core::FakerConfig,
+        torrent: rustatio_core::torrent::TorrentInfo,
+        config: rustatio_core::faker::FakerConfig,
     ) -> Result<(), ServiceError> {
         let context = InstanceBuildContext::new(id, torrent, config, InstanceSource::Manual);
         self.create_instance_internal(context, Vec::new(), false).await
@@ -394,7 +400,7 @@ impl AppState {
     pub async fn create_idle_instance(
         &self,
         id: &str,
-        torrent: rustatio_core::TorrentInfo,
+        torrent: rustatio_core::torrent::TorrentInfo,
     ) -> Result<(), ServiceError> {
         let config = self.get_effective_default_config().await;
         let config = self.settings.workflows.read().await.apply(config);
@@ -405,8 +411,8 @@ impl AppState {
     pub async fn create_instance_with_event(
         &self,
         id: &str,
-        torrent: rustatio_core::TorrentInfo,
-        config: rustatio_core::FakerConfig,
+        torrent: rustatio_core::torrent::TorrentInfo,
+        config: rustatio_core::faker::FakerConfig,
         auto_started: bool,
     ) -> Result<(), ServiceError> {
         let context = InstanceBuildContext::new(id, torrent, config, InstanceSource::WatchFolder);
@@ -470,7 +476,7 @@ impl AppState {
     pub async fn get_instance_torrent(
         &self,
         id: &str,
-    ) -> Result<rustatio_core::TorrentInfo, ServiceError> {
+    ) -> Result<rustatio_core::torrent::TorrentInfo, ServiceError> {
         let instances = self.instances.read().await;
         let instance = instances.get(id).ok_or(ServiceError::NotFound)?;
         Ok((*instance.torrent).clone())
@@ -479,7 +485,7 @@ impl AppState {
     pub async fn get_instance_summary(
         &self,
         id: &str,
-    ) -> Result<rustatio_core::TorrentSummary, ServiceError> {
+    ) -> Result<rustatio_core::torrent::TorrentSummary, ServiceError> {
         let instances = self.instances.read().await;
         let instance = instances.get(id).ok_or(ServiceError::NotFound)?;
         Ok((*instance.summary).clone())
@@ -837,7 +843,7 @@ impl AppState {
     fn build_faker_config(
         context: &InstanceBuildContext,
         existing: &ExistingInstanceState,
-    ) -> rustatio_core::FakerConfig {
+    ) -> rustatio_core::faker::FakerConfig {
         let mut faker_config = context.config.clone();
         Self::apply_cumulative_totals(
             &mut faker_config,
@@ -853,18 +859,18 @@ impl AppState {
     async fn build_instance(
         &self,
         context: InstanceBuildContext,
-        faker_config: rustatio_core::FakerConfig,
+        faker_config: rustatio_core::faker::FakerConfig,
         existing: ExistingInstanceState,
     ) -> Result<FakerInstance, ServiceError> {
         let torrent_info_hash = context.torrent.info_hash;
-        let faker = rustatio_core::RatioFaker::new(
+        let faker = rustatio_core::faker::RatioFaker::new(
             Arc::clone(&context.torrent),
             faker_config,
             Some(self.http_client().await),
         )?;
 
         Ok(FakerInstance {
-            faker: Arc::new(rustatio_core::RatioFakerHandle::new(faker)),
+            faker: Arc::new(rustatio_core::faker::RatioFakerHandle::new(faker)),
             torrent: context.torrent,
             summary: context.summary,
             config: context.config,
@@ -942,18 +948,20 @@ impl EventBroadcaster for AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::lifecycle::InstanceLifecycle;
     use crate::services::persistence::{CustomPreset, DefaultPreset};
-    use crate::services::InstanceLifecycle;
-    use rustatio_core::{ClientType, FakerConfig, PostStopAction, PresetSettings, ProxySettings};
+    use rustatio_core::faker::{FakerConfig, PostStopAction, PresetSettings};
+    use rustatio_core::proxy::ProxySettings;
+    use rustatio_core::torrent::ClientType;
     use std::collections::BTreeSet;
     use std::time::Duration;
 
-    fn torrent() -> rustatio_core::TorrentInfo {
+    fn torrent() -> rustatio_core::torrent::TorrentInfo {
         torrent_with_hash(7)
     }
 
-    fn torrent_with_hash(byte: u8) -> rustatio_core::TorrentInfo {
-        rustatio_core::TorrentInfo {
+    fn torrent_with_hash(byte: u8) -> rustatio_core::torrent::TorrentInfo {
+        rustatio_core::torrent::TorrentInfo {
             info_hash: [byte; 20],
             announce: "https://tracker.test/announce".to_string(),
             announce_list: None,
@@ -973,7 +981,7 @@ mod tests {
     async fn set_instance_state(
         state: &AppState,
         id: &str,
-        faker_state: rustatio_core::FakerState,
+        faker_state: rustatio_core::faker::FakerState,
     ) {
         let instances = state.instances.read().await;
         let instance = instances.get(id);
@@ -988,11 +996,15 @@ mod tests {
     async fn insert_test_instance(
         state: &AppState,
         id: &str,
-        torrent: rustatio_core::TorrentInfo,
+        torrent: rustatio_core::torrent::TorrentInfo,
         source: InstanceSource,
     ) {
-        let context =
-            InstanceBuildContext::new(id, torrent, rustatio_core::FakerConfig::default(), source);
+        let context = InstanceBuildContext::new(
+            id,
+            torrent,
+            rustatio_core::faker::FakerConfig::default(),
+            source,
+        );
         let existing = ExistingInstanceState {
             cumulative_uploaded: 0,
             cumulative_downloaded: 0,
@@ -1001,8 +1013,9 @@ mod tests {
             tags: Vec::new(),
             completion_percent: None,
         };
-        let instance =
-            state.build_instance(context, rustatio_core::FakerConfig::default(), existing).await;
+        let instance = state
+            .build_instance(context, rustatio_core::faker::FakerConfig::default(), existing)
+            .await;
         assert!(instance.is_ok());
         if let Ok(instance) = instance {
             state.instances.write().await.insert(id.to_string(), instance);
@@ -1015,15 +1028,15 @@ mod tests {
         let path = dir.path().to_string_lossy();
         let state = AppState::new(&path);
         insert_test_instance(&state, "active", torrent(), InstanceSource::Manual).await;
-        set_instance_state(&state, "active", rustatio_core::FakerState::Running).await;
+        set_instance_state(&state, "active", rustatio_core::faker::FakerState::Running).await;
         state.save_state().await.map_err(anyhow::Error::msg)?;
-        set_instance_state(&state, "active", rustatio_core::FakerState::Stopped).await;
+        set_instance_state(&state, "active", rustatio_core::faker::FakerState::Stopped).await;
 
         let restored = AppState::new(&path);
         let (_, pending) = restored.restore().await;
         assert_eq!(pending, ["active"]);
         assert_eq!(restored.pending_restores().await, pending);
-        set_instance_state(&restored, "active", rustatio_core::FakerState::Stopped).await;
+        set_instance_state(&restored, "active", rustatio_core::faker::FakerState::Stopped).await;
         assert_eq!(restored.pending_restores().await, Vec::<String>::new());
         restored.resume_saved(pending).await;
         let instances = restored.instances.read().await;
@@ -1032,7 +1045,7 @@ mod tests {
             .ok_or_else(|| anyhow::anyhow!("missing"))?
             .faker
             .stats_snapshot();
-        assert!(matches!(stats.state, rustatio_core::FakerState::Stopped));
+        assert!(matches!(stats.state, rustatio_core::faker::FakerState::Stopped));
         assert_eq!(stats.announce_count, 0);
         Ok(())
     }
@@ -1106,12 +1119,12 @@ mod tests {
         let state = AppState::new(&dir.path().to_string_lossy());
         state
             .attach_peer_listener(Arc::new(tokio::sync::Mutex::new(
-                rustatio_core::PeerListenerService::new(),
+                rustatio_core::peer_listener::PeerListenerService::new(),
             )))
             .await;
         for (id, port) in [("a", 5001), ("b", 5002)] {
             insert_test_instance(&state, id, torrent(), InstanceSource::Manual).await;
-            set_instance_state(&state, id, rustatio_core::FakerState::Paused).await;
+            set_instance_state(&state, id, rustatio_core::faker::FakerState::Paused).await;
             let mut instances = state.instances.write().await;
             let instance = instances.get_mut(id).ok_or_else(|| anyhow::anyhow!("missing"))?;
             instance.config.port = port;
@@ -1129,13 +1142,13 @@ mod tests {
         let temp = temp.unwrap_or_else(|_| panic!("failed to create tempdir"));
         let state = AppState::new(&temp.path().to_string_lossy());
 
-        let synced = rustatio_core::FakerConfig {
+        let synced = rustatio_core::faker::FakerConfig {
             vpn_port_sync: true,
             port: 6881,
             ..FakerConfig::default()
         };
 
-        let fixed = rustatio_core::FakerConfig {
+        let fixed = rustatio_core::faker::FakerConfig {
             vpn_port_sync: false,
             port: 60000,
             ..FakerConfig::default()
@@ -1167,7 +1180,7 @@ mod tests {
         let temp = temp.unwrap_or_else(|_| panic!("failed to create tempdir"));
         let state = AppState::new(&temp.path().to_string_lossy());
 
-        let config = rustatio_core::FakerConfig {
+        let config = rustatio_core::faker::FakerConfig {
             vpn_port_sync: true,
             port: 6881,
             ..FakerConfig::default()
@@ -1189,7 +1202,7 @@ mod tests {
         let Some(temp) = temp.ok() else { return };
         let state = AppState::new(&temp.path().to_string_lossy());
 
-        let config = rustatio_core::FakerConfig {
+        let config = rustatio_core::faker::FakerConfig {
             client_type: ClientType::QBittorrent,
             client_version: None,
             ..FakerConfig::default()
@@ -1209,7 +1222,7 @@ mod tests {
         let temp = temp.unwrap_or_else(|_| panic!("failed to create tempdir"));
         let state = AppState::new(&temp.path().to_string_lossy());
 
-        let config = rustatio_core::FakerConfig {
+        let config = rustatio_core::faker::FakerConfig {
             vpn_port_sync: true,
             port: 6881,
             ..FakerConfig::default()
@@ -1223,7 +1236,7 @@ mod tests {
         let updated = state
             .update_instance_config(
                 "synced",
-                rustatio_core::FakerConfig {
+                rustatio_core::faker::FakerConfig {
                     vpn_port_sync: true,
                     port: 6881,
                     ..FakerConfig::default()
@@ -1245,8 +1258,9 @@ mod tests {
         let temp = temp.unwrap_or_else(|_| panic!("failed to create tempdir"));
         let state = AppState::new(&temp.path().to_string_lossy());
 
-        let created =
-            state.create_instance("synced", torrent(), rustatio_core::FakerConfig::default()).await;
+        let created = state
+            .create_instance("synced", torrent(), rustatio_core::faker::FakerConfig::default())
+            .await;
         assert!(created.is_ok());
 
         state.set_current_forwarded_port(Some(51413));
@@ -1254,7 +1268,7 @@ mod tests {
         let updated = state
             .update_instance_config_only(
                 "synced",
-                rustatio_core::FakerConfig {
+                rustatio_core::faker::FakerConfig {
                     vpn_port_sync: true,
                     port: 6881,
                     ..FakerConfig::default()
@@ -1282,7 +1296,7 @@ mod tests {
             .create_instance(
                 "synced",
                 torrent(),
-                rustatio_core::FakerConfig {
+                rustatio_core::faker::FakerConfig {
                     vpn_port_sync: true,
                     port: 40000,
                     ..FakerConfig::default()
@@ -1315,7 +1329,7 @@ mod tests {
             .create_instance(
                 "synced",
                 torrent(),
-                rustatio_core::FakerConfig {
+                rustatio_core::faker::FakerConfig {
                     vpn_port_sync: true,
                     port: 64429,
                     ..FakerConfig::default()
@@ -1328,7 +1342,7 @@ mod tests {
             .create_instance(
                 "manual",
                 torrent_with_hash(8),
-                rustatio_core::FakerConfig {
+                rustatio_core::faker::FakerConfig {
                     vpn_port_sync: false,
                     port: 50000,
                     ..FakerConfig::default()
@@ -1337,8 +1351,8 @@ mod tests {
             .await;
         assert!(created_manual.is_ok());
 
-        set_instance_state(&state, "synced", rustatio_core::FakerState::Running).await;
-        set_instance_state(&state, "manual", rustatio_core::FakerState::Running).await;
+        set_instance_state(&state, "synced", rustatio_core::faker::FakerState::Running).await;
+        set_instance_state(&state, "manual", rustatio_core::faker::FakerState::Running).await;
         state.set_current_forwarded_port(Some(53226));
 
         let desired = state.desired_peer_port_from_instances().await;
@@ -1360,8 +1374,9 @@ mod tests {
         let path = temp.path().to_string_lossy().to_string();
         let state = AppState::new(&path);
 
-        let created =
-            state.create_instance("paused", torrent(), rustatio_core::FakerConfig::default()).await;
+        let created = state
+            .create_instance("paused", torrent(), rustatio_core::faker::FakerConfig::default())
+            .await;
         assert!(created.is_ok());
 
         {
@@ -1370,7 +1385,7 @@ mod tests {
             assert!(instance.is_some());
             if let Some(instance) = instance {
                 let mut stats = instance.faker.stats_snapshot();
-                stats.state = rustatio_core::FakerState::Paused;
+                stats.state = rustatio_core::faker::FakerState::Paused;
                 stats.uploaded = 7_000;
                 stats.downloaded = 3_000;
                 stats.ratio = 6.8359;
@@ -1395,7 +1410,7 @@ mod tests {
         let instances = restored.list_instances().await;
         assert_eq!(instances.len(), 1);
         let stats = &instances[0].stats;
-        assert!(matches!(stats.state, rustatio_core::FakerState::Paused));
+        assert!(matches!(stats.state, rustatio_core::faker::FakerState::Paused));
         assert_eq!(stats.uploaded, 7_000);
         assert_eq!(stats.downloaded, 3_000);
         assert_eq!(stats.session_uploaded, 2_000);
@@ -1457,8 +1472,9 @@ mod tests {
         let temp = temp.unwrap_or_else(|_| panic!("failed to create tempdir"));
         let state = AppState::new(&temp.path().to_string_lossy());
 
-        let one =
-            state.create_instance("one", torrent(), rustatio_core::FakerConfig::default()).await;
+        let one = state
+            .create_instance("one", torrent(), rustatio_core::faker::FakerConfig::default())
+            .await;
         assert!(one.is_ok());
 
         let same = state.duplicate_instance_id("one", &[7u8; 20]).await;
@@ -1467,8 +1483,9 @@ mod tests {
         let other = state.duplicate_instance_id("two", &[7u8; 20]).await;
         assert_eq!(other.as_deref(), Some("one"));
 
-        let created =
-            state.create_instance("two", torrent(), rustatio_core::FakerConfig::default()).await;
+        let created = state
+            .create_instance("two", torrent(), rustatio_core::faker::FakerConfig::default())
+            .await;
         assert!(
             matches!(created, Err(ServiceError::Duplicate { existing_id }) if existing_id == "one")
         );
@@ -1486,7 +1503,7 @@ mod tests {
         let state = AppState::new(&path);
 
         let created = state
-            .create_instance("invalid", torrent(), rustatio_core::FakerConfig::default())
+            .create_instance("invalid", torrent(), rustatio_core::faker::FakerConfig::default())
             .await;
         assert!(created.is_ok());
 
@@ -1496,7 +1513,7 @@ mod tests {
             assert!(instance.is_some());
             if let Some(instance) = instance {
                 let mut stats = instance.faker.stats_snapshot();
-                stats.state = rustatio_core::FakerState::Stopped;
+                stats.state = rustatio_core::faker::FakerState::Stopped;
                 stats.tracker_error = Some("Torrent not found on tracker".to_string());
                 stats.current_upload_rate = 0.0;
                 stats.current_download_rate = 0.0;
@@ -1513,7 +1530,7 @@ mod tests {
         let instances = restored.list_instances().await;
         assert_eq!(instances.len(), 1);
         let stats = &instances[0].stats;
-        assert!(matches!(stats.state, rustatio_core::FakerState::Stopped));
+        assert!(matches!(stats.state, rustatio_core::faker::FakerState::Stopped));
         assert_eq!(stats.tracker_error.as_deref(), Some("Torrent not found on tracker"));
     }
 
@@ -1524,11 +1541,12 @@ mod tests {
         let temp = temp.unwrap_or_else(|_| panic!("failed to create tempdir"));
         let state = AppState::new(&temp.path().to_string_lossy());
 
-        let created =
-            state.create_instance("bulk", torrent(), rustatio_core::FakerConfig::default()).await;
+        let created = state
+            .create_instance("bulk", torrent(), rustatio_core::faker::FakerConfig::default())
+            .await;
         assert!(created.is_ok());
 
-        let updated = rustatio_core::FakerConfig {
+        let updated = rustatio_core::faker::FakerConfig {
             upload_rate: 333.0,
             port: 51413,
             stop_at_ratio: Some(4.0),
@@ -1600,7 +1618,7 @@ mod tests {
                 .create_instance(
                     &format!("inst-{i}"),
                     torrent_with_hash(i + 1),
-                    rustatio_core::FakerConfig::default(),
+                    rustatio_core::faker::FakerConfig::default(),
                 )
                 .await;
             assert!(created.is_ok());
@@ -1629,7 +1647,7 @@ mod tests {
         let dir = temp.path().to_string_lossy().to_string();
 
         let state = AppState::new(&dir);
-        let settings = rustatio_core::ProxySettings {
+        let settings = rustatio_core::proxy::ProxySettings {
             enabled: true,
             url: "socks5h://127.0.0.1:1080".to_string(),
             ..ProxySettings::default()
@@ -1648,13 +1666,13 @@ mod tests {
         let temp = temp.unwrap_or_else(|_| unreachable!());
         let state = AppState::new(&temp.path().to_string_lossy());
 
-        let invalid = rustatio_core::ProxySettings {
+        let invalid = rustatio_core::proxy::ProxySettings {
             enabled: true,
             url: "ftp://proxy:21".to_string(),
             ..ProxySettings::default()
         };
         assert!(state.set_proxy_settings(invalid).await.is_err());
-        assert_eq!(state.proxy_settings().await, rustatio_core::ProxySettings::default());
+        assert_eq!(state.proxy_settings().await, rustatio_core::proxy::ProxySettings::default());
     }
 
     #[tokio::test]
@@ -1726,7 +1744,7 @@ mod tests {
             instance.cumulative_downloaded = 45;
         }
 
-        let config = rustatio_core::FakerConfig {
+        let config = rustatio_core::faker::FakerConfig {
             client_type: ClientType::QBittorrent,
             client_version: None,
             initial_uploaded: 999,
@@ -1759,7 +1777,7 @@ mod tests {
         let context = InstanceBuildContext::new(
             "tagged",
             torrent(),
-            rustatio_core::FakerConfig::default(),
+            rustatio_core::faker::FakerConfig::default(),
             InstanceSource::Manual,
         );
         let tags = vec!["one".to_string(), "two".to_string()];

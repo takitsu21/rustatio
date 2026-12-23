@@ -1,5 +1,5 @@
 use super::tools;
-use rustatio_mcp::TOOLS;
+use rustatio_mcp::catalog::TOOLS;
 
 #[test]
 fn exposes_the_expected_tools() {

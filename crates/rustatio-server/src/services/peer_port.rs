@@ -3,7 +3,8 @@
 use super::error::ServiceError;
 use super::state::AppState;
 use crate::util::env::env_bool;
-use rustatio_core::{desired_peer_port, FakerConfig, PeerListenerService, PeerListenerStatus};
+use rustatio_core::faker::FakerConfig;
+use rustatio_core::peer_listener::{desired_peer_port, PeerListenerService, PeerListenerStatus};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;

@@ -353,7 +353,7 @@ impl Workflow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::RatioFaker;
+    use crate::faker::RatioFaker;
     use serde_json::json;
 
     const GIB: u64 = 1_073_741_824;
@@ -389,7 +389,7 @@ mod tests {
 
     #[test]
     fn preset_snapshot_and_disabled_override() -> Result<(), serde_json::Error> {
-        let preset: crate::PresetSettings = serde_json::from_value(json!({
+        let preset: crate::faker::PresetSettings = serde_json::from_value(json!({
             "workflow":flow("ratio",">=",2.)?, "stopAtRatioEnabled":true, "stopAtRatio":3.
         }))?;
         let config: FakerConfig = preset.into();
@@ -465,7 +465,7 @@ mod tests {
             ]
         }))?;
         let config = FakerConfig::default();
-        let mut stats = crate::RatioFaker::stats_from_config(&config);
+        let mut stats = crate::faker::RatioFaker::stats_from_config(&config);
         stats.ratio = 1.149;
         assert_eq!(flow.evaluate(&stats, &config).upload, Some(500.0));
         stats.ratio = 1.15;
@@ -616,7 +616,7 @@ mod tests {
         }))?;
         let restored: FakerConfig = serde_json::from_str(&serde_json::to_string(&config)?)?;
         assert_eq!(restored.workflow, config.workflow);
-        let mut stats = crate::RatioFaker::stats_from_config(&restored);
+        let mut stats = crate::faker::RatioFaker::stats_from_config(&restored);
         stats.ratio = 1.6995;
         let action =
             restored.workflow.as_ref().and_then(|flow| flow.evaluate(&stats, &restored).action);

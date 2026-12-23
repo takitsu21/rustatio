@@ -7,7 +7,7 @@ use axum::{
     routing::{get, post},
     Router,
 };
-use rustatio_core::{CatalogStatus, ClientType};
+use rustatio_core::torrent::{CatalogStatus, ClientType};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -25,8 +25,8 @@ pub struct ClientInfoResponse {
     pub default_port: u16,
 }
 
-impl From<rustatio_core::ClientInfo> for ClientInfoResponse {
-    fn from(info: rustatio_core::ClientInfo) -> Self {
+impl From<rustatio_core::torrent::ClientInfo> for ClientInfoResponse {
+    fn from(info: rustatio_core::torrent::ClientInfo) -> Self {
         Self {
             id: info.id,
             name: info.name,

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use rustatio_core::AppConfig;
+use rustatio_core::config::AppConfig;
 
 fn detect(exe: &Path) -> Option<PathBuf> {
     let dir = exe.parent()?;

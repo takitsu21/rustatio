@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use rustatio_watch::InstanceSource;
+use rustatio_watch::types::InstanceSource;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tauri::Emitter;
@@ -15,10 +15,10 @@ pub struct DesktopPeerLookup {
 }
 
 #[async_trait]
-impl rustatio_core::PeerLookup for DesktopPeerLookup {
-    async fn snapshot(&self) -> rustatio_core::PeerCatalog {
+impl rustatio_core::peer_listener::PeerLookup for DesktopPeerLookup {
+    async fn snapshot(&self) -> rustatio_core::peer_listener::PeerCatalog {
         let guard = self.fakers.read().await;
-        let mut out = rustatio_core::PeerCatalog::new();
+        let mut out = rustatio_core::peer_listener::PeerCatalog::new();
         for instance in guard.values() {
             out.entry(instance.torrent.info_hash)
                 .and_modify(|entry| {
@@ -49,7 +49,9 @@ pub fn save_state_blocking(state: AppState) {
     }
 }
 
-fn restored_config(persisted: &persistence::PersistedInstance) -> rustatio_core::FakerConfig {
+fn restored_config(
+    persisted: &persistence::PersistedInstance,
+) -> rustatio_core::faker::FakerConfig {
     let mut config = persisted.config.clone();
     config.initial_uploaded = persisted.cumulative_uploaded;
     config.initial_downloaded = persisted.cumulative_downloaded;
@@ -64,19 +66,21 @@ const fn restored_source(persisted: &persistence::PersistedInstance) -> Instance
     }
 }
 
-const fn restored_state(state: rustatio_core::FakerState) -> rustatio_core::FakerState {
+const fn restored_state(
+    state: rustatio_core::faker::FakerState,
+) -> rustatio_core::faker::FakerState {
     match state {
-        rustatio_core::FakerState::Starting
-        | rustatio_core::FakerState::Running
-        | rustatio_core::FakerState::Stopping => rustatio_core::FakerState::Stopped,
+        rustatio_core::faker::FakerState::Starting
+        | rustatio_core::faker::FakerState::Running
+        | rustatio_core::faker::FakerState::Stopping => rustatio_core::faker::FakerState::Stopped,
         other => other,
     }
 }
 
 const fn restored_stats(
-    stats: rustatio_core::FakerStats,
+    stats: rustatio_core::faker::FakerStats,
     persisted: &persistence::PersistedInstance,
-) -> rustatio_core::FakerStats {
+) -> rustatio_core::faker::FakerStats {
     let mut stats = stats;
     stats.state = restored_state(persisted.state);
     stats
@@ -89,16 +93,16 @@ const fn should_auto_start(
 ) -> bool {
     let was_running = matches!(
         persisted.state,
-        rustatio_core::FakerState::Starting | rustatio_core::FakerState::Running
+        rustatio_core::faker::FakerState::Starting | rustatio_core::faker::FakerState::Running
     );
     was_running && matches!(source, InstanceSource::WatchFolder) && watch_auto_start
 }
 
 fn restored_instance(
     persisted: &persistence::PersistedInstance,
-    torrent: Arc<rustatio_core::TorrentInfo>,
-    summary: Arc<rustatio_core::TorrentSummary>,
-    faker: Arc<rustatio_core::RatioFakerHandle>,
+    torrent: Arc<rustatio_core::torrent::TorrentInfo>,
+    summary: Arc<rustatio_core::torrent::TorrentSummary>,
+    faker: Arc<rustatio_core::faker::RatioFakerHandle>,
 ) -> FakerInstance {
     FakerInstance {
         faker,
@@ -124,7 +128,7 @@ async fn restore_instance(
     let torrent = Arc::new(persisted.torrent.to_info());
     let config = restored_config(persisted);
 
-    let faker = match rustatio_core::RatioFaker::new(
+    let faker = match rustatio_core::faker::RatioFaker::new(
         Arc::clone(&torrent),
         config,
         Some(state.http_client().await),
@@ -136,7 +140,7 @@ async fn restore_instance(
         }
     };
 
-    let handle = Arc::new(rustatio_core::RatioFakerHandle::new(faker));
+    let handle = Arc::new(rustatio_core::faker::RatioFakerHandle::new(faker));
     let stats = restored_stats(handle.stats_snapshot(), persisted);
     handle.restore_snapshot(stats).await;
 
@@ -205,7 +209,8 @@ pub async fn restore_saved_instances(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustatio_core::{FakerConfig, FakerState, RatioFaker, TorrentSummary};
+    use rustatio_core::faker::{FakerConfig, FakerState, RatioFaker};
+    use rustatio_core::torrent::TorrentSummary;
 
     fn persisted(state: FakerState, from_watch_folder: bool) -> persistence::PersistedInstance {
         persistence::PersistedInstance {

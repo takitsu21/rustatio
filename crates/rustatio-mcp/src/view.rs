@@ -2,7 +2,9 @@
 
 use crate::inputs::{GetLogsInput, ListInstancesInput};
 use base64::Engine as _;
-use rustatio_core::{logger::recent_logs, FakerStats, InstanceSummary};
+use rustatio_core::faker::FakerStats;
+use rustatio_core::grid::InstanceSummary;
+use rustatio_core::logger::recent_logs;
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -203,8 +205,9 @@ impl BatchAction {
 mod tests {
     use super::{browse_paths, decode_torrent_base64, list_value, log_value, sanitize_stats};
     use crate::inputs::{GetLogsInput, ListInstancesInput};
+    use rustatio_core::faker::{FakerConfig, PostStopAction, RatioFaker};
+    use rustatio_core::grid::InstanceSummary;
     use rustatio_core::logger::record_log;
-    use rustatio_core::{FakerConfig, InstanceSummary, PostStopAction, RatioFaker};
     use std::error::Error;
 
     fn summary(id: &str, state: &str, name: &str, tag: &str, created_at: u64) -> InstanceSummary {
