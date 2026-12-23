@@ -73,6 +73,9 @@ mod native {
     const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
     /// Maximum time to establish a connection, including proxy and TLS handshakes.
     const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+    /// Public IP services, from most to least detailed.
+    pub const IP_LOOKUP_URLS: [&str; 3] =
+        ["http://ip-api.com/json", "https://ipinfo.io/json", "https://api.ipify.org?format=json"];
 
     /// Build an HTTP client builder that routes through the configured proxy.
     ///
@@ -138,10 +141,46 @@ mod native {
 
         Ok(ip)
     }
+
+    /// Look up the public IP trackers see, using the client that talks to them.
+    /// Returns the reply of the first service in `urls` that sends an IP.
+    pub async fn lookup_public_ip(
+        client: &reqwest::Client,
+        urls: &[&str],
+    ) -> Result<serde_json::Value, String> {
+        for url in urls {
+            match fetch_ip_details(client, url).await {
+                Ok(details) => return Ok(details),
+                Err(error) => log::warn!("IP lookup with {url} failed: {error}"),
+            }
+        }
+        Err("All IP lookup services failed".to_string())
+    }
+
+    async fn fetch_ip_details(
+        client: &reqwest::Client,
+        url: &str,
+    ) -> Result<serde_json::Value, String> {
+        let response = client
+            .get(url)
+            .timeout(CONNECT_TIMEOUT)
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(|error| describe(&error))?;
+        let body = response.bytes().await.map_err(|error| describe(&error))?;
+        let details: serde_json::Value =
+            serde_json::from_slice(&body).map_err(|error| error.to_string())?;
+        if details["query"].is_string() || details["ip"].is_string() {
+            Ok(details)
+        } else {
+            Err("reply has no IP".to_string())
+        }
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::{build_client, builder, fetch_public_ip};
+pub use native::{build_client, builder, fetch_public_ip, lookup_public_ip, IP_LOOKUP_URLS};
 
 #[cfg(test)]
 mod tests {
@@ -239,6 +278,41 @@ mod tests {
 
         let result = client.get(format!("http://{addr}")).send().await;
         assert!(result.is_err());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn serve_once(
+        status: &'static str,
+        body: &'static str,
+    ) -> std::io::Result<std::net::SocketAddr> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await?;
+            let mut request = [0; 1024];
+            let _ = stream.read(&mut request).await?;
+            let length = body.len();
+            let reply = format!("HTTP/1.1 {status}\r\nContent-Length: {length}\r\n\r\n{body}");
+            stream.write_all(reply.as_bytes()).await
+        });
+        Ok(addr)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn ip_lookup_tries_services_until_one_sends_an_ip(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let client = reqwest::Client::builder().no_proxy().build()?;
+        let limited = format!("http://{}", serve_once("429 Too Many Requests", "{}").await?);
+        let empty = format!("http://{}", serve_once("200 OK", r#"{"status":"fail"}"#).await?);
+        let good = format!("http://{}", serve_once("200 OK", r#"{"ip":"203.0.113.7"}"#).await?);
+
+        let details = super::lookup_public_ip(&client, &[&limited, &empty, &good]).await?;
+        assert_eq!(details["ip"], "203.0.113.7");
+        assert!(super::lookup_public_ip(&client, &[]).await.is_err());
+        Ok(())
     }
 
     #[cfg(not(target_arch = "wasm32"))]

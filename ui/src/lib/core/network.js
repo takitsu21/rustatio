@@ -1,3 +1,66 @@
+// Known VPN provider patterns for detection
+const VPN_PROVIDERS = [
+  ['proton', 'ProtonVPN'],
+  ['mullvad', 'Mullvad'],
+  ['nordvpn', 'NordVPN'],
+  ['nord', 'NordVPN'],
+  ['expressvpn', 'ExpressVPN'],
+  ['express', 'ExpressVPN'],
+  ['surfshark', 'Surfshark'],
+  ['private internet access', 'Private Internet Access'],
+  ['pia', 'Private Internet Access'],
+  ['windscribe', 'Windscribe'],
+  ['cyberghost', 'CyberGhost'],
+  ['ipvanish', 'IPVanish'],
+  ['tunnelbear', 'TunnelBear'],
+  ['hotspot shield', 'Hotspot Shield'],
+  ['vyprvpn', 'VyprVPN'],
+  ['hide.me', 'Hide.me'],
+  ['perfect privacy', 'Perfect Privacy'],
+  ['airvpn', 'AirVPN'],
+  ['privatevpn', 'PrivateVPN'],
+  ['torguard', 'TorGuard'],
+  ['ivpn', 'IVPN'],
+  ['ovpn', 'OVPN'],
+  ['m247', 'M247 (VPN Infrastructure)'],
+  ['datacamp', 'Datacamp (VPN/Proxy)'],
+  ['hostwinds', 'Hostwinds (VPN/VPS)'],
+  ['choopa', 'Choopa/Vultr (VPN/VPS)'],
+  ['linode', 'Linode (VPN/VPS)'],
+  ['digitalocean', 'DigitalOcean (VPN/VPS)'],
+];
+
+// Detect VPN provider from organization string
+function detectVpnProvider(org) {
+  if (!org) return null;
+  const orgLower = org.toLowerCase();
+  for (const [pattern, provider] of VPN_PROVIDERS) {
+    if (orgLower.includes(pattern)) {
+      return provider;
+    }
+  }
+  return null;
+}
+
+/**
+ * Network status from an ip-api.com, ipinfo.io or ipify.org reply, or null when it has no IP.
+ */
+export function networkStatusFromLookup(data) {
+  const ip = data?.query || data?.ip;
+  if (!ip) return null;
+  const org = data.isp || data.org || null;
+  const vpnProvider = detectVpnProvider(org);
+  return {
+    ip,
+    country: data.countryCode || data.country || null,
+    city: data.city || null,
+    org,
+    is_vpn: !!vpnProvider,
+    vpn_provider: vpnProvider,
+    detection_method: 'heuristic',
+  };
+}
+
 export function getForwardedPort(status) {
   return status?.forwarded_port ?? status?.forwardedPort ?? null;
 }

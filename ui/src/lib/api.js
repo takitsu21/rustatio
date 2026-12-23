@@ -3,6 +3,7 @@ import { createEventStream } from './serverStream.js';
 import { createFetchEventSource } from './fetchEventSource.js';
 import { getActiveServer, saveServer } from './core/servers.js';
 import { formatBytes } from './core/format.js';
+import { networkStatusFromLookup } from './core/network.js';
 import { readStorageJson, writeStorageJson, removeStorageItem } from './core/storage.js';
 
 // Check if running in Tauri
@@ -920,119 +921,22 @@ const serverApi = {
   cancelClosePrompt: async () => {},
 };
 
-// Known VPN provider patterns for detection
-const VPN_PROVIDERS = [
-  ['proton', 'ProtonVPN'],
-  ['mullvad', 'Mullvad'],
-  ['nordvpn', 'NordVPN'],
-  ['nord', 'NordVPN'],
-  ['expressvpn', 'ExpressVPN'],
-  ['express', 'ExpressVPN'],
-  ['surfshark', 'Surfshark'],
-  ['private internet access', 'Private Internet Access'],
-  ['pia', 'Private Internet Access'],
-  ['windscribe', 'Windscribe'],
-  ['cyberghost', 'CyberGhost'],
-  ['ipvanish', 'IPVanish'],
-  ['tunnelbear', 'TunnelBear'],
-  ['hotspot shield', 'Hotspot Shield'],
-  ['vyprvpn', 'VyprVPN'],
-  ['hide.me', 'Hide.me'],
-  ['perfect privacy', 'Perfect Privacy'],
-  ['airvpn', 'AirVPN'],
-  ['privatevpn', 'PrivateVPN'],
-  ['torguard', 'TorGuard'],
-  ['ivpn', 'IVPN'],
-  ['ovpn', 'OVPN'],
-  ['m247', 'M247 (VPN Infrastructure)'],
-  ['datacamp', 'Datacamp (VPN/Proxy)'],
-  ['hostwinds', 'Hostwinds (VPN/VPS)'],
-  ['choopa', 'Choopa/Vultr (VPN/VPS)'],
-  ['linode', 'Linode (VPN/VPS)'],
-  ['digitalocean', 'DigitalOcean (VPN/VPS)'],
+const IP_LOOKUP_URLS = [
+  'http://ip-api.com/json',
+  'https://ipinfo.io/json',
+  'https://api.ipify.org?format=json',
 ];
-
-// Detect VPN provider from organization string
-function detectVpnProvider(org) {
-  if (!org) return null;
-  const orgLower = org.toLowerCase();
-  for (const [pattern, provider] of VPN_PROVIDERS) {
-    if (orgLower.includes(pattern)) {
-      return provider;
-    }
-  }
-  return null;
-}
 
 // Fetch network status with fallback providers
 async function fetchNetworkStatusWithFallbacks() {
-  // Try ip-api.com first (more reliable, HTTP only but CORS-friendly)
-  try {
-    const response = await fetch('http://ip-api.com/json', {
-      method: 'GET',
-    });
-    if (response.ok) {
-      const data = await response.json();
-      if (data.query) {
-        const org = data.isp || data.org;
-        const vpnProvider = detectVpnProvider(org);
-        return {
-          ip: data.query,
-          country: data.countryCode || data.country,
-          city: data.city,
-          org: org,
-          is_vpn: !!vpnProvider,
-          vpn_provider: vpnProvider,
-          detection_method: 'heuristic',
-        };
-      }
+  for (const url of IP_LOOKUP_URLS) {
+    try {
+      const response = await fetch(url, { headers: { Accept: 'application/json' } });
+      const status = response.ok ? networkStatusFromLookup(await response.json()) : null;
+      if (status) return status;
+    } catch (e) {
+      console.warn(`${url} failed, trying fallback:`, e.message);
     }
-  } catch (e) {
-    console.warn('ip-api.com failed, trying fallback:', e.message);
-  }
-
-  // Fallback to ipinfo.io
-  try {
-    const response = await fetch('https://ipinfo.io/json', {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-    });
-    if (response.ok) {
-      const data = await response.json();
-      const vpnProvider = detectVpnProvider(data.org);
-      return {
-        ip: data.ip,
-        country: data.country,
-        city: data.city,
-        org: data.org,
-        is_vpn: !!vpnProvider,
-        vpn_provider: vpnProvider,
-        detection_method: 'heuristic',
-      };
-    }
-  } catch (e) {
-    console.warn('ipinfo.io failed, trying fallback:', e.message);
-  }
-
-  // Last resort: ipify (just IP, no other info)
-  try {
-    const response = await fetch('https://api.ipify.org?format=json', {
-      method: 'GET',
-    });
-    if (response.ok) {
-      const data = await response.json();
-      return {
-        ip: data.ip,
-        country: null,
-        city: null,
-        org: null,
-        is_vpn: false,
-        vpn_provider: null,
-        detection_method: 'heuristic',
-      };
-    }
-  } catch (e) {
-    console.warn('ipify.org failed:', e.message);
   }
 
   throw new Error('All IP lookup services failed');
@@ -1119,7 +1023,7 @@ const tauriApi = {
     const { invoke } = await import('@tauri-apps/api/core');
     const local = await invoke('get_network_status');
     try {
-      const remote = await fetchNetworkStatusWithFallbacks();
+      const remote = networkStatusFromLookup(await invoke('lookup_public_ip'));
       return { ...remote, ...local };
     } catch {
       return local;
