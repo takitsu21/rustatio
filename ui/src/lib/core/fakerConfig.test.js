@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { buildFakerConfig, registerTorrent } from './fakerConfig.js';
+import { buildFakerConfig, matchesConfig, registerTorrent } from './fakerConfig.js';
 import { convert } from './workflow.js';
 
 test('fractional limits restore as integer bytes and seconds', () => {
@@ -57,4 +57,27 @@ test('buildFakerConfig includes workflow, update interval, and defaults', () => 
   assert.equal(config.update_interval_seconds, 30);
   assert.deepEqual(config.workflow, workflow);
   assert.equal(buildFakerConfig({}).update_interval_seconds, 5);
+});
+
+test('matchesConfig ignores our own edits coming back, but not real changes', () => {
+  // Values the server config cannot represent exactly, or at all
+  const instance = {
+    selectedClient: 'qbittorrent',
+    selectedClientVersion: '5.3.1',
+    stopAtUploadedEnabled: true,
+    stopAtUploadedGB: 1.1,
+    stopAtRatioEnabled: false,
+    stopAtRatio: 3,
+    completionPercent: 40,
+  };
+  const config = JSON.parse(JSON.stringify(buildFakerConfig(instance, {}, { isServerMode: true })));
+
+  assert.equal(matchesConfig(instance, config), true);
+  assert.equal(matchesConfig(instance, { ...config, upload_rate: 999 }), false);
+  assert.equal(matchesConfig(instance, { ...config, workflow: { blocks: [] } }), false);
+  assert.equal(matchesConfig(instance, { ...config, completion_percent: 60 }), false);
+  assert.equal(
+    matchesConfig({ ...instance, isRunning: true }, { ...config, completion_percent: 60 }),
+    true
+  );
 });

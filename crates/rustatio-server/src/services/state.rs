@@ -1,4 +1,4 @@
-use super::events::{EventBroadcaster, InstanceEvent, LogEvent};
+use super::events::{EventBroadcaster, InstanceConfigUpdate, InstanceEvent, LogEvent};
 use super::instance::{FakerInstance, InstanceInfo};
 use super::persistence::{
     now_timestamp, CustomPreset, DefaultPreset, InstanceSource, PersistedInstance,
@@ -670,6 +670,7 @@ impl AppState {
         }
 
         self.refresh_peer_listener_port().await;
+        self.emit_config_updates(&[id.to_string()]).await;
 
         Ok(())
     }
@@ -713,6 +714,7 @@ impl AppState {
         }
 
         self.refresh_peer_listener_port().await;
+        self.emit_config_updates(&succeeded).await;
 
         (succeeded, failed)
     }
@@ -941,9 +943,9 @@ impl AppState {
         self.set_current_forwarded_port(Some(port));
 
         let mut instances = self.instances.write().await;
-        let mut updated = 0usize;
+        let mut updated = Vec::new();
 
-        for instance in instances.values_mut() {
+        for (id, instance) in instances.iter_mut() {
             if !instance.config.vpn_port_sync || instance.config.port == port {
                 continue;
             }
@@ -969,13 +971,14 @@ impl AppState {
                     .map_err(|e| format!("Failed to update synced port: {e}"))?;
             }
 
-            updated += 1;
+            updated.push(id.clone());
         }
 
         drop(instances);
         self.refresh_peer_listener_port().await;
+        self.emit_config_updates(&updated).await;
 
-        Ok(updated)
+        Ok(updated.len())
     }
 
     pub async fn find_instance_by_info_hash(&self, info_hash: &[u8; 20]) -> Option<String> {
@@ -1140,6 +1143,27 @@ impl AppState {
         let summaries = self.instance_summaries_for(ids).await;
         if !summaries.is_empty() {
             self.emit_instance_event(InstanceEvent::Summaries { instances: summaries });
+        }
+    }
+
+    // Push changed settings to SSE subscribers; skipped when nobody is listening.
+    async fn emit_config_updates(&self, ids: &[String]) {
+        if ids.is_empty() || self.instance_sender.receiver_count() == 0 {
+            return;
+        }
+        let updates: Vec<_> = {
+            let instances = self.instances.read().await;
+            ids.iter()
+                .filter_map(|id| {
+                    instances.get(id).map(|instance| InstanceConfigUpdate {
+                        id: id.clone(),
+                        config: instance.config.clone(),
+                    })
+                })
+                .collect()
+        };
+        if !updates.is_empty() {
+            self.emit_instance_event(InstanceEvent::Updated { instances: updates });
         }
     }
 
@@ -1957,6 +1981,40 @@ mod tests {
         assert_eq!(saved.config.port, updated.port);
         assert_eq!(saved.config.stop_at_ratio, updated.stop_at_ratio);
         assert_eq!(saved.config.client_version.as_deref(), Some("5.3.1"));
+    }
+
+    #[tokio::test]
+    async fn config_changes_are_pushed_to_subscribers() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let state = AppState::new(&temp.path().to_string_lossy());
+        state
+            .create_instance("inst", torrent(), FakerConfig::default())
+            .await
+            .map_err(anyhow::Error::msg)?;
+        let mut events = state.subscribe_instance_events();
+
+        let config = FakerConfig { upload_rate: 333.0, ..FakerConfig::default() };
+        state
+            .update_instance_config_only("inst", config.clone())
+            .await
+            .map_err(anyhow::Error::msg)?;
+        state
+            .bulk_update_configs(vec![
+                ("inst".to_string(), config.clone()),
+                ("missing".to_string(), config),
+            ])
+            .await;
+
+        for _ in 0..2 {
+            let InstanceEvent::Updated { instances } = events.try_recv()? else {
+                return Err(anyhow::anyhow!("expected Updated event"));
+            };
+            assert_eq!(instances.len(), 1);
+            assert_eq!(instances[0].id, "inst");
+            assert_eq!(instances[0].config.upload_rate, 333.0);
+        }
+        assert!(events.try_recv().is_err());
+        Ok(())
     }
 
     #[tokio::test]

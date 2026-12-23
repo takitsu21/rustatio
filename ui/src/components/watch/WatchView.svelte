@@ -40,7 +40,7 @@
     X,
   } from '@lucide/svelte';
 
-  const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+  const isDesktop = getRunMode() === 'desktop';
   const uid = $props.id();
   let shiftSelection = false;
 
@@ -358,7 +358,7 @@
   }
 
   async function pickWatchDirectory() {
-    if (!isTauri) return;
+    if (!isDesktop) return;
     pickingFolder = true;
     error = '';
     try {
@@ -885,7 +885,7 @@
                   aria-describedby={watchStatus?.watch_dir ? 'watchDirHelp' : undefined}
                   disabled={saveConfigBusy}
                 />
-                {#if isTauri}
+                {#if isDesktop}
                   <button
                     type="button"
                     class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-50"

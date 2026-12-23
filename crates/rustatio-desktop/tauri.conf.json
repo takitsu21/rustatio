@@ -68,7 +68,11 @@
             "updater:allow-check",
             "updater:allow-download-and-install",
             "process:allow-restart",
-            "shell:allow-open"
+            "shell:allow-open",
+            {
+              "identifier": "http:default",
+              "allow": [{ "url": "http://*:*" }, { "url": "https://*:*" }]
+            }
           ]
         }
       ]

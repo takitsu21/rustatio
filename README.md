@@ -169,6 +169,12 @@ AppImage (universal):
 chmod +x Rustatio_*.AppImage && ./Rustatio_*.AppImage
 ```
 
+#### Manage remote servers
+
+The desktop app can control Rustatio servers as well as its own instances. Click **This computer** in the top bar, choose **Add server**, then enter the server's address (for example `http://192.168.1.10:8080`) and its `AUTH_TOKEN` if it has one. Use the same menu to switch between servers or go back to this computer. Changes made in the app or in the web UI show up in both.
+
+The app controls one server at a time. Instances on the others, and on this computer while the app is open, keep running. Tokens are saved unencrypted on your computer. Use HTTPS or a VPN to reach a server over the internet.
+
 ### Standalone Binary (Self-Hosted)
 
 Linux releases include statically linked server builds for AMD64 (`x86_64`) and ARM64 (`aarch64`). Both embed the web UI and run without a glibc version requirement. The server needs a writable data directory; `DATA_DIR` defaults to `/data`.

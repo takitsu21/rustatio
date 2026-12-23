@@ -1,12 +1,20 @@
 <script>
   import { onMount } from 'svelte';
-  import { getAuthToken, setAuthToken, verifyAuthToken, clearAuthToken } from '$lib/api.js';
+  import {
+    getAuthToken,
+    getRemoteServer,
+    setAuthToken,
+    verifyAuthToken,
+    clearAuthToken,
+  } from '$lib/api.js';
   import Button from '$lib/components/ui/button.svelte';
   import ThemeDropdown from './ThemeDropdown.svelte';
   import { initializeTheme, handleClickOutside } from '$lib/themes/themeStore.svelte.js';
   import { Lock, KeyRound, AlertCircle, Loader2, LogIn } from '@lucide/svelte';
 
-  let { onAuthenticated = () => {} } = $props();
+  let { onAuthenticated = () => {}, onOpenServers = () => {} } = $props();
+
+  const remote = getRemoteServer();
 
   let token = $state('');
   let rememberToken = $state(true);
@@ -52,12 +60,11 @@
       if (result.valid) {
         onAuthenticated();
       } else {
-        // Token is invalid - clear it
-        clearAuthToken();
+        // Keep a token that could not be checked, e.g. when the connection dropped
+        if (result.rejected) clearAuthToken();
         error = result.error || 'Invalid token';
       }
     } catch (err) {
-      clearAuthToken();
       error = err.message || 'Failed to verify token';
     } finally {
       isVerifying = false;
@@ -174,7 +181,14 @@
 
     <!-- Footer -->
     <div class="mt-5 text-center">
-      <p class="text-[0.6875rem] text-muted-foreground">Running in self-hosted server mode</p>
+      {#if remote}
+        <p class="mb-2 text-xs text-muted-foreground wrap-anywhere">
+          Connecting to {remote.name} ({remote.url})
+        </p>
+        <Button size="sm" variant="secondary" onclick={onOpenServers}>Switch server</Button>
+      {:else}
+        <p class="text-[0.6875rem] text-muted-foreground">Running in self-hosted server mode</p>
+      {/if}
     </div>
   </div>
 </div>

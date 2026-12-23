@@ -1,4 +1,4 @@
-use rustatio_core::InstanceSummary;
+use rustatio_core::{FakerConfig, InstanceSummary};
 use serde::Serialize;
 use tokio::sync::broadcast;
 use utoipa::ToSchema;
@@ -20,6 +20,12 @@ impl LogEvent {
     }
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct InstanceConfigUpdate {
+    pub id: String,
+    pub config: FakerConfig,
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum InstanceEvent {
@@ -31,6 +37,11 @@ pub enum InstanceEvent {
     },
     Deleted {
         id: String,
+    },
+    /// Settings changed, so other connected clients can refresh their copy.
+    Updated {
+        #[schema(value_type = Vec<Object>)]
+        instances: Vec<InstanceConfigUpdate>,
     },
     Summaries {
         #[schema(value_type = Vec<Object>)]
