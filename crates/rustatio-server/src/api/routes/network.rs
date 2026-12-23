@@ -15,7 +15,7 @@ use crate::api::{
     ServerState,
 };
 use crate::services::gluetun::GluetunClient;
-use rustatio_core::ProxySettings;
+use rustatio_core::proxy::ProxySettings;
 use std::time::Duration;
 
 #[derive(Serialize, ToSchema)]
@@ -70,7 +70,7 @@ pub async fn get_network_status(State(state): State<ServerState>) -> Response {
 
 fn connection_status(
     vpn_port_sync_enabled: bool,
-    listener_status: rustatio_core::PeerListenerStatus,
+    listener_status: rustatio_core::peer_listener::PeerListenerStatus,
     proxy: &ProxySettings,
 ) -> NetworkStatus {
     let proxy_enabled = proxy.is_configured();
@@ -92,7 +92,7 @@ fn connection_status(
 
 fn no_vpn_status(
     vpn_port_sync_enabled: bool,
-    listener_status: rustatio_core::PeerListenerStatus,
+    listener_status: rustatio_core::peer_listener::PeerListenerStatus,
     proxy: &ProxySettings,
 ) -> NetworkStatus {
     connection_status(vpn_port_sync_enabled, listener_status, proxy)
@@ -101,7 +101,7 @@ fn no_vpn_status(
 async fn try_gluetun_detection(
     current_forwarded_port: Option<u16>,
     vpn_port_sync_enabled: bool,
-    listener_status: rustatio_core::PeerListenerStatus,
+    listener_status: rustatio_core::peer_listener::PeerListenerStatus,
     proxy: &ProxySettings,
 ) -> Option<NetworkStatus> {
     let client = GluetunClient::from_env(Duration::from_secs(1)).ok()?;
@@ -205,7 +205,7 @@ mod tests {
     fn no_vpn_status_reports_unconfigured_without_error() {
         let status = no_vpn_status(
             true,
-            rustatio_core::PeerListenerStatus {
+            rustatio_core::peer_listener::PeerListenerStatus {
                 enabled: true,
                 desired_port: Some(51413),
                 bound_port: Some(51413),
@@ -235,7 +235,11 @@ mod tests {
             ..ProxySettings::default()
         };
 
-        let status = no_vpn_status(true, rustatio_core::PeerListenerStatus::default(), &proxy);
+        let status = no_vpn_status(
+            true,
+            rustatio_core::peer_listener::PeerListenerStatus::default(),
+            &proxy,
+        );
 
         assert!(status.proxy_enabled);
         assert_eq!(status.proxy_url.as_deref(), Some("socks5h://127.0.0.1:1080"));

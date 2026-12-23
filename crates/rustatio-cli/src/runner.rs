@@ -81,8 +81,12 @@ impl Default for RunnerConfig {
 
 impl RunnerConfig {
     /// Persist the current run as a resumable session.
-    pub fn save_progress(&self, stats: &rustatio_core::FakerStats, completion: f64) -> Result<()> {
-        let client_type: rustatio_core::ClientType = self.client.into();
+    pub fn save_progress(
+        &self,
+        stats: &rustatio_core::faker::FakerStats,
+        completion: f64,
+    ) -> Result<()> {
+        let client_type: rustatio_core::torrent::ClientType = self.client.into();
         let mut session = Session::new(SessionInit {
             info_hash: self.info_hash.clone(),
             torrent_name: self.torrent_name.clone(),
@@ -115,17 +119,17 @@ pub enum RunnerCommand {
 
 /// Create a faker from config and a loaded torrent.
 pub fn create_faker(
-    torrent: Arc<rustatio_core::TorrentInfo>,
+    torrent: Arc<rustatio_core::torrent::TorrentInfo>,
     config: &RunnerConfig,
-) -> Result<rustatio_core::RatioFaker> {
-    rustatio_core::RatioFaker::new(torrent, create_faker_config(config), None)
+) -> Result<rustatio_core::faker::RatioFaker> {
+    rustatio_core::faker::RatioFaker::new(torrent, create_faker_config(config), None)
         .map_err(|e| anyhow::anyhow!("Failed to create faker: {e}"))
 }
 
 /// Run the faker in JSON mode
 pub async fn run_json_mode(
     config: RunnerConfig,
-    torrent: rustatio_core::TorrentInfo,
+    torrent: rustatio_core::torrent::TorrentInfo,
 ) -> Result<()> {
     // Emit init event
     json::OutputEvent::init().emit();
@@ -133,9 +137,9 @@ pub async fn run_json_mode(
     json::OutputEvent::TorrentLoaded((&torrent).into()).emit();
 
     // Get client info for started event
-    let client_type: rustatio_core::ClientType = config.client.into();
+    let client_type: rustatio_core::torrent::ClientType = config.client.into();
     let client_config =
-        rustatio_core::ClientConfig::get(client_type, config.client_version.clone());
+        rustatio_core::torrent::ClientConfig::get(client_type, config.client_version.clone());
 
     // Create faker
     let mut faker = create_faker(Arc::new(torrent), &config)?;
@@ -222,7 +226,7 @@ pub async fn run_json_mode(
                 let stats = faker.get_stats();
 
                 // Check if stopped by stop condition
-                if matches!(stats.state, rustatio_core::FakerState::Stopped) {
+                if matches!(stats.state, rustatio_core::faker::FakerState::Stopped) {
                     stop_reason = determine_stop_reason(&config, &stats);
                     break;
                 }
@@ -310,8 +314,9 @@ pub async fn run_json_mode(
 }
 
 /// Load torrent file from path
-pub fn load_torrent(path: &Path) -> Result<rustatio_core::TorrentInfo> {
-    rustatio_core::TorrentInfo::from_file_summary(path).context("Failed to parse torrent file")
+pub fn load_torrent(path: &Path) -> Result<rustatio_core::torrent::TorrentInfo> {
+    rustatio_core::torrent::TorrentInfo::from_file_summary(path)
+        .context("Failed to parse torrent file")
 }
 
 fn gigabytes_to_bytes(gigabytes: f64) -> u64 {
@@ -323,8 +328,8 @@ fn hours_to_seconds(hours: f64) -> u64 {
 }
 
 /// Create `FakerConfig` from `RunnerConfig`
-pub fn create_faker_config(config: &RunnerConfig) -> rustatio_core::FakerConfig {
-    rustatio_core::FakerConfig {
+pub fn create_faker_config(config: &RunnerConfig) -> rustatio_core::faker::FakerConfig {
+    rustatio_core::faker::FakerConfig {
         upload_rate: config.upload_rate,
         download_rate: config.download_rate,
         port: config.port,
@@ -360,7 +365,7 @@ pub fn create_faker_config(config: &RunnerConfig) -> rustatio_core::FakerConfig 
 /// Determine why the faker stopped based on config and final stats.
 fn determine_stop_reason(
     config: &RunnerConfig,
-    stats: &rustatio_core::FakerStats,
+    stats: &rustatio_core::faker::FakerStats,
 ) -> crate::json::StopReason {
     if let Some(target_ratio) = stats.effective_stop_at_ratio.or(config.stop_ratio) {
         if stats.ratio >= target_ratio - 0.001 {
@@ -396,7 +401,7 @@ fn determine_stop_reason(
 #[cfg(test)]
 mod tests {
     use super::{determine_stop_reason, gigabytes_to_bytes, RunnerConfig};
-    use rustatio_core::{FakerConfig, FakerStats, RatioFaker};
+    use rustatio_core::faker::{FakerConfig, FakerStats, RatioFaker};
     use std::time::Duration;
 
     fn stats() -> FakerStats {

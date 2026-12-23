@@ -7,7 +7,7 @@ use axum::{
     routing::{delete, get, put},
     Json, Router,
 };
-use rustatio_core::{FakerConfig, PresetSettings};
+use rustatio_core::faker::{FakerConfig, PresetSettings};
 
 use crate::api::{
     common::{ApiError, ApiSuccess, EmptyData},

@@ -1,5 +1,6 @@
 use crate::state;
-use rustatio_core::{ClientType, FakerConfig, TorrentInfo};
+use rustatio_core::faker::FakerConfig;
+use rustatio_core::torrent::{ClientType, TorrentInfo};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -12,9 +13,9 @@ pub fn list_instances() -> Result<JsValue, JsValue> {
     #[derive(serde::Serialize)]
     struct Entry<'a> {
         id: String,
-        torrent: &'a rustatio_core::TorrentSummary,
+        torrent: &'a rustatio_core::torrent::TorrentSummary,
         config: &'a FakerConfig,
-        stats: rustatio_core::FakerStats,
+        stats: rustatio_core::faker::FakerStats,
     }
 
     state::INSTANCES.with(|instances| {

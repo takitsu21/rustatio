@@ -1,14 +1,14 @@
 use crate::services::lifecycle::InstanceLifecycle;
 use crate::services::state::AppState;
 use crate::util::env::{env_bool, parse_bool};
-use rustatio_watch::{
-    EngineConfig, InstanceSource, InstanceState, NewInstance, WatchEngine,
-    WatchService as EngineWatchService,
+use rustatio_watch::engine::{
+    InstanceState, NewInstance, WatchEngine, WatchService as EngineWatchService,
 };
+use rustatio_watch::types::{EngineConfig, InstanceSource};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-pub use rustatio_watch::{WatchStatus, WatchedFile, WatchedFileStatus};
+pub use rustatio_watch::types::{WatchStatus, WatchedFile, WatchedFileStatus};
 
 #[derive(Debug, Clone)]
 pub struct WatchConfig {
@@ -120,7 +120,7 @@ impl WatchEngine for ServerWatchEngine {
             .map_err(Into::into)
     }
 
-    async fn default_config(&self) -> Option<rustatio_core::FakerConfig> {
+    async fn default_config(&self) -> Option<rustatio_core::faker::FakerConfig> {
         let config = self.state.get_default_config().await;
         self.state.settings.workflows.read().await.defaults(config)
     }

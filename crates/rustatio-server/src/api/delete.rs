@@ -1,8 +1,9 @@
 //! Shared instance deletion helpers that also clean up watch folder hashes.
 
 use crate::api::ServerState;
+use crate::services::error::ServiceError;
 use crate::services::persistence::InstanceSource;
-use crate::services::{DeletedInstance, ServiceError};
+use crate::services::state::DeletedInstance;
 
 impl ServerState {
     /// Delete one instance and remove its watch-folder hash when force-deleting a watched torrent.

@@ -137,7 +137,8 @@ impl Session {
         // Migrate old sessions: try to get torrent_size from the torrent file
         if session.torrent_size == 0 {
             if let Ok(data) = fs::read(&session.torrent_path) {
-                if let Ok(torrent) = rustatio_core::TorrentInfo::from_bytes_summary(&data) {
+                if let Ok(torrent) = rustatio_core::torrent::TorrentInfo::from_bytes_summary(&data)
+                {
                     session.torrent_size = torrent.total_size;
                 }
             }

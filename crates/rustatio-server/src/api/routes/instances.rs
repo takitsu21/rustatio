@@ -7,7 +7,7 @@ use axum::{
     routing::{delete, get, patch},
     Json, Router,
 };
-use rustatio_core::FakerConfig;
+use rustatio_core::faker::FakerConfig;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
@@ -16,7 +16,8 @@ use crate::api::{
     routes::torrents::LoadTorrentResponse,
     ServerState,
 };
-use crate::services::{InstanceInfo, ServiceError};
+use crate::services::error::ServiceError;
+use crate::services::instance::InstanceInfo;
 
 #[derive(serde::Serialize, ToSchema)]
 pub struct CreateInstanceResponse {

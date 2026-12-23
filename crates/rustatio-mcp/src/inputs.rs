@@ -1,6 +1,7 @@
 //! Shared MCP request types and id/tag normalization.
 
-use rustatio_core::{InstancePatch, PresetSettings};
+use rustatio_core::faker::PresetSettings;
+use rustatio_core::mcp::InstancePatch;
 use schemars::JsonSchema;
 use serde::Deserialize;
 

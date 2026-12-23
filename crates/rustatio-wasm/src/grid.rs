@@ -1,8 +1,7 @@
 use crate::state;
-use rustatio_core::{
-    primary_tracker_host, FakerConfig, GridImportSettings, InstanceSummary, PresetSettings,
-    TorrentInfo,
-};
+use rustatio_core::faker::{FakerConfig, PresetSettings};
+use rustatio_core::grid::{primary_tracker_host, GridImportSettings, InstanceSummary};
+use rustatio_core::torrent::TorrentInfo;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::future::Future;
@@ -284,7 +283,7 @@ pub fn list_summaries() -> Result<JsValue, JsValue> {
                     name: instance.torrent.name.clone(),
                     info_hash: state::info_hash_hex(&instance.torrent_info_hash),
                     primary_tracker_host: primary_tracker_host(&instance.torrent.announce),
-                    state: rustatio_core::faker_state_label(stats.state, stats.is_idling)
+                    state: rustatio_core::faker::faker_state_label(stats.state, stats.is_idling)
                         .to_string(),
                     is_tracker_invalid: stats.tracker_error.is_some(),
                     tracker_error: stats.tracker_error.clone(),
@@ -301,7 +300,7 @@ pub fn list_summaries() -> Result<JsValue, JsValue> {
                     leechers: stats.leechers,
                     left: stats.left,
                     torrent_completion: stats.torrent_completion,
-                    source: rustatio_core::source_label(false).to_string(),
+                    source: rustatio_core::faker::source_label(false).to_string(),
                     created_at: instance.created_at,
                     is_idling: stats.is_idling,
                     idling_reason: stats.idling_reason.clone(),

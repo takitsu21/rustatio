@@ -1,6 +1,7 @@
+use rustatio_core::faker::{FakerConfig, FakerStats, RatioFaker, RatioFakerHandle};
+use rustatio_core::torrent::TorrentInfo;
 use rustatio_core::validation;
-use rustatio_core::{FakerConfig, FakerStats, RatioFaker, RatioFakerHandle, TorrentInfo};
-use rustatio_watch::InstanceSource;
+use rustatio_watch::types::InstanceSource;
 use std::sync::Arc;
 use tauri::{AppHandle, State};
 

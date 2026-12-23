@@ -7,7 +7,7 @@ use axum::{
     routing::post,
     Router,
 };
-use rustatio_core::TorrentSummary;
+use rustatio_core::torrent::TorrentSummary;
 use serde::Serialize;
 use utoipa::ToSchema;
 

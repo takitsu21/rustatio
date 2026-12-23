@@ -1,8 +1,9 @@
 use super::McpServer;
 use crate::api::ServerState;
 use crate::mcp::{McpClients, McpConfig};
-use crate::services::{new_watch_service, AppState, WatchConfig};
-use rustatio_mcp::{tool, tool_description, tool_schema, TOOLS};
+use crate::services::state::AppState;
+use crate::services::watch::{new_watch_service, WatchConfig};
+use rustatio_mcp::catalog::{tool, tool_description, tool_schema, TOOLS};
 use serde_json::Value;
 use std::error::Error;
 use std::sync::Arc;

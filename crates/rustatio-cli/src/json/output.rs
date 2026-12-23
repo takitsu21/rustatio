@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
-use rustatio_core::{ClientType, FakerState, FakerStats, TorrentInfo};
+use rustatio_core::faker::{FakerState, FakerStats};
+use rustatio_core::torrent::{ClientType, TorrentInfo};
 use serde::Serialize;
 
 /// All JSON output events
@@ -341,8 +342,8 @@ pub struct ClientInfoOutput {
     pub default_port: u16,
 }
 
-impl From<rustatio_core::ClientInfo> for ClientInfoOutput {
-    fn from(info: rustatio_core::ClientInfo) -> Self {
+impl From<rustatio_core::torrent::ClientInfo> for ClientInfoOutput {
+    fn from(info: rustatio_core::torrent::ClientInfo) -> Self {
         Self {
             id: info.id,
             name: info.name,

@@ -7,7 +7,8 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use rustatio_core::{FakerConfig, TorrentInfo};
+use rustatio_core::faker::FakerConfig;
+use rustatio_core::torrent::TorrentInfo;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
@@ -15,7 +16,7 @@ use crate::api::{
     common::{ApiError, ApiSuccess, EmptyData},
     ServerState,
 };
-use crate::services::InstanceLifecycle;
+use crate::services::lifecycle::InstanceLifecycle;
 
 #[derive(Deserialize, ToSchema)]
 pub struct StartFakerRequest {

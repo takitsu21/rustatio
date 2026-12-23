@@ -3,8 +3,10 @@
 use super::error::ServiceError;
 use super::persistence::{CustomPreset, DefaultPreset, PersistedState, WatchSettings};
 use super::state::AppState;
+use rustatio_core::faker::{FakerConfig, RatioFakerHandle};
+use rustatio_core::proxy;
+use rustatio_core::proxy::ProxySettings;
 use rustatio_core::workflow::Library;
-use rustatio_core::{proxy, FakerConfig, ProxySettings, RatioFakerHandle};
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
