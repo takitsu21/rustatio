@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "revision": 5,
-  "generated_at": "2026-12-21T11:52:47.620Z",
+  "revision": 6,
+  "generated_at": "2026-12-25T16:36:13.190Z",
   "clients": [
     {
       "id": "utorrent",
@@ -21,8 +21,9 @@
     {
       "id": "qbittorrent",
       "name": "qBittorrent",
-      "default_version": "5.3.1",
+      "default_version": "5.3.2",
       "versions": [
+        "5.3.2",
         "5.3.1",
         "5.3.0",
         "5.2.4",
@@ -92,8 +93,9 @@
     {
       "id": "rtorrent",
       "name": "rTorrent",
-      "default_version": "0.16.31",
+      "default_version": "0.16.32",
       "versions": [
+        "0.16.32",
         "0.16.31",
         "0.16.30",
         "0.16.29",
