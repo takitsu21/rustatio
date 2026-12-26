@@ -604,10 +604,14 @@ jobs:
           VERSION: ${{ needs.prepare-release.outputs.version }}
           TARGET: ${{ steps.target.outputs.target }}
           ARCH: ${{ matrix.arch == 'amd64' && 'x64' || matrix.arch }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
         run: |
           archive="Rustatio_${VERSION}_${ARCH}-portable.zip"
           bash scripts/package-windows.sh "target/$TARGET/release/rustatio-desktop.exe" "$ARCH" "$archive"
-          gh release upload "$TAG" "$archive" --clobber
+          # tauri-action installed the Tauri CLI globally.
+          tauri signer sign --app-version "$VERSION" "$archive"
+          gh release upload "$TAG" "$archive" "$archive.sig" --clobber
 
       - name: Verify RPM signature before publishing
         if: runner.os == 'Linux'
@@ -748,6 +752,28 @@ jobs:
           jq -r .body "$RUNNER_TEMP/release-notes.json" > "$RUNNER_TEMP/release-notes.md"
           printf '\n**RPM users:** If your system requires trusted signatures, [import the signing key once](https://github.com/%s/blob/%s/README.md#rpm-signing-key) before updating.\n' \
             "$GITHUB_REPOSITORY" "$TAG" >> "$RUNNER_TEMP/release-notes.md"
+
+      # The build jobs merge their own entries into latest.json, so add these once they are done.
+      - name: Add portable builds to the updater manifest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare-release.outputs.tag }}
+          VERSION: ${{ needs.prepare-release.outputs.version }}
+        run: |
+          dir="$RUNNER_TEMP/updater"
+          gh release download "$TAG" --dir "$dir" \
+            --pattern latest.json --pattern '*-portable.zip.sig'
+          for target in x86_64:x64 aarch64:arm64; do
+            name="Rustatio_${VERSION}_${target#*:}-portable.zip"
+            jq --arg key "windows-${target%:*}-portable" \
+              --arg url "https://github.com/$GH_REPO/releases/download/$TAG/$name" \
+              --rawfile signature "$dir/$name.sig" \
+              '.platforms[$key] = { signature: ($signature | rtrimstr("\n")), url: $url }' \
+              "$dir/latest.json" > "$dir/merged.json"
+            mv "$dir/merged.json" "$dir/latest.json"
+          done
+          gh release upload "$TAG" "$dir/latest.json" --clobber
 
       - name: Generate checksums
         env:

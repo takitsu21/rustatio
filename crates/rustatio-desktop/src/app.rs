@@ -35,6 +35,9 @@ pub fn run() {
         show_startup_error(&error);
         return;
     }
+    if let Some(exe) = portable::exe() {
+        std::thread::spawn(move || portable::remove_old_exe(exe));
+    }
 
     log::info!("Starting Rustatio v{} (Multi-Instance)", env!("CARGO_PKG_VERSION"));
 
@@ -44,15 +47,15 @@ pub fn run() {
     let state = initial_state(config, saved);
 
     let mut context = tauri::generate_context!();
-    let mut builder = tauri::Builder::default();
+    let mut updater = tauri_plugin_updater::Builder::new();
     if portable::data_dir().is_some() {
         // Absolute WebView2 profile paths require the window builder.
         context.config_mut().app.windows[0].create = false;
-    } else {
-        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+        updater = updater.target(portable::update_target());
     }
 
-    let app = builder
+    let app = tauri::Builder::default()
+        .plugin(updater.build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_shell::init())
@@ -160,6 +163,7 @@ fn command_handler() -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
         commands::write_file,
         commands::set_log_level,
         commands::detect_linux_package_type,
+        commands::install_portable_update,
         commands::grid_import_folder,
         commands::grid_import_files,
         commands::grid_start,

@@ -20,24 +20,26 @@ export async function desktopUpdate(previous, check) {
   return next;
 }
 
-export async function installUpdate(update, relaunch, report) {
+export async function installUpdate(
+  update,
+  relaunch,
+  report,
+  install = onEvent => update.downloadAndInstall(onEvent, { timeout: 300000 })
+) {
   let total;
   let received = 0;
   report('Downloading');
-  await update.downloadAndInstall(
-    ({ event, data }) => {
-      if (event === 'Started') {
-        total = data.contentLength;
-      } else if (event === 'Progress') {
-        received += data.chunkLength;
-        const percent = total ? Math.min(100, Math.floor((received * 100) / total)) : undefined;
-        report('Downloading', { received, total, percent });
-      } else if (event === 'Finished') {
-        report('Installing');
-      }
-    },
-    { timeout: 300000 }
-  );
+  await install(({ event, data }) => {
+    if (event === 'Started') {
+      total = data.contentLength;
+    } else if (event === 'Progress') {
+      received += data.chunkLength;
+      const percent = total ? Math.min(100, Math.floor((received * 100) / total)) : undefined;
+      report('Downloading', { received, total, percent });
+    } else if (event === 'Finished') {
+      report('Installing');
+    }
+  });
   report('Restarting');
   await relaunch();
 }
