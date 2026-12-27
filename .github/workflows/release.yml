@@ -32,7 +32,7 @@ jobs:
           persist-credentials: false
 
       - name: Install mise
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5
+        uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           cache: true
@@ -113,7 +113,7 @@ jobs:
         run: bash ./scripts/set-version.sh "$VERSION"
 
       - name: Install mise
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5
+        uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           cache: true
@@ -179,7 +179,7 @@ jobs:
         uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
 
       - name: Install mise
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5
+        uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           cache: true
@@ -250,7 +250,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends musl-tools file clang curl
 
       - name: Install mise
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5
+        uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           cache: true
@@ -545,7 +545,7 @@ jobs:
         uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
 
       - name: Install mise
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5
+        uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           cache: true
