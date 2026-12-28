@@ -105,7 +105,9 @@
   let clients = $derived(clientInfos.map(c => ({ id: c.id, name: c.name })));
 
   // Logs
-  let logs = $state([]);
+  // Every instance writes here, so keep enough lines for the history of a single torrent.
+  const MAX_LOGS = 5000;
+  let logs = $state.raw([]);
   let showLogs = $state(false);
 
   // RAF batching for log events — accumulate in plain array, flush once per frame
@@ -680,7 +682,7 @@
 
           const newLogs = logs.concat(logBuffer);
           logBuffer = [];
-          logs = newLogs.length > 500 ? newLogs.slice(-500) : newLogs;
+          logs = newLogs.length > MAX_LOGS ? newLogs.slice(-MAX_LOGS) : newLogs;
         });
       }
     });
@@ -2038,6 +2040,7 @@
 
             <!-- Logs Section -->
             <Logs
+              instance={$activeInstance}
               bind:logs
               bind:showLogs
               onUpdate={async updates => {

@@ -184,7 +184,7 @@
     <SettingRow
       id="logLevel"
       label="Log level"
-      description={`How much detail the backend writes to the logs. ${helpFor(LOG_LEVEL_OPTIONS, logLevel)}`}
+      description={`How much detail the activity log keeps. ${helpFor(LOG_LEVEL_OPTIONS, logLevel)}`}
     >
       {#snippet children(helpId)}
         <Select

@@ -511,6 +511,11 @@ export function emitLog(level, message, instance = message.match(/^\[Instance ([
   }
 }
 
+// Id of the instance an endpoint is about, so its errors only show up under that instance
+function instanceOf(endpoint) {
+  return endpoint.match(/^\/(?:faker|instances)\/(?!summary$)([^/?]+)/)?.[1];
+}
+
 // Server API helper with logging and authentication
 async function serverFetch(endpoint, options = {}, logMessage = null) {
   const url = `${serverBaseUrl}/api${endpoint}`;
@@ -560,7 +565,7 @@ async function serverFetch(endpoint, options = {}, logMessage = null) {
 
     return data.data;
   } catch (error) {
-    emitLog('error', `Request failed: ${error.message}`);
+    emitLog('error', `Request failed: ${error.message}`, instanceOf(endpoint));
     throw error;
   }
 }
