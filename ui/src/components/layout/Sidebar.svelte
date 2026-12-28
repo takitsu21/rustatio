@@ -475,14 +475,18 @@
       style:padding-bottom="{bottomSpacer}px"
     >
       {#each visibleInstances as instance, index (instance.id)}
-        {@const state = gridStates.get(String(instance.id)) ?? getInstanceState(instance)}
-        {@const meta = getStateMeta(state)}
-        {@const label = getInstanceLabel(instance)}
-        {@const ratio = instance.stats?.ratio > 0 ? `${instance.stats.ratio.toFixed(2)}x` : null}
+        {const state = $derived(gridStates.get(String(instance.id)) ?? getInstanceState(instance))}
+        {const meta = $derived(getStateMeta(state))}
+        {const label = $derived(getInstanceLabel(instance))}
+        {const ratio = $derived(
+          instance.stats?.ratio > 0 ? `${instance.stats.ratio.toFixed(2)}x` : null
+        )}
         <!-- Only the detail view shows this instance, so other views leave the nav entry selected -->
-        {@const isActive = $viewMode === 'standard' && sameId($activeInstanceId, instance.id)}
-        {@const issueMessage = getIssueMessage(instance)}
-        {@const isWatched = instance.source === 'watch_folder'}
+        {const isActive = $derived(
+          $viewMode === 'standard' && sameId($activeInstanceId, instance.id)
+        )}
+        {const issueMessage = $derived(getIssueMessage(instance))}
+        {const isWatched = $derived(instance.source === 'watch_folder')}
 
         <li
           class={cn(

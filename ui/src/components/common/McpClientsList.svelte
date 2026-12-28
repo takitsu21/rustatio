@@ -12,7 +12,7 @@
 {#if clients.length}
   <div class="mt-2 space-y-2">
     {#each clients as client (client.key)}
-      {@const active = isClientActive(client.lastSeen, now)}
+      {const active = $derived(isClientActive(client.lastSeen, now))}
       <div class="flex items-start gap-2 text-xs">
         <span
           class="mt-1 h-1.5 w-1.5 shrink-0 rounded-full {active

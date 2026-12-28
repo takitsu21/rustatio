@@ -142,9 +142,9 @@
               <div class="px-2.5 py-1.5 text-xs text-muted-foreground">No states.</div>
             {:else}
               {#each $stateFilterEntries as entry (entry.value)}
-                {@const option = getStateMeta(entry.value)}
-                {@const Icon = iconMap[option.icon]}
-                {@const isActive = $gridFilters.stateFilter === entry.value}
+                {const option = $derived(getStateMeta(entry.value))}
+                {const Icon = $derived(iconMap[option.icon])}
+                {const isActive = $derived($gridFilters.stateFilter === entry.value)}
                 <button
                   class={cn(
                     'flex h-7 w-full items-center gap-2 rounded-md px-2 text-xs transition-colors cursor-pointer',
@@ -215,7 +215,7 @@
                 <div class="px-1 py-1.5 text-xs text-muted-foreground">No tags found.</div>
               {:else}
                 {#each $tagFilterEntries as entry (entry.value)}
-                  {@const isActive = selectedTags.has(entry.value)}
+                  {const isActive = $derived(selectedTags.has(entry.value))}
                   <label
                     class={cn(
                       'flex h-7 items-center gap-2 rounded-md px-1.5 text-xs transition-colors cursor-pointer',
@@ -285,7 +285,7 @@
                 <div class="px-1 py-1.5 text-xs text-muted-foreground">No trackers found.</div>
               {:else}
                 {#each $trackerFilterEntries as entry (entry.value)}
-                  {@const isActive = selectedTrackers.has(entry.value)}
+                  {const isActive = $derived(selectedTrackers.has(entry.value))}
                   <label
                     class={cn(
                       'flex h-7 items-center gap-2 rounded-md px-1.5 text-xs transition-colors cursor-pointer',

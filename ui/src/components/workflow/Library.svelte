@@ -211,7 +211,7 @@
       </p>
     {/if}
     {#each groups as group (group.id)}
-      {@const custom = group.id === 'custom'}
+      {const custom = $derived(group.id === 'custom')}
       {#if group.items.length || (!query.trim() && filter !== 'default')}
         <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
           <h4 class="font-semibold">
@@ -224,12 +224,14 @@
           {/if}
         </div>
         {#each group.items as flow (flow.name)}
-          {@const chosen = flow.name === $library.default?.name}
-          {@const first = flow.blocks[flow.blocks[0].next]}
-          {@const Icon = icons[first?.metric ?? first?.kind] ?? Workflow}
+          {const chosen = $derived(flow.name === $library.default?.name)}
+          {const first = $derived(flow.blocks[flow.blocks[0].next])}
+          {const Icon = $derived(icons[first?.metric ?? first?.kind] ?? Workflow)}
           <article
-            class="rounded-md border border-border bg-background px-3 py-2.5 space-y-2.5"
-            class:chosen
+            class={[
+              'rounded-md border border-border bg-background px-3 py-2.5 space-y-2.5',
+              { chosen },
+            ]}
             aria-label={flow.name}
           >
             <div class="flex items-center gap-2">
@@ -288,7 +290,7 @@
               />
             </div>
             {#if confirm === `delete:${flow.name}` || confirm === `apply:${flow.name}`}
-              {@const deleting = confirm.startsWith('delete:')}
+              {const deleting = $derived(confirm.startsWith('delete:'))}
               <p role="alert">
                 {deleting
                   ? `Delete this workflow${chosen ? ' and clear the default' : ''}? Existing copies will stay active.`

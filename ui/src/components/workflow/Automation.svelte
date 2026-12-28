@@ -82,9 +82,9 @@
   </div>
   {#if error}<p class="px-2 pb-2 text-destructive" role="alert">{error}</p>{/if}
   {#if flow}
-    {@const goal = instance.stopAtRatioEnabled
-      ? (instance.effectiveStopAtRatio ?? instance.stopAtRatio)
-      : null}
+    {const goal = $derived(
+      instance.stopAtRatioEnabled ? (instance.effectiveStopAtRatio ?? instance.stopAtRatio) : null
+    )}
     <div
       class="relative h-[clamp(16rem,45svh,32rem)] border-t border-border bg-background"
       inert={busy}

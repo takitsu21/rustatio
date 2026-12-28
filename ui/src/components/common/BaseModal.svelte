@@ -38,7 +38,7 @@
 
 {#if open}
   <div
-    use:trapFocus
+    {@attach trapFocus}
     class={cn(
       'fixed inset-0 bg-black/50 outline-none flex items-center justify-center p-4',
       zIndexClass,

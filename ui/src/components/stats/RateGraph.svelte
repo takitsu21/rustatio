@@ -582,9 +582,9 @@
       <!-- Peer Distribution -->
       <div class="lg:col-span-1 xl:hidden">
         {#if stats}
-          {@const total = stats.seeders + stats.leechers}
-          {@const seederPercent = total > 0 ? (stats.seeders / total) * 100 : 50}
-          {@const leecherPercent = total > 0 ? (stats.leechers / total) * 100 : 50}
+          {const total = $derived(stats.seeders + stats.leechers)}
+          {const seederPercent = $derived(total > 0 ? (stats.seeders / total) * 100 : 50)}
+          {const leecherPercent = $derived(total > 0 ? (stats.leechers / total) * 100 : 50)}
 
           <div class="flex h-[13.75rem] flex-col border border-border bg-background p-2">
             <div class="mb-2 flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">

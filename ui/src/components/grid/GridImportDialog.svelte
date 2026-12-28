@@ -910,7 +910,7 @@
         </div>
         <div role="status" class="text-xs text-stat-ratio">
           {#if automation.workflow}
-            {@const risk = impact(automation.workflow)}
+            {const risk = $derived(impact(automation.workflow))}
             {#if risk.instance}<p>This workflow deletes instances.</p>{/if}
             {#if risk.file}<p>This workflow deletes watch-folder .torrent files.</p>{/if}
           {/if}

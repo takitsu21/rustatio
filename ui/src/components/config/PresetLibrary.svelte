@@ -205,7 +205,7 @@
   {/if}
 
   {#each groups as group (group.id)}
-    {@const customGroup = group.id === 'custom'}
+    {const customGroup = $derived(group.id === 'custom')}
     {#if group.items.length || (!query.trim() && filter !== 'default')}
       <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
         <h4 class="font-semibold">
