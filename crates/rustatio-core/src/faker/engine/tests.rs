@@ -44,7 +44,7 @@ async fn cancelled_stop_announce_leaves_a_stopped_snapshot(
         FakerConfig { post_stop_action: PostStopAction::StopSeeding, ..FakerConfig::default() };
     let mut faker = RatioFaker::new(torrent, config, None)?;
     faker.stats.state = FakerState::Running;
-    let handle = RatioFakerHandle::new(faker);
+    let handle = RatioFakerHandle::new(1, faker);
     tokio::select! {
         result = handle.apply_post_stop_action(0) => return Err(format!("unexpected completion: {result:?}").into()),
         connection = tokio::time::timeout(Duration::from_secs(3), listener.accept()) => { connection??; }
@@ -313,7 +313,7 @@ async fn replacing_workflow_invalidates_planned_deletion(
     faker.update_config(FakerConfig::default(), None)?;
     assert!(!faker.stats.delete_torrent_file);
     assert_ne!(faker.stats.post_stop_action, PostStopAction::DeleteInstance);
-    let handle = RatioFakerHandle::new(faker);
+    let handle = RatioFakerHandle::new(1, faker);
     handle.apply_post_stop_action(revision).await;
     assert!(!handle.stats_snapshot().stop_condition_met);
     Ok(())

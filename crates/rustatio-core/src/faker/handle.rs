@@ -2,8 +2,10 @@ use super::config::FakerConfig;
 use super::engine::RatioFaker;
 use super::stats::{FakerState, FakerStats};
 use super::Result;
+use crate::logger::{in_instance_context, InstanceContext};
 use crate::protocol::tracker::ScrapeResponse;
 use instant::Instant;
+use std::fmt::Display;
 use std::sync::Arc;
 use tokio::sync::{watch, Mutex};
 
@@ -15,16 +17,19 @@ use crate::{
 
 #[derive(Clone)]
 pub struct RatioFakerHandle {
+    /// Put on every log line of this instance.
+    context: Arc<InstanceContext>,
     inner: Arc<Mutex<RatioFaker>>,
     stats_tx: watch::Sender<FakerStats>,
     stats_rx: watch::Receiver<FakerStats>,
 }
 
 impl RatioFakerHandle {
-    pub fn new(faker: RatioFaker) -> Self {
+    pub fn new(id: impl Display, faker: RatioFaker) -> Self {
+        let context = Arc::new(InstanceContext::new(id, faker.torrent_name()));
         let stats = faker.stats_snapshot();
         let (stats_tx, stats_rx) = watch::channel(stats);
-        Self { inner: Arc::new(Mutex::new(faker)), stats_tx, stats_rx }
+        Self { context, inner: Arc::new(Mutex::new(faker)), stats_tx, stats_rx }
     }
 
     pub fn stats_snapshot(&self) -> FakerStats {
@@ -44,84 +49,102 @@ impl RatioFakerHandle {
     }
 
     pub async fn start(&self) -> Result<()> {
-        let plan = {
-            let mut guard = self.inner.lock().await;
-            guard.begin_start()
-        };
+        in_instance_context(&self.context, async {
+            let plan = {
+                let mut guard = self.inner.lock().await;
+                guard.begin_start()
+            };
 
-        if let Some(plan) = plan {
-            let result = plan.execute().await;
-            let mut guard = self.inner.lock().await;
-            guard.apply_start_result(result);
-            let _ = self.stats_tx.send(guard.stats_snapshot());
-        }
-        Ok(())
+            if let Some(plan) = plan {
+                let result = plan.execute().await;
+                let mut guard = self.inner.lock().await;
+                guard.apply_start_result(result);
+                let _ = self.stats_tx.send(guard.stats_snapshot());
+            }
+            Ok(())
+        })
+        .await
     }
 
     pub async fn recover_tracker(&self) -> Result<FakerStats> {
-        let plan = {
-            let mut guard = self.inner.lock().await;
-            guard.begin_recovery()?
-        };
+        in_instance_context(&self.context, async {
+            let plan = {
+                let mut guard = self.inner.lock().await;
+                guard.begin_recovery()?
+            };
 
-        let result = plan.execute().await;
-        let mut guard = self.inner.lock().await;
-        guard.apply_start_result(result);
-        let stats = guard.stats_snapshot();
-        let _ = self.stats_tx.send(stats.clone());
-        Ok(stats)
+            let result = plan.execute().await;
+            let mut guard = self.inner.lock().await;
+            guard.apply_start_result(result);
+            let stats = guard.stats_snapshot();
+            let _ = self.stats_tx.send(stats.clone());
+            Ok(stats)
+        })
+        .await
     }
 
     pub async fn stop(&self) -> Result<()> {
-        let plan = {
-            let mut guard = self.inner.lock().await;
-            let plan = guard.begin_stop();
-            self.stats_tx.send_replace(guard.stats_snapshot());
-            plan
-        };
+        in_instance_context(&self.context, async {
+            let plan = {
+                let mut guard = self.inner.lock().await;
+                let plan = guard.begin_stop();
+                self.stats_tx.send_replace(guard.stats_snapshot());
+                plan
+            };
 
-        if let Some(plan) = plan {
-            let result = plan.execute().await;
-            let mut guard = self.inner.lock().await;
-            guard.apply_stop_result(result);
-            let _ = self.stats_tx.send(guard.stats_snapshot());
-        }
-        Ok(())
+            if let Some(plan) = plan {
+                let result = plan.execute().await;
+                let mut guard = self.inner.lock().await;
+                guard.apply_stop_result(result);
+                let _ = self.stats_tx.send(guard.stats_snapshot());
+            }
+            Ok(())
+        })
+        .await
     }
 
     pub async fn pause(&self) -> Result<()> {
-        let mut guard = self.inner.lock().await;
-        let result = guard.pause();
-        let _ = self.stats_tx.send(guard.stats_snapshot());
-        result
+        in_instance_context(&self.context, async {
+            let mut guard = self.inner.lock().await;
+            let result = guard.pause();
+            let _ = self.stats_tx.send(guard.stats_snapshot());
+            result
+        })
+        .await
     }
 
     pub async fn resume(&self) -> Result<()> {
-        let mut guard = self.inner.lock().await;
-        let result = guard.resume();
-        let _ = self.stats_tx.send(guard.stats_snapshot());
-        result
+        in_instance_context(&self.context, async {
+            let mut guard = self.inner.lock().await;
+            let result = guard.resume();
+            let _ = self.stats_tx.send(guard.stats_snapshot());
+            result
+        })
+        .await
     }
 
     pub async fn restore_running(&self) -> Result<()> {
-        let plan = {
+        in_instance_context(&self.context, async {
+            let plan = {
+                let mut guard = self.inner.lock().await;
+                // A user may have stopped or paused this instance while it was
+                // waiting for a background restore slot.
+                if !matches!(guard.state(), FakerState::Running | FakerState::Starting) {
+                    return Ok(());
+                }
+                guard.begin_restore_running()
+            };
+
+            let result = plan.execute().await;
             let mut guard = self.inner.lock().await;
-            // A user may have stopped or paused this instance while it was
-            // waiting for a background restore slot.
-            if !matches!(guard.state(), FakerState::Running | FakerState::Starting) {
+            if !matches!(guard.state(), FakerState::Running) {
                 return Ok(());
             }
-            guard.begin_restore_running()
-        };
-
-        let result = plan.execute().await;
-        let mut guard = self.inner.lock().await;
-        if !matches!(guard.state(), FakerState::Running) {
-            return Ok(());
-        }
-        guard.apply_start_result(result);
-        let _ = self.stats_tx.send(guard.stats_snapshot());
-        Ok(())
+            guard.apply_start_result(result);
+            let _ = self.stats_tx.send(guard.stats_snapshot());
+            Ok(())
+        })
+        .await
     }
 
     pub async fn restore_snapshot(&self, stats: FakerStats) {
@@ -131,19 +154,22 @@ impl RatioFakerHandle {
     }
 
     async fn tick(&self, include_periodic_announce: bool) -> Result<()> {
-        let now = Instant::now();
-        let plan = self.inner.lock().await.plan_tick(now, include_periodic_announce);
-        let stop = plan.stop;
-        let results = plan.execute().await;
-        self.inner.lock().await.apply_tick_results(results, now);
+        in_instance_context(&self.context, async {
+            let now = Instant::now();
+            let plan = self.inner.lock().await.plan_tick(now, include_periodic_announce);
+            let stop = plan.stop;
+            let results = plan.execute().await;
+            self.inner.lock().await.apply_tick_results(results, now);
 
-        if let Some(revision) = stop {
-            self.apply_post_stop_action(revision).await;
-        }
+            if let Some(revision) = stop {
+                self.apply_post_stop_action(revision).await;
+            }
 
-        let guard = self.inner.lock().await;
-        self.stats_tx.send_replace(guard.stats_snapshot());
-        Ok(())
+            let guard = self.inner.lock().await;
+            self.stats_tx.send_replace(guard.stats_snapshot());
+            Ok(())
+        })
+        .await
     }
 
     /// Publishes the stop before announcing it, so a slow tracker cannot delay it.
@@ -170,16 +196,19 @@ impl RatioFakerHandle {
     }
 
     pub async fn scrape(&self) -> Result<ScrapeResponse> {
-        let plan = {
-            let guard = self.inner.lock().await;
-            guard.build_scrape_plan()
-        };
-        let result = plan.execute().await;
-        let now = Instant::now();
-        let mut guard = self.inner.lock().await;
-        guard.apply_scrape_result(&result, now);
-        let _ = self.stats_tx.send(guard.stats_snapshot());
-        result
+        in_instance_context(&self.context, async {
+            let plan = {
+                let guard = self.inner.lock().await;
+                guard.build_scrape_plan()
+            };
+            let result = plan.execute().await;
+            let now = Instant::now();
+            let mut guard = self.inner.lock().await;
+            guard.apply_scrape_result(&result, now);
+            let _ = self.stats_tx.send(guard.stats_snapshot());
+            result
+        })
+        .await
     }
 
     pub async fn update_config(
@@ -187,10 +216,13 @@ impl RatioFakerHandle {
         config: FakerConfig,
         http_client: Option<reqwest::Client>,
     ) -> Result<()> {
-        let mut guard = self.inner.lock().await;
-        let result = guard.update_config(config, http_client);
-        let _ = self.stats_tx.send(guard.stats_snapshot());
-        result
+        in_instance_context(&self.context, async {
+            let mut guard = self.inner.lock().await;
+            let result = guard.update_config(config, http_client);
+            let _ = self.stats_tx.send(guard.stats_snapshot());
+            result
+        })
+        .await
     }
 
     /// Replace the HTTP client used for tracker traffic.

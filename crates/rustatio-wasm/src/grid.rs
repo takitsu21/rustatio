@@ -89,7 +89,7 @@ pub async fn grid_import(
         let mut seed = state::InstanceSeed::fresh();
         seed.tags = settings.tags.clone();
 
-        match state::build_instance(torrent, config, seed) {
+        match state::build_instance(id, torrent, config, seed) {
             Ok(instance) => {
                 let faker = instance.faker.clone();
                 state::put_instance(id, instance);

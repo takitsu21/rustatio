@@ -8,7 +8,7 @@ use crate::protocol::tracker::{
     AnnounceRequest, AnnounceResponse, ScrapeResponse, TrackerClient, TrackerError, TrackerEvent,
 };
 use crate::torrent::{ClientConfig, TorrentInfo};
-use crate::{log_debug, log_info, log_trace, log_warn};
+use crate::{log_debug, log_error, log_info, log_trace, log_warn};
 use instant::Instant;
 use rand::RngExt;
 use std::sync::Arc;
@@ -498,9 +498,9 @@ impl RatioFaker {
             Err(e) => {
                 self.note_announce_failure(&e);
                 if matches!(self.stats.state, FakerState::Stopped) {
-                    log_warn!("Initial announce failed, stopping faker: {}", e);
+                    log_error!("Initial announce failed, stopping faker: {}", e);
                 } else {
-                    log_warn!("Initial announce failed, will retry on next cycle: {}", e);
+                    log_error!("Initial announce failed, will retry on next cycle: {}", e);
                 }
             }
         }
@@ -954,7 +954,7 @@ impl RatioFaker {
             }
             Err(e) => {
                 self.note_announce_failure(&e);
-                log_warn!("Periodic announce failed, will retry next cycle: {}", e);
+                log_error!("Periodic announce failed, will retry next cycle: {}", e);
             }
         }
     }
@@ -1008,6 +1008,10 @@ impl RatioFaker {
     /// Non-async stats snapshot (for synchronous exit-save contexts)
     pub fn stats_snapshot(&self) -> FakerStats {
         self.stats.clone()
+    }
+
+    pub fn torrent_name(&self) -> &str {
+        &self.torrent.name
     }
 
     pub fn peer_id(&self) -> &str {

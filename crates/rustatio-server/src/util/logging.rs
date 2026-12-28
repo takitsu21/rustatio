@@ -79,6 +79,8 @@ impl<S: Subscriber> Layer<S> for BroadcastLayer {
 
         // Send to broadcast channel (ignore errors - no subscribers is fine)
         rustatio_core::logger::record_log(level, &visitor.message);
-        let _ = self.sender.send(LogEvent::new(level, visitor.message));
+        // Events are dispatched on the thread that logs them, where the instance is still set
+        let instance = rustatio_core::logger::current_instance_id();
+        let _ = self.sender.send(LogEvent::new(level, visitor.message, instance));
     }
 }

@@ -79,8 +79,8 @@ pub async fn import_files(
     }
 
     let torrents = skip_duplicates(state, torrents, &mut report).await;
-    let instances = build_instances(state, torrents, settings, &mut report).await;
-    insert_instances(state, next_id, instances, &mut report).await;
+    let instances = build_instances(state, next_id, torrents, settings, &mut report).await;
+    insert_instances(state, instances, &mut report).await;
 
     if !report.imported.is_empty() {
         state.save_applied_change().await;
@@ -121,19 +121,20 @@ async fn skip_duplicates(
 
 async fn build_instances(
     state: &AppState,
+    first_id: u32,
     torrents: Vec<TorrentInfo>,
     settings: &GridImportSettings,
     report: &mut GridImportResponse,
-) -> Vec<FakerInstance> {
+) -> Vec<(u32, FakerInstance)> {
     let mut instances = Vec::new();
-    for torrent in torrents {
+    for (id, torrent) in (first_id..=u32::MAX).zip(torrents) {
         let name = torrent.name.clone();
         let config = settings.faker_config(&*state.settings.workflows.read().await);
-        match state
-            .build_instance(torrent, config, settings.tags.clone(), InstanceSource::Manual)
-            .await
-        {
-            Ok(instance) => instances.push(instance),
+        match state.build_instance(id, torrent, config, InstanceSource::Manual).await {
+            Ok(mut instance) => {
+                instance.tags.clone_from(&settings.tags);
+                instances.push((id, instance));
+            }
             Err(error) => report.errors.push(format!("{name}: {error}")),
         }
     }
@@ -142,8 +143,7 @@ async fn build_instances(
 
 async fn insert_instances(
     state: &AppState,
-    first_id: u32,
-    instances: Vec<FakerInstance>,
+    instances: Vec<(u32, FakerInstance)>,
     report: &mut GridImportResponse,
 ) {
     let mut fakers = state.fakers.write().await;
@@ -151,7 +151,7 @@ async fn insert_instances(
     let mut hashes: HashSet<[u8; 20]> =
         fakers.values().map(|instance| instance.torrent.info_hash).collect();
 
-    for (id, instance) in (first_id..=u32::MAX).zip(instances) {
+    for (id, instance) in instances {
         let name = instance.torrent.name.clone();
         let hash = instance.torrent.info_hash;
         if !hashes.insert(hash) {
