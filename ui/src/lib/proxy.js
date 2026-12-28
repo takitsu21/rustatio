@@ -100,19 +100,20 @@ export function formatProxyUrl(form) {
   return port ? `${scheme}://${host}:${port}` : `${scheme}://${host}`;
 }
 
+/** The first problem as `{ field, message }`, or null when the form can be saved. */
 export function validateProxyForm(form) {
   if (!form.enabled) return null;
   if (!String(form.host ?? '').trim()) {
-    return 'Host is required when the proxy is enabled';
+    return { field: 'host', message: 'Host is required when the proxy is enabled' };
   }
 
   const port = Number(form.port);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    return 'Port must be a number between 1 and 65535';
+    return { field: 'port', message: 'Port must be a number between 1 and 65535' };
   }
 
   if (form.authentication && !String(form.username ?? '').trim()) {
-    return 'Username is required when authentication is enabled';
+    return { field: 'username', message: 'Username is required when authentication is enabled' };
   }
 
   return null;
