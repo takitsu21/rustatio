@@ -1,18 +1,18 @@
+use super::Result;
 use super::config::FakerConfig;
 use super::engine::RatioFaker;
 use super::stats::{FakerState, FakerStats};
-use super::Result;
-use crate::logger::{in_instance_context, InstanceContext};
+use crate::logger::{InstanceContext, in_instance_context};
 use crate::protocol::tracker::ScrapeResponse;
 use instant::Instant;
 use std::fmt::Display;
 use std::sync::Arc;
-use tokio::sync::{watch, Mutex};
+use tokio::sync::{Mutex, watch};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{
     peer_listener::handle_is_connectable,
-    protocol::peer::{peer_id_to_array, PeerProtocolError},
+    protocol::peer::{PeerProtocolError, peer_id_to_array},
 };
 
 #[derive(Clone)]

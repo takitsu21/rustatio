@@ -9,7 +9,7 @@ use crate::mcp::ops;
 use crate::mcp::{McpClients, McpConfig};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::model::{CallToolResult, ServerCapabilities, ServerConfig};
-use rmcp::{tool_handler, ServerHandler};
+use rmcp::{ServerHandler, tool_handler};
 use std::sync::Arc;
 use std::time::Instant;
 

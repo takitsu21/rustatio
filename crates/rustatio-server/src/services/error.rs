@@ -7,7 +7,9 @@ pub enum ServiceError {
     NotFound,
     #[error("Duplicate torrent skipped: already imported as instance {existing_id}")]
     Duplicate { existing_id: String },
-    #[error("Cannot delete watch folder instance. Delete the torrent file from the watch folder instead, or use force delete.")]
+    #[error(
+        "Cannot delete watch folder instance. Delete the torrent file from the watch folder instead, or use force delete."
+    )]
     WatchProtected,
     /// Rejected input, such as invalid proxy settings or a conflicting workflow library.
     #[error("{0}")]

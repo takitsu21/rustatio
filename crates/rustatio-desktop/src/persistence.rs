@@ -264,8 +264,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn save_state_cleans_temp_file_when_rename_fails(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    async fn save_state_cleans_temp_file_when_rename_fails()
+    -> Result<(), Box<dyn std::error::Error>> {
         let _lock = test_state_path_lock().lock().await;
         let temp = TempDir::new()?;
         let path = temp.path().join("desktop-state.json");

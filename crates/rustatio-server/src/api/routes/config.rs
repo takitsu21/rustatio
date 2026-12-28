@@ -1,17 +1,17 @@
 //! Default configuration endpoints.
 
 use axum::{
+    Json, Router,
     extract::State,
     http::StatusCode,
     response::Response,
     routing::{delete, get, put},
-    Json, Router,
 };
 use rustatio_core::faker::{FakerConfig, PresetSettings};
 
 use crate::api::{
-    common::{ApiError, ApiSuccess, EmptyData},
     ServerState,
+    common::{ApiError, ApiSuccess, EmptyData},
 };
 use crate::services::persistence::DefaultPreset;
 

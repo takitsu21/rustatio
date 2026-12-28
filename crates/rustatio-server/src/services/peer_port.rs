@@ -4,10 +4,10 @@ use super::error::ServiceError;
 use super::state::AppState;
 use crate::util::env::env_bool;
 use rustatio_core::faker::FakerConfig;
-use rustatio_core::peer_listener::{desired_peer_port, PeerListenerService, PeerListenerStatus};
+use rustatio_core::peer_listener::{PeerListenerService, PeerListenerStatus, desired_peer_port};
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU16, Ordering};
 use tokio::sync::{Mutex, RwLock};
 
 type PeerListenerHandle = Arc<Mutex<PeerListenerService>>;

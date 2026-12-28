@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use rustatio_core::logger::{with_instance_context, InstanceContext};
+use rustatio_core::logger::{InstanceContext, with_instance_context};
 use rustatio_watch::types::InstanceSource;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -62,11 +62,7 @@ fn restored_config(
 }
 
 const fn restored_source(persisted: &persistence::PersistedInstance) -> InstanceSource {
-    if persisted.from_watch_folder {
-        InstanceSource::WatchFolder
-    } else {
-        InstanceSource::Manual
-    }
+    if persisted.from_watch_folder { InstanceSource::WatchFolder } else { InstanceSource::Manual }
 }
 
 const fn restored_state(

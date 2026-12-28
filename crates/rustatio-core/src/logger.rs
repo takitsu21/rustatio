@@ -5,7 +5,7 @@ use serde::Serialize;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::fmt::Display;
-use std::future::{poll_fn, Future};
+use std::future::{Future, poll_fn};
 use std::pin::pin;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -155,8 +155,8 @@ fn get_instance_prefix() -> String {
 #[cfg(all(not(target_arch = "wasm32"), feature = "desktop"))]
 pub mod native {
     use serde::Serialize;
-    use std::sync::atomic::{AtomicU8, Ordering};
     use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicU8, Ordering};
     use tauri::Emitter;
 
     // Log event payload
@@ -481,7 +481,7 @@ mod tests {
 
     #[test]
     fn instance_context_is_restored_after_a_panic() {
-        use std::panic::{catch_unwind, AssertUnwindSafe};
+        use std::panic::{AssertUnwindSafe, catch_unwind};
         use std::task::{Context, Waker};
 
         let context = Arc::new(InstanceContext::new(1, "abc"));

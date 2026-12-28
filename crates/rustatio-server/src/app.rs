@@ -1,9 +1,9 @@
-use axum::{middleware, routing::get, Router};
+use axum::{Router, middleware, routing::get};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::signal;
-use tokio::sync::{oneshot, OwnedRwLockWriteGuard, RwLock};
+use tokio::sync::{OwnedRwLockWriteGuard, RwLock, oneshot};
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::trace::{MakeSpan, TraceLayer};
 use tracing_subscriber::layer::SubscriberExt;

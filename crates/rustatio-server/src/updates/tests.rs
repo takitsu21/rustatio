@@ -1,4 +1,4 @@
-use super::{release, release::Release, Deployment};
+use super::{Deployment, release, release::Release};
 use std::error::Error;
 
 #[test]
@@ -62,7 +62,7 @@ fn containers_never_allow_install_even_on_musl() {
 
 #[cfg(unix)]
 fn archive(data: &[u8]) -> anyhow::Result<(Vec<u8>, String)> {
-    use flate2::{write::GzEncoder, Compression};
+    use flate2::{Compression, write::GzEncoder};
     use sha2::{Digest, Sha256};
     let mut archive = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
     let mut header = tar::Header::new_gnu();

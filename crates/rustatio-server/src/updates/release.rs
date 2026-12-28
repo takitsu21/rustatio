@@ -1,4 +1,4 @@
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::{env::consts::ARCH, path::Path, time::Duration};

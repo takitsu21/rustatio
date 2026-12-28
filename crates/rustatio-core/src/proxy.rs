@@ -67,7 +67,7 @@ pub(crate) fn describe(error: &dyn std::error::Error) -> String {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use super::{describe, ProxySettings};
+    use super::{ProxySettings, describe};
 
     /// Total timeout applied to tracker requests.
     const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -180,7 +180,7 @@ mod native {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::{build_client, builder, fetch_public_ip, lookup_public_ip, IP_LOOKUP_URLS};
+pub use native::{IP_LOOKUP_URLS, build_client, builder, fetch_public_ip, lookup_public_ip};
 
 #[cfg(test)]
 mod tests {
@@ -302,8 +302,8 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
-    async fn ip_lookup_tries_services_until_one_sends_an_ip(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    async fn ip_lookup_tries_services_until_one_sends_an_ip()
+    -> Result<(), Box<dyn std::error::Error>> {
         let client = reqwest::Client::builder().no_proxy().build()?;
         let limited = format!("http://{}", serve_once("429 Too Many Requests", "{}").await?);
         let empty = format!("http://{}", serve_once("200 OK", r#"{"status":"fail"}"#).await?);

@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
     use crate::state::AppState;
-    use crate::watch::{default_watch_dir, DesktopWatchEngine};
+    use crate::watch::{DesktopWatchEngine, default_watch_dir};
     use rustatio_core::faker::FakerConfig;
     use rustatio_core::torrent::TorrentInfo;
     use rustatio_watch::engine::{NewInstance, WatchEngine};

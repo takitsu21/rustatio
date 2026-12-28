@@ -1,10 +1,10 @@
 //! Instances and the operations that create, change and delete them.
 
 use crate::error::AppError;
-use crate::state::{now_secs, AppState};
+use crate::state::{AppState, now_secs};
 use rustatio_core::faker::{FakerConfig, FakerStats, RatioFaker, RatioFakerHandle};
 use rustatio_core::grid::InstanceSummary;
-use rustatio_core::logger::{with_instance_context, InstanceContext};
+use rustatio_core::logger::{InstanceContext, with_instance_context};
 use rustatio_core::torrent::{TorrentInfo, TorrentSummary};
 use rustatio_watch::types::InstanceSource;
 use serde::{Deserialize, Serialize};

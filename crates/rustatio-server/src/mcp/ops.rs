@@ -4,7 +4,7 @@
 //! helpers keep per-instance failures out of the MCP transport so a batch can
 //! report which ids succeeded without dropping the response.
 
-use crate::api::{middleware, ServerState};
+use crate::api::{ServerState, middleware};
 use crate::services::error::ServiceError;
 use crate::services::instance::InstanceInfo;
 use crate::services::lifecycle::InstanceLifecycle;
@@ -14,7 +14,7 @@ use rmcp::model::CallToolResult;
 use rustatio_core::faker::{FakerConfig, FakerStats};
 use rustatio_core::torrent::TorrentSummary;
 use rustatio_core::validation::validate_torrent_path;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
 
@@ -553,7 +553,7 @@ async fn add_torrent_result(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::watch::{new_watch_service, WatchConfig};
+    use crate::services::watch::{WatchConfig, new_watch_service};
     use base64::Engine as _;
     use serde_json::json;
     use std::error::Error;
@@ -637,19 +637,20 @@ mod tests {
         let id = add(&app, "automation.txt", &[]).await?;
         let default = app.settings.workflows.read().await.default.clone();
         assert!(default.is_some());
-        assert!(app
-            .list_instances()
-            .await
-            .iter()
-            .any(|info| { info.id == id && info.config.workflow.as_deref() == default.as_ref() }));
+        assert!(
+            app.list_instances().await.iter().any(|info| {
+                info.id == id && info.config.workflow.as_deref() == default.as_ref()
+            })
+        );
         let patch = serde_json::from_value(json!({"workflow":null}))?;
         let result = update_instances(&app, std::slice::from_ref(&id), &patch).await;
         assert_eq!(result["results"][0]["ok"], true);
-        assert!(app
-            .list_instances()
-            .await
-            .iter()
-            .any(|info| { info.id == id && info.config.workflow.is_none() }));
+        assert!(
+            app.list_instances()
+                .await
+                .iter()
+                .any(|info| { info.id == id && info.config.workflow.is_none() })
+        );
         assert_eq!(app.settings.workflows.read().await.default, default);
         Ok(())
     }

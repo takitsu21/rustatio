@@ -1,10 +1,10 @@
 use crate::error::AppError;
-use crate::instance::{build_summary, FakerInstance};
+use crate::instance::{FakerInstance, build_summary};
 use crate::state::AppState;
 use rustatio_core::grid::InstanceSummary;
 use rustatio_core::torrent::{ClientType, TorrentInfo};
 use rustatio_core::validation;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::Arc;
 use tauri::{AppHandle, Manager, Wry};
 use tauri_plugin_mcp_commands::McpServer;

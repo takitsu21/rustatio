@@ -1,18 +1,18 @@
 //! Network and VPN status endpoints.
 
 use axum::{
+    Json, Router,
     extract::State,
     http::StatusCode,
     response::Response,
     routing::{get, post},
-    Json, Router,
 };
 use serde::Serialize;
 use utoipa::ToSchema;
 
 use crate::api::{
-    common::{ApiError, ApiSuccess, EmptyData},
     ServerState,
+    common::{ApiError, ApiSuccess, EmptyData},
 };
 use crate::services::gluetun::GluetunClient;
 use rustatio_core::proxy::ProxySettings;

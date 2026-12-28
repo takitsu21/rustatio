@@ -141,11 +141,7 @@ impl<C: HttpClient> TrackerClient<C> {
         let window = web_sys::window()?;
         let storage = window.local_storage().ok()??;
         let proxy = storage.get_item("rustatio-proxy-url").ok()??;
-        if proxy.is_empty() {
-            None
-        } else {
-            Some(proxy)
-        }
+        if proxy.is_empty() { None } else { Some(proxy) }
     }
 
     /// Send an announce request to the tracker

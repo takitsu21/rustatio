@@ -1,12 +1,13 @@
 //! Authentication endpoints.
 
-use axum::{response::Response, routing::get, Router};
+use axum::{Router, response::Response, routing::get};
 use serde::Serialize;
 use utoipa::ToSchema;
 
 use crate::api::{
+    ServerState,
     common::{ApiSuccess, EmptyData},
-    middleware, ServerState,
+    middleware,
 };
 
 #[derive(Serialize, ToSchema)]

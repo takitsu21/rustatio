@@ -1,20 +1,20 @@
 //! Instance management endpoints.
 
 use axum::{
+    Json, Router,
     extract::{DefaultBodyLimit, Multipart, Path, Query, State},
     http::StatusCode,
     response::Response,
     routing::{delete, get, patch},
-    Json, Router,
 };
 use rustatio_core::faker::FakerConfig;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
 use crate::api::{
-    common::{read_torrent_upload, ApiError, ApiSuccess, EmptyData},
-    routes::torrents::LoadTorrentResponse,
     ServerState,
+    common::{ApiError, ApiSuccess, EmptyData, read_torrent_upload},
+    routes::torrents::LoadTorrentResponse,
 };
 use crate::services::error::ServiceError;
 use crate::services::instance::InstanceInfo;

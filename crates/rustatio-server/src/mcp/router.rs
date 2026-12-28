@@ -1,10 +1,10 @@
 //! `/mcp` router assembly.
 
-use super::activity::{track_activity, MAX_REQUEST_BYTES};
+use super::activity::{MAX_REQUEST_BYTES, track_activity};
 use super::server::McpServer;
 use super::session;
 use super::{McpClients, McpConfig};
-use crate::api::{middleware, ServerState};
+use crate::api::{ServerState, middleware};
 use axum::Router;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use std::sync::Arc;

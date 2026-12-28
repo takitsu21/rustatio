@@ -12,5 +12,5 @@ mod server;
 mod session;
 
 pub use clients::{McpClient, McpClients};
-pub use config::{config, McpConfig};
+pub use config::{McpConfig, config};
 pub use router::router;

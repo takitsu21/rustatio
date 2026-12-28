@@ -1,22 +1,21 @@
 use super::{
-    binary,
-    release::{self, Update, CURRENT},
-    Deployment,
+    Deployment, binary,
+    release::{self, CURRENT, Update},
 };
 use crate::api::{
-    common::{ApiError, ApiSuccess, EmptyData},
     ServerState,
+    common::{ApiError, ApiSuccess, EmptyData},
 };
 use axum::{
+    Json, Router,
     extract::State,
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
-    Json, Router,
 };
 use serde::{Deserialize, Serialize};
 use std::{sync::Arc, time::Duration};
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{Mutex, mpsc};
 use utoipa::ToSchema;
 
 #[cfg(test)]
@@ -27,11 +26,7 @@ const CHECK_INTERVAL: Duration = Duration::from_hours(6);
 const RETRY_INTERVAL: Duration = Duration::from_mins(5);
 
 const fn refresh_delay(failed: bool) -> Duration {
-    if failed {
-        RETRY_INTERVAL
-    } else {
-        CHECK_INTERVAL
-    }
+    if failed { RETRY_INTERVAL } else { CHECK_INTERVAL }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]

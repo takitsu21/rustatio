@@ -3,18 +3,18 @@ use super::events::{EventBroadcaster, InstanceConfigUpdate, InstanceEvent, LogEv
 use super::instance::{FakerInstance, InstanceInfo};
 use super::peer_port::PeerPort;
 use super::persistence::{
-    now_timestamp, InstanceSource, PersistedInstance, PersistedState, Persistence,
+    InstanceSource, PersistedInstance, PersistedState, Persistence, now_timestamp,
 };
 use super::runtime_stats::{runtime_from_stats, stats_from_runtime};
 use super::settings::Settings;
-use futures::{stream, StreamExt};
+use futures::{StreamExt, stream};
 use rustatio_core::faker::FakerStats;
 use rustatio_core::grid::InstanceSummary;
-use rustatio_core::logger::{with_instance_context, InstanceContext};
+use rustatio_core::logger::{InstanceContext, with_instance_context};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{broadcast, Mutex, RwLock};
+use tokio::sync::{Mutex, RwLock, broadcast};
 
 const TRACKER_CONCURRENCY: usize = 16;
 

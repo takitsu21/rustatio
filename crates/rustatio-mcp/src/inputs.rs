@@ -229,7 +229,7 @@ pub fn normalize_tags(tags: &[String]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_ids, normalize_tags, parse_ids, MAX_BATCH_SIZE};
+    use super::{MAX_BATCH_SIZE, normalize_ids, normalize_tags, parse_ids};
 
     #[test]
     fn ids_are_trimmed_and_deduplicated() {

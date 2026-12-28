@@ -230,11 +230,7 @@ impl Session {
     /// Load session by info hash (if exists)
     pub fn load_for_hash(info_hash: &str) -> Option<Self> {
         let path = Self::path_for_hash(info_hash);
-        if path.exists() {
-            Self::load(&path).ok()
-        } else {
-            None
-        }
+        if path.exists() { Self::load(&path).ok() } else { None }
     }
 
     /// Save session (uses `info_hash` as filename)

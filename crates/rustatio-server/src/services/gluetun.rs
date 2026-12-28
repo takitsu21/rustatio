@@ -41,11 +41,7 @@ impl GluetunAuth {
 }
 
 pub const fn normalize_port(port: u16) -> Option<u16> {
-    if port == 0 {
-        None
-    } else {
-        Some(port)
-    }
+    if port == 0 { None } else { Some(port) }
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]

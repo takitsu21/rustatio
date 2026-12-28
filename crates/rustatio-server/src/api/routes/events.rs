@@ -1,17 +1,17 @@
 //! Server-Sent Events (SSE) streaming endpoints.
 
 use axum::{
+    Router,
     extract::State,
     response::sse::{Event, KeepAlive, Sse},
     routing::get,
-    Router,
 };
 use futures::stream::Stream;
 use rustatio_core::grid::InstanceSummary;
 use std::convert::Infallible;
 use tokio::sync::broadcast;
-use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
+use tokio_stream::wrappers::BroadcastStream;
 
 use crate::api::ServerState;
 use crate::services::events::{EventBroadcaster, InstanceEvent, LogEvent};

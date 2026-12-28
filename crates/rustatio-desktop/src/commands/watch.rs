@@ -81,11 +81,7 @@ pub async fn set_watch_config(
 
     let merged_watch_dir = config.watch_dir.map_or(prior_watch_dir, |path| {
         let trimmed = path.trim().to_string();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed)
-        }
+        if trimmed.is_empty() { None } else { Some(trimmed) }
     });
 
     let merged = WatchSettings {
@@ -104,11 +100,7 @@ pub async fn set_watch_config(
     let norm_path = |path: &Option<String>| {
         path.as_ref().and_then(|value| {
             let trimmed = value.trim();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed.to_string())
-            }
+            if trimmed.is_empty() { None } else { Some(trimmed.to_string()) }
         })
     };
 

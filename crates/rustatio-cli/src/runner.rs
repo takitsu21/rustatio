@@ -5,10 +5,10 @@ use anyhow::{Context, Result};
 use chrono::Utc;
 use std::io::BufRead;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::mpsc;
-use tokio::time::{interval, Duration};
+use tokio::time::{Duration, interval};
 
 /// Configuration for the runner
 pub struct RunnerConfig {
@@ -377,7 +377,7 @@ fn determine_stop_reason(
 
 #[cfg(test)]
 mod tests {
-    use super::{determine_stop_reason, gigabytes_to_bytes, RunnerConfig};
+    use super::{RunnerConfig, determine_stop_reason, gigabytes_to_bytes};
     use crate::cli::PostStopActionArg;
     use crate::session::{RunOptions, Session};
     use rustatio_core::faker::{FakerConfig, FakerStats, RatioFaker};

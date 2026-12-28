@@ -1,11 +1,11 @@
 //! Authentication middleware for API token validation.
 
 use axum::{
+    Json,
     extract::Request,
-    http::{header::AUTHORIZATION, Method, StatusCode},
+    http::{Method, StatusCode, header::AUTHORIZATION},
     middleware::Next,
     response::{IntoResponse, Response},
-    Json,
 };
 use serde::Serialize;
 use std::sync::OnceLock;

@@ -51,11 +51,7 @@ pub const fn faker_state_label(state: FakerState, is_idling: bool) -> &'static s
 
 /// Canonical source label for instance summaries.
 pub const fn source_label(is_watch_folder: bool) -> &'static str {
-    if is_watch_folder {
-        "watch_folder"
-    } else {
-        "manual"
-    }
+    if is_watch_folder { "watch_folder" } else { "manual" }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

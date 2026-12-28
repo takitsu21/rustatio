@@ -1,9 +1,9 @@
 use axum::{
+    Json, Router,
     extract::{DefaultBodyLimit, Multipart, Path, State},
     http::StatusCode,
     response::Response,
     routing::{get, post, put},
-    Json, Router,
 };
 use rustatio_core::faker::{FakerConfig, PresetSettings};
 use rustatio_core::grid::{GridImportSettings, InstanceSummary};
@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
 use crate::api::{
-    common::{read_torrent_field, ApiError, ApiSuccess, TorrentFieldError},
     ServerState,
+    common::{ApiError, ApiSuccess, TorrentFieldError, read_torrent_field},
 };
 use crate::services::error::ServiceError;
 use crate::services::grid_import::GridImport;

@@ -2,7 +2,7 @@
 
 use crate::inputs;
 use schemars::JsonSchema;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputKind {
@@ -271,7 +271,7 @@ fn schema<T: JsonSchema>() -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{input_schema, tool, tool_description, tool_schema, InputKind, TOOLS};
+    use super::{InputKind, TOOLS, input_schema, tool, tool_description, tool_schema};
 
     #[test]
     fn catalog_contains_unique_named_tools() {

@@ -7,7 +7,7 @@ use rustatio_core::validation::{
     validate_percentage, validate_port, validate_rate, validate_update_interval,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Canonical safety guidance shown to agents and linked from the docs.
 pub const PRESET_GUIDELINES: &str = include_str!("presets.md");
@@ -292,9 +292,9 @@ pub fn guidelines_value() -> Value {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_preset, clear_default_preset, default_from_preset, delete_preset, get_default_preset,
-        guidelines_value, save_preset, set_default_preset, validate_preset, DefaultRecord,
-        PresetRecord, PresetStore,
+        DefaultRecord, PresetRecord, PresetStore, build_preset, clear_default_preset,
+        default_from_preset, delete_preset, get_default_preset, guidelines_value, save_preset,
+        set_default_preset, validate_preset,
     };
     use crate::inputs::{DeletePresetInput, PresetInput, SetDefaultPresetInput};
     use async_trait::async_trait;
@@ -370,11 +370,11 @@ mod tests {
         assert_eq!(value["recommended"]["stopAtRatio"]["max"], 10.0);
         assert_eq!(value["recommended"]["downloadRate"]["typical"], 0);
         assert!(value["rules"].as_array().is_some_and(|rules| !rules.is_empty()));
-        assert!(value["markdown"]
-            .as_str()
-            .is_some_and(|markdown| markdown.contains("stopAtRatio")
+        assert!(value["markdown"].as_str().is_some_and(
+            |markdown| markdown.contains("stopAtRatio")
                 && markdown.contains("\"downloadRate\": 0")
-                && markdown.contains("1,000,000")));
+                && markdown.contains("1,000,000")
+        ));
     }
 
     #[test]

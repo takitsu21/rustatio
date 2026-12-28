@@ -1,12 +1,12 @@
 use crate::cli::{
     self, Cli, ClientsArgs, Commands, ConfigArgs, InfoArgs, ResumeArgs, SessionsArgs, StartArgs,
 };
-use crate::json::{self, format_bytes, ClientsOutput, TorrentInfoOutput};
+use crate::json::{self, ClientsOutput, TorrentInfoOutput, format_bytes};
 use crate::runner::{self, RunnerConfig};
 use crate::session::{RunOptions, Session, SessionSummary};
 use crate::tui;
 use anyhow::Result;
-use comfy_table::{presets::UTF8_FULL_CONDENSED, Cell, Color, ContentArrangement, Table};
+use comfy_table::{Cell, Color, ContentArrangement, Table, presets::UTF8_FULL_CONDENSED};
 use std::path::{Path, PathBuf};
 
 pub async fn run(cli: Cli) -> Result<()> {

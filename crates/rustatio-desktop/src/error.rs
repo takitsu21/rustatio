@@ -5,7 +5,9 @@ use rustatio_core::faker::FakerError;
 pub enum AppError {
     #[error("Instance {0} not found")]
     NotFound(u32),
-    #[error("Cannot delete watch folder instance. Delete the torrent file from the watch folder instead.")]
+    #[error(
+        "Cannot delete watch folder instance. Delete the torrent file from the watch folder instead."
+    )]
     WatchProtected,
     #[error("Cannot update config while faker is running")]
     Running,

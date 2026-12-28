@@ -1,7 +1,7 @@
 use super::config::{FakerConfig, PostStopAction};
 use super::stats::{
-    completion_from_left, should_retry_tracker, tracker_error_is_retryable, FakerState, FakerStats,
-    TRACKER_NOT_FOUND, TRACKER_UNAVAILABLE,
+    FakerState, FakerStats, TRACKER_NOT_FOUND, TRACKER_UNAVAILABLE, completion_from_left,
+    should_retry_tracker, tracker_error_is_retryable,
 };
 use super::{FakerError, Result};
 use crate::protocol::tracker::{

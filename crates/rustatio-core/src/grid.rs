@@ -1,15 +1,11 @@
-use crate::faker::{faker_state_label, FakerStats, PostStopAction, PresetSettings};
-use crate::torrent::{hex_info_hash, ClientType, TorrentSummary};
+use crate::faker::{FakerStats, PostStopAction, PresetSettings, faker_state_label};
+use crate::torrent::{ClientType, TorrentSummary, hex_info_hash};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
 fn normalize_tracker_host(host: &str) -> Option<String> {
     let value = host.trim().trim_end_matches('.');
-    if value.is_empty() {
-        None
-    } else {
-        Some(value.to_ascii_lowercase())
-    }
+    if value.is_empty() { None } else { Some(value.to_ascii_lowercase()) }
 }
 
 pub fn primary_tracker_host(announce: &str) -> Option<String> {
@@ -79,11 +75,7 @@ pub struct GridImportSettings {
 impl GridImportSettings {
     pub fn faker_config(&self, library: &crate::workflow::Library) -> crate::faker::FakerConfig {
         let config = self.resolve_for_instance().into();
-        if self.override_workflow {
-            config
-        } else {
-            library.apply(config)
-        }
+        if self.override_workflow { config } else { library.apply(config) }
     }
 
     pub fn resolve_for_instance(&self) -> PresetSettings {

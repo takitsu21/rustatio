@@ -3,14 +3,14 @@ use super::persistence::InstanceSource;
 use super::state::AppState;
 use super::watch::WatchService;
 use rustatio_core::faker::{
-    should_delete_instance, stats_dirty, FakerState, FakerStats, RatioFakerHandle,
+    FakerState, FakerStats, RatioFakerHandle, should_delete_instance, stats_dirty,
 };
-use rustatio_core::logger::{with_instance_context, InstanceContext};
-use rustatio_core::retry::{should_log_retry_failure, RetryQueue};
+use rustatio_core::logger::{InstanceContext, with_instance_context};
+use rustatio_core::retry::{RetryQueue, should_log_retry_failure};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::{mpsc, RwLock};
+use tokio::sync::{RwLock, mpsc};
 
 #[derive(Default)]
 struct Batch {

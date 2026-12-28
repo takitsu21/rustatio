@@ -35,8 +35,8 @@ fn test_faker_config_default() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[tokio::test]
-async fn cancelled_stop_announce_leaves_a_stopped_snapshot(
-) -> std::result::Result<(), Box<dyn std::error::Error>> {
+async fn cancelled_stop_announce_leaves_a_stopped_snapshot()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let torrent =
         torrent_with_announce([16; 20], format!("http://{}/announce", listener.local_addr()?));
@@ -299,8 +299,8 @@ fn restored_ratio_uses_torrent_size() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[tokio::test]
-async fn replacing_workflow_invalidates_planned_deletion(
-) -> std::result::Result<(), Box<dyn std::error::Error>> {
+async fn replacing_workflow_invalidates_planned_deletion()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
     let (mut faker, now) = running_faker(
         [9; 20],
         serde_json::json!({
@@ -337,8 +337,8 @@ fn workflow_reapply_preserves_progress() -> std::result::Result<(), Box<dyn std:
 }
 
 #[test]
-fn workflow_overrides_simple_rules_and_stops_on_crossing(
-) -> std::result::Result<(), Box<dyn std::error::Error>> {
+fn workflow_overrides_simple_rules_and_stops_on_crossing()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
     let (mut faker, now) = running_faker(
         [11; 20],
         serde_json::json!({
@@ -368,8 +368,8 @@ fn workflow_overrides_simple_rules_and_stops_on_crossing(
 }
 
 #[test]
-fn workflow_download_and_upload_override_tick_rates(
-) -> std::result::Result<(), Box<dyn std::error::Error>> {
+fn workflow_download_and_upload_override_tick_rates()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
     let (mut faker, now) = running_faker(
         [11; 20],
         serde_json::json!({
@@ -401,8 +401,8 @@ fn workflow_download_and_upload_override_tick_rates(
 
 #[cfg(not(target_arch = "wasm32"))]
 #[tokio::test]
-async fn workflow_idle_action_preserves_connection_without_transfer(
-) -> std::result::Result<(), Box<dyn std::error::Error>> {
+async fn workflow_idle_action_preserves_connection_without_transfer()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
     let (mut faker, now) = running_faker(
         [11; 20],
         serde_json::json!({
@@ -439,8 +439,8 @@ async fn workflow_idle_action_preserves_connection_without_transfer(
 }
 
 #[test]
-fn workflow_cycle_alternates_and_survives_restore(
-) -> std::result::Result<(), Box<dyn std::error::Error>> {
+fn workflow_cycle_alternates_and_survives_restore()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
     let (mut faker, now) = running_faker(
         [11; 20],
         serde_json::json!({
@@ -468,8 +468,8 @@ fn workflow_cycle_alternates_and_survives_restore(
 }
 
 #[test]
-fn workflow_cycle_only_counts_active_time_within_a_tick(
-) -> std::result::Result<(), Box<dyn std::error::Error>> {
+fn workflow_cycle_only_counts_active_time_within_a_tick()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
     let (mut faker, now) = running_faker(
         [11; 20],
         serde_json::json!({
@@ -564,8 +564,8 @@ fn workflow_conditions_cross_on_elapsed_time() -> std::result::Result<(), Box<dy
 }
 
 #[test]
-fn seed_time_adds_up_across_sessions_once_the_torrent_is_complete(
-) -> std::result::Result<(), Box<dyn std::error::Error>> {
+fn seed_time_adds_up_across_sessions_once_the_torrent_is_complete()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
     let workflow = serde_json::json!({
         "name": "Seed time",
         "blocks": [
@@ -640,8 +640,8 @@ fn workflow_delete_file_sets_action_and_flag() -> std::result::Result<(), Box<dy
 }
 
 #[test]
-fn workflow_change_clears_pending_file_delete(
-) -> std::result::Result<(), Box<dyn std::error::Error>> {
+fn workflow_change_clears_pending_file_delete()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
     let config = workflow_config(
         serde_json::json!({
             "name": "Remove file",
@@ -723,8 +723,8 @@ async fn start_with_warning(
 
 #[cfg(not(target_arch = "wasm32"))]
 #[tokio::test]
-async fn only_a_warning_that_rejects_the_torrent_stops_it(
-) -> std::result::Result<(), Box<dyn std::error::Error>> {
+async fn only_a_warning_that_rejects_the_torrent_stops_it()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
     let rejected = start_with_warning("info hash is not authorized with this tracker").await?;
     assert_eq!(rejected.stats.state, FakerState::Stopped);
     assert_eq!(rejected.stats.tracker_error.as_deref(), Some(TRACKER_NOT_FOUND));
@@ -768,8 +768,8 @@ fn tracker_invalid_stops_faker_and_clears_runtime_rates() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[tokio::test]
-async fn unreadable_tracker_response_is_retried(
-) -> std::result::Result<(), Box<dyn std::error::Error>> {
+async fn unreadable_tracker_response_is_retried()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -1200,8 +1200,8 @@ fn successful_scrape_does_not_cancel_a_pending_announce_retry() -> Result<()> {
 }
 
 #[tokio::test]
-async fn tracker_recovery_announces_and_returns_to_running(
-) -> std::result::Result<(), Box<dyn std::error::Error>> {
+async fn tracker_recovery_announces_and_returns_to_running()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -1408,8 +1408,8 @@ fn a_single_peer_count_is_used_without_the_other() -> Result<()> {
 }
 
 #[test]
-fn a_final_action_waits_for_peer_counts_without_transfers(
-) -> std::result::Result<(), Box<dyn std::error::Error>> {
+fn a_final_action_waits_for_peer_counts_without_transfers()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
     let workflow = serde_json::json!({
         "name": "Peers",
         "blocks": [

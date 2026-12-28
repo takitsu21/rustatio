@@ -5,11 +5,7 @@ fn depth_for_path(path: &Path, is_dir: bool) -> u32 {
         path.components().filter(|component| matches!(component, Component::Normal(_))).count()
             as u32;
 
-    if is_dir {
-        count
-    } else {
-        count.saturating_sub(1)
-    }
+    if is_dir { count } else { count.saturating_sub(1) }
 }
 
 pub fn relative_watch_path(watch_dir: &Path, path: &Path) -> Result<PathBuf, String> {

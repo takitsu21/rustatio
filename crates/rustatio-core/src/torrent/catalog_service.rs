@@ -6,7 +6,7 @@ use reqwest::header::{ETAG, IF_NONE_MATCH};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, RwLock};
 
-use super::catalog::{is_fresh, CachedCatalog, CatalogCache, ClientCatalog, DEFAULT_CATALOG_URL};
+use super::catalog::{CachedCatalog, CatalogCache, ClientCatalog, DEFAULT_CATALOG_URL, is_fresh};
 use super::client::{ClientInfo, ClientType};
 
 const USER_AGENT: &str = concat!("rustatio/", env!("CARGO_PKG_VERSION"));
@@ -301,11 +301,7 @@ fn catalog_url(override_url: Option<String>) -> Option<String> {
 }
 
 fn non_empty(url: String) -> Option<String> {
-    if url.trim().is_empty() {
-        None
-    } else {
-        Some(url)
-    }
+    if url.trim().is_empty() { None } else { Some(url) }
 }
 
 fn now_secs() -> u64 {

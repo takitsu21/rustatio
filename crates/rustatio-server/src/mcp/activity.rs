@@ -5,8 +5,8 @@
 //! `/api/mcp/status` can report the last activity time.
 
 use crate::mcp::McpClients;
-use axum::body::{to_bytes, Body};
-use axum::http::{header, HeaderMap, Method, Request, StatusCode};
+use axum::body::{Body, to_bytes};
+use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use std::sync::Arc;
 

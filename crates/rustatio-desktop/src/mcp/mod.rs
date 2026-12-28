@@ -2,7 +2,7 @@ mod ops;
 
 use crate::portable;
 use crate::state::AppState;
-use rustatio_mcp::catalog::{input_schema, ToolSpec, TOOLS};
+use rustatio_mcp::catalog::{TOOLS, ToolSpec, input_schema};
 use serde_json::Value;
 use tauri::plugin::TauriPlugin;
 use tauri::{AppHandle, Manager, Wry};

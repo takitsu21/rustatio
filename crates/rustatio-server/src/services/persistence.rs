@@ -243,11 +243,9 @@ impl Persistence {
                 "Corrupted state backed up to {}. Move it back after repairing it to restore instances.",
                 backup
             ),
-            Err(rename_err) => tracing::error!(
-                "Failed to back up corrupted state to {}: {}",
-                backup,
-                rename_err
-            ),
+            Err(rename_err) => {
+                tracing::error!("Failed to back up corrupted state to {}: {}", backup, rename_err)
+            }
         }
     }
 
@@ -379,8 +377,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn state_version_defaults_when_missing_and_rejects_unsupported_versions(
-    ) -> anyhow::Result<()> {
+    async fn state_version_defaults_when_missing_and_rejects_unsupported_versions()
+    -> anyhow::Result<()> {
         let temp = tempfile::tempdir()?;
         let persistence = Persistence::new(&temp.path().to_string_lossy());
 

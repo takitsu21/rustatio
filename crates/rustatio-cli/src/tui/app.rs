@@ -5,24 +5,24 @@ use crossterm::{
     cursor::Show,
     event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind},
     execute,
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
 use ratatui::{
+    Frame, Terminal,
     backend::CrosstermBackend,
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Gauge, Paragraph},
-    Frame, Terminal,
 };
 use rustatio_core::faker::{FakerState, FakerStats};
 use rustatio_core::torrent::{ClientConfig, ClientType, TorrentInfo};
 use std::io;
-use std::sync::mpsc;
 use std::sync::Arc;
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration as StdDuration, Instant};
-use tokio::time::{interval, Duration};
+use tokio::time::{Duration, interval};
 
 /// TUI Application state
 pub struct App {
@@ -128,25 +128,27 @@ pub async fn run_tui_mode(config: RunnerConfig, torrent: TorrentInfo) -> Result<
     let (key_tx, key_rx) = mpsc::channel::<KeyCommand>();
 
     // Spawn keyboard event reader thread
-    thread::spawn(move || loop {
-        if !event::poll(StdDuration::from_millis(100)).unwrap_or(false) {
-            continue;
-        }
-        let Ok(Event::Key(key)) = event::read() else { continue };
-        if key.kind != KeyEventKind::Press {
-            continue;
-        }
-        let cmd = match key.code {
-            KeyCode::Char('q') | KeyCode::Esc => Some(KeyCommand::Quit),
-            KeyCode::Char('p') => Some(KeyCommand::Pause),
-            KeyCode::Char('r') => Some(KeyCommand::Resume),
-            KeyCode::Char('x') => Some(KeyCommand::Stop),
-            KeyCode::Char('s') => Some(KeyCommand::Scrape),
-            _ => None,
-        };
-        if let Some(cmd) = cmd {
-            if key_tx.send(cmd).is_err() {
-                break;
+    thread::spawn(move || {
+        loop {
+            if !event::poll(StdDuration::from_millis(100)).unwrap_or(false) {
+                continue;
+            }
+            let Ok(Event::Key(key)) = event::read() else { continue };
+            if key.kind != KeyEventKind::Press {
+                continue;
+            }
+            let cmd = match key.code {
+                KeyCode::Char('q') | KeyCode::Esc => Some(KeyCommand::Quit),
+                KeyCode::Char('p') => Some(KeyCommand::Pause),
+                KeyCode::Char('r') => Some(KeyCommand::Resume),
+                KeyCode::Char('x') => Some(KeyCommand::Stop),
+                KeyCode::Char('s') => Some(KeyCommand::Scrape),
+                _ => None,
+            };
+            if let Some(cmd) = cmd {
+                if key_tx.send(cmd).is_err() {
+                    break;
+                }
             }
         }
     });

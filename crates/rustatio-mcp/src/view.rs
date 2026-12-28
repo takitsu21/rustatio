@@ -5,7 +5,7 @@ use base64::Engine as _;
 use rustatio_core::faker::FakerStats;
 use rustatio_core::grid::InstanceSummary;
 use rustatio_core::logger::recent_logs;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::Path;
 
 /// Maximum size of a torrent accepted through MCP.

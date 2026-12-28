@@ -1,5 +1,5 @@
 use rustatio_core::faker::{FakerConfig, FakerStats, RatioFaker, RatioFakerHandle};
-use rustatio_core::logger::{in_instance_context, with_instance_context, InstanceContext};
+use rustatio_core::logger::{InstanceContext, in_instance_context, with_instance_context};
 use rustatio_core::torrent::TorrentInfo;
 use rustatio_core::validation;
 use rustatio_watch::types::InstanceSource;
