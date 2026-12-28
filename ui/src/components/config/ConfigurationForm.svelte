@@ -8,6 +8,7 @@
   import { roundPercent } from '$lib/core/format.js';
   import { ArrowUpDown, Clock, MonitorDown, RefreshCw, Settings, Timer } from '@lucide/svelte';
   import ClientSelect from './ClientSelect.svelte';
+  import RateRamp from './RateRamp.svelte';
   import VersionSelect from './VersionSelect.svelte';
   import { PROGRESSIVE_HOURS, VARIANCE_PERCENT } from './rateLimits.js';
   import InlineHelp from '$lib/components/common/InlineHelp.svelte';
@@ -258,10 +259,10 @@
     return `Varies ${(rate - spread).toFixed(0)}–${(rate + spread).toFixed(0)} KB/s`;
   }
 
+  const NO_DOWNLOAD = 'No effect at 100% completion';
+  let isComplete = $derived(localCompletionPercent >= 100);
   let downloadNote = $derived(
-    downloadRate > 0 && localCompletionPercent >= 100
-      ? 'No effect at 100% completion'
-      : rateNote(downloadRate)
+    downloadRate > 0 && isComplete ? NO_DOWNLOAD : rateNote(downloadRate)
   );
 </script>
 
@@ -485,41 +486,69 @@
           })}
         {/if}
       </div>
-      <div class="flex flex-wrap gap-x-6">
-        {@render toggle(
-          'progressive-enabled',
-          'Progressive rates',
-          'Move gradually from the rates above to the target rates.',
-          progressiveRatesEnabled,
-          checked => {
-            progressiveRatesEnabled = checked;
-            updateValue('progressiveRatesEnabled', checked);
-          }
-        )}
-        {#if progressiveRatesEnabled}
-          {@render slider({
-            id: 'progressiveDuration',
-            ...PROGRESSIVE_HOURS,
-            value: progressiveDurationHours,
-            'aria-label': 'Time to reach the target rates',
-            'aria-valuetext': `${progressiveDurationHours} ${progressiveDurationHours === 1 ? 'hour' : 'hours'}`,
-            oninput: event => {
-              progressiveDurationHours = event.currentTarget.valueAsNumber;
-              updateValue('progressiveDurationHours', progressiveDurationHours);
-            },
-          })}
-        {/if}
-      </div>
+      {@render toggle(
+        'progressive-enabled',
+        'Progressive rates',
+        'Start at the rates above, move steadily to the targets, then stay there.',
+        progressiveRatesEnabled,
+        checked => {
+          progressiveRatesEnabled = checked;
+          updateValue('progressiveRatesEnabled', checked);
+        }
+      )}
       {#if progressiveRatesEnabled}
-        <div class="mb-2 grid grid-cols-2 gap-x-3">
-          {@render rateField('targetUpload', 'Target upload', targetUploadRate, '', value => {
-            targetUploadRate = value;
-            updateValue('targetUploadRate', value);
-          })}
-          {@render rateField('targetDownload', 'Target download', targetDownloadRate, '', value => {
-            targetDownloadRate = value;
-            updateValue('targetDownloadRate', value);
-          })}
+        <div class="mt-1 mb-2 border border-border p-2.5">
+          <div class="mb-1 flex flex-wrap items-center gap-x-3">
+            <label for="progressiveDuration" class="text-xs text-muted-foreground">
+              Reach targets after
+            </label>
+            {@render slider({
+              id: 'progressiveDuration',
+              ...PROGRESSIVE_HOURS,
+              value: progressiveDurationHours,
+              'aria-valuetext': `${progressiveDurationHours} ${progressiveDurationHours === 1 ? 'hour' : 'hours'}`,
+              oninput: event => {
+                progressiveDurationHours = event.currentTarget.valueAsNumber;
+                updateValue('progressiveDurationHours', progressiveDurationHours);
+              },
+            })}
+          </div>
+          <div class="grid grid-cols-2 gap-x-3">
+            <div class="min-w-0">
+              {@render rateField('targetUpload', 'Target upload', targetUploadRate, '', value => {
+                targetUploadRate = value;
+                updateValue('targetUploadRate', value);
+              })}
+              <RateRamp
+                name="Upload"
+                start={uploadRate}
+                target={targetUploadRate}
+                hours={progressiveDurationHours}
+                color="text-stat-upload"
+              />
+            </div>
+            <div class="min-w-0">
+              {@render rateField(
+                'targetDownload',
+                'Target download',
+                targetDownloadRate,
+                isComplete ? NO_DOWNLOAD : '',
+                value => {
+                  targetDownloadRate = value;
+                  updateValue('targetDownloadRate', value);
+                }
+              )}
+              {#if !isComplete}
+                <RateRamp
+                  name="Download"
+                  start={downloadRate}
+                  target={targetDownloadRate}
+                  hours={progressiveDurationHours}
+                  color="text-stat-download"
+                />
+              {/if}
+            </div>
+          </div>
         </div>
       {/if}
       <div class="grid gap-x-3 @sm:grid-cols-2">
