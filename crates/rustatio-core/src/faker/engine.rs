@@ -124,10 +124,14 @@ pub(super) struct AnnouncePlan {
 
 impl AnnouncePlan {
     pub(super) async fn execute(&self) -> Result<AnnounceResponse> {
-        self.tracker_client
-            .announce(&self.tracker_url, &self.request)
-            .await
-            .map_err(FakerError::from)
+        let response = self.tracker_client.announce(&self.tracker_url, &self.request).await?;
+        // Some trackers answer normally and only say in a warning that they reject the torrent.
+        match response.warning {
+            Some(warning) if RatioFaker::is_missing_torrent_message(&warning) => {
+                Err(TrackerError::TrackerFailure(warning).into())
+            }
+            _ => Ok(response),
+        }
     }
 }
 
@@ -216,6 +220,11 @@ impl RatioFaker {
             || message.contains("unknown torrent")
             || message.contains("torrent deleted")
             || message.contains("torrent does not exist")
+            || message.contains("torrent removed")
+            || message.contains("torrent has been removed")
+            || message.contains("torrent has been deleted")
+            || message.contains("info hash is not authorized")
+            || message.contains("not authorized for use with this tracker")
     }
 
     fn mark_tracker_invalid(&mut self, message: &str) {

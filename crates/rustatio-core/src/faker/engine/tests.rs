@@ -675,6 +675,68 @@ fn tracker_error_message_marks_missing_torrents_as_invalid() {
 }
 
 #[test]
+fn removed_torrents_are_not_retried() {
+    for reason in [
+        "Torrent removed: rejected at validation",
+        "Torrent has been deleted",
+        "info hash is not authorized with this tracker",
+        "Requested download is not authorized for use with this tracker.",
+    ] {
+        let message =
+            RatioFaker::tracker_error_message(&TrackerError::TrackerFailure(reason.to_string()));
+        assert_eq!(message, TRACKER_NOT_FOUND, "{reason}");
+    }
+    for reason in ["Passkey not authorized", "Your client is not authorized"] {
+        let message =
+            RatioFaker::tracker_error_message(&TrackerError::TrackerFailure(reason.to_string()));
+        assert_eq!(message, TRACKER_UNAVAILABLE, "{reason}");
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn start_with_warning(
+    warning: &str,
+) -> std::result::Result<RatioFaker, Box<dyn std::error::Error>> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let torrent =
+        torrent_with_announce([18; 20], format!("http://{}/announce", listener.local_addr()?));
+    let body = format!(
+        "d8:completei0e10:incompletei0e8:intervali1800e15:warning message{}:{warning}e",
+        warning.len()
+    );
+    tokio::spawn(async move {
+        if let Ok((mut stream, _)) = listener.accept().await {
+            let _ = stream.read(&mut [0u8; 2048]).await;
+            let head = "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length:";
+            let _ =
+                stream.write_all(format!("{head} {}\r\n\r\n{body}", body.len()).as_bytes()).await;
+        }
+    });
+
+    let client = reqwest::Client::builder().no_proxy().build()?;
+    let mut faker = RatioFaker::new(torrent, FakerConfig::default(), Some(client))?;
+    faker.start().await?;
+    Ok(faker)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[tokio::test]
+async fn only_a_warning_that_rejects_the_torrent_stops_it(
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let rejected = start_with_warning("info hash is not authorized with this tracker").await?;
+    assert_eq!(rejected.stats.state, FakerState::Stopped);
+    assert_eq!(rejected.stats.tracker_error.as_deref(), Some(TRACKER_NOT_FOUND));
+    assert!(rejected.stats.tracker_retry_at_ms.is_none());
+
+    let warned = start_with_warning("Please update your client").await?;
+    assert_eq!(warned.stats.state, FakerState::Running);
+    assert!(warned.stats.tracker_error.is_none());
+    Ok(())
+}
+
+#[test]
 fn tracker_invalid_stops_faker_and_clears_runtime_rates() {
     let torrent = torrent([12u8; 20]);
 

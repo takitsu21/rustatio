@@ -56,7 +56,7 @@ export function redactSecrets(text) {
 }
 
 const MISSING_TORRENT =
-  /torrent not found|not registered|unregistered torrent|unknown torrent|torrent deleted|torrent does not exist/i;
+  /torrent not found|not registered|unregistered torrent|unknown torrent|torrent deleted|torrent does not exist|torrent removed|torrent has been (?:removed|deleted)|info hash is not authorized|not authorized for use with this tracker/i;
 const RETRY = 'Rustatio will try again on its own.';
 
 // The first match wins, so the precise causes come before the general ones.
@@ -102,8 +102,9 @@ function trackerProblem(error) {
   if (MISSING_TORRENT.test(error)) {
     return {
       kind: 'error',
-      text: 'The tracker does not know this torrent',
-      detail: 'It was probably removed. Check that it still exists on the tracker website.',
+      text: 'The tracker does not accept this torrent',
+      detail:
+        'It was probably removed, so it was stopped. Check that it still exists on the tracker website.',
     };
   }
   // A tracker address can contain words such as "ssl", which say nothing about the cause
