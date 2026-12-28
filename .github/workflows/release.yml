@@ -203,7 +203,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.prepare-release.outputs.tag }}
         run: |
-          gh release upload "$TAG" target/x86_64-unknown-linux-gnu/release/rustatio --clobber
+          cp target/x86_64-unknown-linux-gnu/release/rustatio rustatio-cli
+          gh release upload "$TAG" rustatio-cli --clobber
 
   build-server:
     name: Build Server (${{ matrix.target }})
