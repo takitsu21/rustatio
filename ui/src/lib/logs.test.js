@@ -136,12 +136,28 @@ test('does not mistake words in the tracker address for the cause', () => {
 });
 
 test('does not promise a retry when the tracker lost the torrent', () => {
-  const issue = describe(
-    'Periodic announce failed, will retry next cycle: Tracker error: Tracker returned error: Torrent not registered',
-    'warn'
-  );
-  assert.equal(issue.kind, 'error');
-  assert.doesNotMatch(issue.detail, /try again/);
+  for (const reason of [
+    'Torrent not registered',
+    'Torrent removed: rejected at validation',
+    'info hash is not authorized with this tracker',
+  ]) {
+    const issue = describe(
+      `Periodic announce failed, stopping faker: Tracker error: Tracker returned error: ${reason}`,
+      'warn'
+    );
+    assert.equal(issue.kind, 'error', reason);
+    assert.doesNotMatch(issue.detail, /try again/);
+  }
+});
+
+test('explains a rejection that arrives when the download finishes', () => {
+  const failed = outcome =>
+    describe(
+      `Completion announce failed, ${outcome}: Tracker error: Tracker returned error: Torrent has been deleted`,
+      'error'
+    );
+  assert.equal(failed('stopping faker').text, 'The tracker does not accept this torrent');
+  assert.match(failed('continuing').text, /was not told that the download finished/);
 });
 
 test('hides debugging lines but never an unknown problem', () => {
