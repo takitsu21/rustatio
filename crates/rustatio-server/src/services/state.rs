@@ -10,6 +10,7 @@ use super::settings::Settings;
 use futures::{stream, StreamExt};
 use rustatio_core::faker::FakerStats;
 use rustatio_core::grid::InstanceSummary;
+use rustatio_core::logger::{with_instance_context, InstanceContext};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -148,11 +149,16 @@ impl AppState {
             let summary = Arc::new(persisted.torrent.clone());
             let torrent = Arc::new(persisted.torrent.to_info());
 
-            match rustatio_core::faker::RatioFaker::new(
-                Arc::clone(&torrent),
-                faker_config,
-                Some(self.http_client().await),
-            ) {
+            let http_client = self.http_client().await;
+            let log_context = Arc::new(InstanceContext::new(id, &torrent.name));
+            let built = with_instance_context(&log_context, || {
+                rustatio_core::faker::RatioFaker::new(
+                    Arc::clone(&torrent),
+                    faker_config,
+                    Some(http_client),
+                )
+            });
+            match built {
                 Ok(faker) => {
                     let mut restored_stats = runtime.map_or_else(
                         || rustatio_core::faker::RatioFaker::stats_from_config(&persisted.config),
@@ -866,11 +872,15 @@ impl AppState {
         existing: ExistingInstanceState,
     ) -> Result<FakerInstance, ServiceError> {
         let torrent_info_hash = context.torrent.info_hash;
-        let faker = rustatio_core::faker::RatioFaker::new(
-            Arc::clone(&context.torrent),
-            faker_config,
-            Some(self.http_client().await),
-        )?
+        let http_client = self.http_client().await;
+        let log_context = Arc::new(InstanceContext::new(&context.id, &context.torrent.name));
+        let faker = with_instance_context(&log_context, || {
+            rustatio_core::faker::RatioFaker::new(
+                Arc::clone(&context.torrent),
+                faker_config,
+                Some(http_client),
+            )
+        })?
         .with_seed_time(existing.seed_time);
 
         Ok(FakerInstance {

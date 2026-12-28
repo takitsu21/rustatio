@@ -113,12 +113,6 @@ thread_local! {
     static INSTANCE_CONTEXT: RefCell<Option<Arc<InstanceContext>>> = const { RefCell::new(None) };
 }
 
-/// Set the instance context for the current thread
-pub fn set_instance_context(instance_id: Option<u32>) {
-    INSTANCE_CONTEXT
-        .set(instance_id.map(|instance_id| Arc::new(InstanceContext::new(instance_id, ""))));
-}
-
 /// Puts the previous instance context back when dropped, so a panic restores it too.
 struct RestoreContext(Option<Arc<InstanceContext>>);
 
@@ -126,6 +120,12 @@ impl Drop for RestoreContext {
     fn drop(&mut self) {
         INSTANCE_CONTEXT.set(self.0.take());
     }
+}
+
+/// Run a function with its log lines labelled by instance.
+pub fn with_instance_context<T>(context: &Arc<InstanceContext>, run: impl FnOnce() -> T) -> T {
+    let _restore = RestoreContext(INSTANCE_CONTEXT.replace(Some(Arc::clone(context))));
+    run()
 }
 
 /// Run a future with its log lines labelled by instance.
@@ -137,11 +137,7 @@ pub async fn in_instance_context<F: Future>(
     future: F,
 ) -> F::Output {
     let mut future = pin!(future);
-    poll_fn(|cx| {
-        let _restore = RestoreContext(INSTANCE_CONTEXT.replace(Some(Arc::clone(context))));
-        future.as_mut().poll(cx)
-    })
-    .await
+    poll_fn(|cx| with_instance_context(context, || future.as_mut().poll(cx))).await
 }
 
 /// Id of the instance whose code is running, if any
@@ -446,9 +442,8 @@ mod tests {
 
     #[test]
     fn test_instance_context_prefix() {
-        set_instance_context(Some(7));
-        assert_eq!(get_instance_prefix(), "[7] ");
-        set_instance_context(None);
+        let context = Arc::new(InstanceContext::new(7, ""));
+        with_instance_context(&context, || assert_eq!(get_instance_prefix(), "[7] "));
         assert_eq!(get_instance_prefix(), "");
     }
 
@@ -472,17 +467,16 @@ mod tests {
             (before, get_instance_prefix(), current_instance_id())
         }));
 
-        set_instance_context(None);
         assert!(future.as_mut().poll(&mut cx).is_pending());
         assert_eq!(get_instance_prefix(), "");
-        set_instance_context(Some(2));
-        assert_eq!(
-            future.as_mut().poll(&mut cx),
-            Poll::Ready(("[abc] ".to_string(), "[abc] ".to_string(), Some("1".to_string())))
-        );
-        assert_eq!(get_instance_prefix(), "[2] ");
-        assert_eq!(current_instance_id().as_deref(), Some("2"));
-        set_instance_context(None);
+        with_instance_context(&Arc::new(InstanceContext::new(2, "")), || {
+            assert_eq!(
+                future.as_mut().poll(&mut cx),
+                Poll::Ready(("[abc] ".to_string(), "[abc] ".to_string(), Some("1".to_string())))
+            );
+            assert_eq!(get_instance_prefix(), "[2] ");
+            assert_eq!(current_instance_id().as_deref(), Some("2"));
+        });
     }
 
     #[test]
@@ -490,7 +484,6 @@ mod tests {
         use std::panic::{catch_unwind, AssertUnwindSafe};
         use std::task::{Context, Waker};
 
-        set_instance_context(None);
         let context = Arc::new(InstanceContext::new(1, "abc"));
         let mut future = pin!(in_instance_context(&context, async { panic!("expected") }));
         let result = catch_unwind(AssertUnwindSafe(|| {

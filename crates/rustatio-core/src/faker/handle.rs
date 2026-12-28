@@ -216,10 +216,13 @@ impl RatioFakerHandle {
         config: FakerConfig,
         http_client: Option<reqwest::Client>,
     ) -> Result<()> {
-        let mut guard = self.inner.lock().await;
-        let result = guard.update_config(config, http_client);
-        let _ = self.stats_tx.send(guard.stats_snapshot());
-        result
+        in_instance_context(&self.context, async {
+            let mut guard = self.inner.lock().await;
+            let result = guard.update_config(config, http_client);
+            let _ = self.stats_tx.send(guard.stats_snapshot());
+            result
+        })
+        .await
     }
 
     /// Replace the HTTP client used for tracker traffic.

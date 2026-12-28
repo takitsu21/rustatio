@@ -1,4 +1,5 @@
 use rustatio_core::faker::{FakerConfig, FakerError, FakerStats, RatioFaker, RatioFakerHandle};
+use rustatio_core::logger::{with_instance_context, InstanceContext};
 use rustatio_core::torrent::{TorrentInfo, TorrentSummary};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -125,8 +126,11 @@ pub fn build_instance(
 ) -> Result<WasmFakerInstance, FakerError> {
     let torrent = Arc::new(torrent.without_files());
     let summary = Arc::new(torrent.summary());
-    let faker =
-        RatioFaker::new(Arc::clone(&torrent), config.clone(), None)?.with_seed_time(seed.seed_time);
+    let context = Arc::new(InstanceContext::new(id, &torrent.name));
+    let faker = with_instance_context(&context, || {
+        RatioFaker::new(Arc::clone(&torrent), config.clone(), None)
+    })?
+    .with_seed_time(seed.seed_time);
 
     Ok(WasmFakerInstance {
         faker: RatioFakerHandle::new(id, faker),

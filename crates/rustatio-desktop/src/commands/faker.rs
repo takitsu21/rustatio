@@ -1,5 +1,5 @@
 use rustatio_core::faker::{FakerConfig, FakerStats, RatioFaker, RatioFakerHandle};
-use rustatio_core::logger::{in_instance_context, InstanceContext};
+use rustatio_core::logger::{in_instance_context, with_instance_context, InstanceContext};
 use rustatio_core::torrent::TorrentInfo;
 use rustatio_core::validation;
 use rustatio_watch::types::InstanceSource;
@@ -93,11 +93,12 @@ async fn build_and_start_faker(
     torrent: &Arc<TorrentInfo>,
     setup: &StartSetup,
 ) -> Result<RatioFaker, String> {
-    let mut faker = match RatioFaker::new(
-        Arc::clone(torrent),
-        setup.config.clone(),
-        Some(state.http_client().await),
-    ) {
+    let http_client = state.http_client().await;
+    let context = Arc::new(InstanceContext::new(instance_id, &torrent.name));
+    let built = with_instance_context(&context, || {
+        RatioFaker::new(Arc::clone(torrent), setup.config.clone(), Some(http_client))
+    });
+    let mut faker = match built {
         Ok(faker) => faker.with_seed_time(setup.seed_time),
         Err(error) => {
             let error_msg = format!("Failed to create faker: {error}");
@@ -106,7 +107,6 @@ async fn build_and_start_faker(
         }
     };
 
-    let context = Arc::new(InstanceContext::new(instance_id, &torrent.name));
     if let Err(error) = in_instance_context(&context, faker.start()).await {
         let error_msg = format!("Failed to start faker: {error}");
         log_and_emit!(app, instance_id, error, "{}", error_msg);

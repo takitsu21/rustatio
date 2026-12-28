@@ -5,6 +5,7 @@ use super::watch::WatchService;
 use rustatio_core::faker::{
     should_delete_instance, stats_dirty, FakerState, FakerStats, RatioFakerHandle,
 };
+use rustatio_core::logger::{with_instance_context, InstanceContext};
 use rustatio_core::retry::{should_log_retry_failure, RetryQueue};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -19,12 +20,19 @@ struct Batch {
     verified_deletions: Vec<String>,
 }
 
+/// Attach the instance to a line logged outside its handle.
+fn log_for(id: &str, log: impl FnOnce()) {
+    with_instance_context(&Arc::new(InstanceContext::new(id, "")), log);
+}
+
 fn log_file_delete_error(attempt: u32, id: &str, error: &str) {
-    if should_log_retry_failure(attempt) {
-        tracing::warn!("Workflow could not delete torrent file for instance {id}: {error}");
-    } else {
-        tracing::debug!("Workflow could not delete torrent file for instance {id}: {error}");
-    }
+    log_for(id, || {
+        if should_log_retry_failure(attempt) {
+            tracing::warn!("Workflow could not delete torrent file for instance {id}: {error}");
+        } else {
+            tracing::debug!("Workflow could not delete torrent file for instance {id}: {error}");
+        }
+    });
 }
 
 struct Scheduled {
@@ -200,7 +208,9 @@ async fn update_one(state: &AppState, item: &Scheduled, before: &FakerStats) -> 
     };
     if let Err(error) = result {
         let action = if should_retry { "tracker recovery" } else { "update" };
-        tracing::warn!("Scheduler: {} failed for instance {}: {}", action, item.id, error);
+        log_for(&item.id, || {
+            tracing::warn!("Scheduler: {} failed for instance {}: {}", action, item.id, error);
+        });
         return None;
     }
     if should_retry {
@@ -261,7 +271,9 @@ async fn finish_deletions(
         }
     }
     for (id, error) in failures {
-        tracing::warn!("Workflow could not delete instance {id}: {}", error.message_for(&id));
+        log_for(&id, || {
+            tracing::warn!("Workflow could not delete instance {id}: {}", error.message_for(&id));
+        });
         batch.updated.push(id);
         batch.dirty = true;
     }
@@ -377,6 +389,19 @@ mod tests {
         stats.delete_torrent_file = delete_file;
         stats.post_stop_action = PostStopAction::DeleteInstance;
         stats
+    }
+
+    #[test]
+    fn scheduler_warnings_carry_their_instance() {
+        use tracing_subscriber::layer::SubscriberExt;
+
+        let (sender, mut receiver) = tokio::sync::broadcast::channel(8);
+        let layer = crate::util::logging::BroadcastLayer::new(sender);
+        tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
+            super::log_file_delete_error(1, "a", "denied");
+        });
+
+        assert_eq!(receiver.try_recv().ok().and_then(|event| event.instance).as_deref(), Some("a"));
     }
 
     #[tokio::test]

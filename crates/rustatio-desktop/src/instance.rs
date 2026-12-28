@@ -4,6 +4,7 @@ use crate::error::AppError;
 use crate::state::{now_secs, AppState};
 use rustatio_core::faker::{FakerConfig, FakerStats, RatioFaker, RatioFakerHandle};
 use rustatio_core::grid::InstanceSummary;
+use rustatio_core::logger::{with_instance_context, InstanceContext};
 use rustatio_core::torrent::{TorrentInfo, TorrentSummary};
 use rustatio_watch::types::InstanceSource;
 use serde::{Deserialize, Serialize};
@@ -71,9 +72,12 @@ impl AppState {
         self.resolve_client_version(&mut config).await;
         let torrent = Arc::new(torrent.without_files());
         let summary = Arc::new(torrent.summary());
-        let faker =
-            RatioFaker::new(Arc::clone(&torrent), config.clone(), Some(self.http_client().await))
-                .map_err(AppError::Create)?;
+        let http_client = self.http_client().await;
+        let context = Arc::new(InstanceContext::new(id, &torrent.name));
+        let faker = with_instance_context(&context, || {
+            RatioFaker::new(Arc::clone(&torrent), config.clone(), Some(http_client))
+        })
+        .map_err(AppError::Create)?;
 
         Ok(FakerInstance {
             faker: Arc::new(RatioFakerHandle::new(id, faker)),
