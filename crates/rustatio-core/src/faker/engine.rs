@@ -8,7 +8,7 @@ use crate::protocol::tracker::{
     AnnounceRequest, AnnounceResponse, ScrapeResponse, TrackerClient, TrackerError, TrackerEvent,
 };
 use crate::torrent::{ClientConfig, TorrentInfo};
-use crate::{log_debug, log_info, log_trace, log_warn};
+use crate::{log_debug, log_error, log_info, log_trace, log_warn};
 use instant::Instant;
 use rand::RngExt;
 use std::sync::Arc;
@@ -124,10 +124,14 @@ pub(super) struct AnnouncePlan {
 
 impl AnnouncePlan {
     pub(super) async fn execute(&self) -> Result<AnnounceResponse> {
-        self.tracker_client
-            .announce(&self.tracker_url, &self.request)
-            .await
-            .map_err(FakerError::from)
+        let response = self.tracker_client.announce(&self.tracker_url, &self.request).await?;
+        // Some trackers answer normally and only say in a warning that they reject the torrent.
+        match response.warning {
+            Some(warning) if RatioFaker::is_missing_torrent_message(&warning) => {
+                Err(TrackerError::TrackerFailure(warning).into())
+            }
+            _ => Ok(response),
+        }
     }
 }
 
@@ -216,6 +220,16 @@ impl RatioFaker {
             || message.contains("unknown torrent")
             || message.contains("torrent deleted")
             || message.contains("torrent does not exist")
+            || message.contains("torrent removed")
+            || message.contains("torrent has been removed")
+            || message.contains("torrent has been deleted")
+            || message.contains("info hash is not authorized")
+            || message.contains("not authorized for use with this tracker")
+    }
+
+    fn rejects_torrent(error: &FakerError) -> bool {
+        matches!(error, FakerError::TrackerError(error)
+            if Self::tracker_error_message(error) == TRACKER_NOT_FOUND)
     }
 
     fn mark_tracker_invalid(&mut self, message: &str) {
@@ -478,7 +492,17 @@ impl RatioFaker {
     fn apply_completion_result(&mut self, result: Result<AnnounceResponse>) {
         match result {
             Ok(response) => self.record_announce_peers(&response),
-            Err(error) => log_warn!("Completion announce failed, continuing: {}", error),
+            Err(error) => {
+                // Only a rejected torrent matters here, the next announce retries the rest.
+                if Self::rejects_torrent(&error) {
+                    self.note_announce_failure(&error);
+                }
+                if matches!(self.stats.state, FakerState::Stopped) {
+                    log_error!("Completion announce failed, stopping faker: {}", error);
+                } else {
+                    log_warn!("Completion announce failed, continuing: {}", error);
+                }
+            }
         }
     }
 
@@ -498,9 +522,9 @@ impl RatioFaker {
             Err(e) => {
                 self.note_announce_failure(&e);
                 if matches!(self.stats.state, FakerState::Stopped) {
-                    log_warn!("Initial announce failed, stopping faker: {}", e);
+                    log_error!("Initial announce failed, stopping faker: {}", e);
                 } else {
-                    log_warn!("Initial announce failed, will retry on next cycle: {}", e);
+                    log_error!("Initial announce failed, will retry on next cycle: {}", e);
                 }
             }
         }
@@ -954,7 +978,11 @@ impl RatioFaker {
             }
             Err(e) => {
                 self.note_announce_failure(&e);
-                log_warn!("Periodic announce failed, will retry next cycle: {}", e);
+                if matches!(self.stats.state, FakerState::Stopped) {
+                    log_error!("Periodic announce failed, stopping faker: {}", e);
+                } else {
+                    log_error!("Periodic announce failed, will retry next cycle: {}", e);
+                }
             }
         }
     }
@@ -1008,6 +1036,10 @@ impl RatioFaker {
     /// Non-async stats snapshot (for synchronous exit-save contexts)
     pub fn stats_snapshot(&self) -> FakerStats {
         self.stats.clone()
+    }
+
+    pub fn torrent_name(&self) -> &str {
+        &self.torrent.name
     }
 
     pub fn peer_id(&self) -> &str {

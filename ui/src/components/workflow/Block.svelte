@@ -15,13 +15,17 @@
 </script>
 
 <div
-  class="blockbox"
-  class:vertical={!!edit}
-  class:selected={selected() === id || (selected() === null && picked)}
-  class:condition
-  class:grouped={data.conditions}
-  class:trigger={data.kind === 'update'}
-  class:destructive={data.kind === 'delete_file'}
+  class={[
+    'blockbox',
+    {
+      vertical: edit,
+      selected: selected() === id || (selected() === null && picked),
+      condition,
+      grouped: data.conditions,
+      trigger: data.kind === 'update',
+      destructive: data.kind === 'delete_file',
+    },
+  ]}
 >
   {#if data.kind !== 'update'}<Handle
       type="target"
@@ -59,8 +63,8 @@
     <strong>{text}</strong>
   {/if}
   {#each outputs(data.kind) as port (port)}
-    {@const yes = port === 'next'}
-    {#if condition}<span class:no={!yes}>{yes ? 'Yes' : 'No'}</span>{/if}
+    {const yes = $derived(port === 'next')}
+    {#if condition}<span class={{ no: !yes }}>{yes ? 'Yes' : 'No'}</span>{/if}
     <Handle
       type="source"
       class={links?.compatible(id, port) ? 'compatible' : ''}

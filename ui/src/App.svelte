@@ -105,7 +105,9 @@
   let clients = $derived(clientInfos.map(c => ({ id: c.id, name: c.name })));
 
   // Logs
-  let logs = $state([]);
+  // Every instance writes here, so keep enough lines for the history of a single torrent.
+  const MAX_LOGS = 5000;
+  let logs = $state.raw([]);
   let showLogs = $state(false);
 
   // RAF batching for log events — accumulate in plain array, flush once per frame
@@ -680,7 +682,7 @@
 
           const newLogs = logs.concat(logBuffer);
           logBuffer = [];
-          logs = newLogs.length > 500 ? newLogs.slice(-500) : newLogs;
+          logs = newLogs.length > MAX_LOGS ? newLogs.slice(-MAX_LOGS) : newLogs;
         });
       }
     });
@@ -1855,7 +1857,7 @@
           <GridView {clientInfos} />
         </div>
       {:else if $viewMode === 'watch'}
-        <div class="min-h-0 flex-1 overflow-y-auto p-3">
+        <div class="relative min-h-0 flex-1 overflow-y-auto p-3">
           <WatchView />
         </div>
       {:else}
@@ -1867,7 +1869,7 @@
           {resumeFaking}
           {manualUpdate}
         />
-        <div class="min-h-0 flex-1 overflow-y-auto p-3">
+        <div class="relative min-h-0 flex-1 overflow-y-auto p-3">
           <div class="max-w-7xl mx-auto">
             <!-- CORS Proxy Settings -->
             <ProxySettings />
@@ -1896,127 +1898,151 @@
                 </button>
               </div>
             {/if}
-            <!-- Torrent Selection & Configuration -->
-            <div class="mb-2 grid grid-cols-1 gap-2 md:grid-cols-2">
-              <div class="flex min-w-0 flex-col gap-2 self-start">
-                <TorrentSelector torrent={$activeInstance?.torrent} {selectTorrent} {formatBytes} />
+            <!-- Wide: cards beside the configuration and graph. Below xl: cards in pairs, then the
+                 configuration and graph at full width -->
+            <div class="mb-2 grid grid-cols-1 gap-2 xl:grid-cols-2">
+              <div
+                class="grid min-w-0 grid-cols-1 gap-2 md:grid-cols-2 xl:flex xl:flex-col {$activeInstance?.workflow
+                  ? 'md:grid-rows-[auto_auto_1fr]'
+                  : ''}"
+              >
+                <TorrentSelector
+                  torrent={$activeInstance?.torrent}
+                  completionPercent={$activeInstance?.completionPercent ?? 100}
+                  {selectTorrent}
+                  {formatBytes}
+                />
                 {#if $activeInstance}
                   {#key $activeInstance.id}
-                    <Automation
-                      instance={$activeInstance}
-                      save={saveWorkflow}
-                      edit={instance => (editingWorkflow = instance)}
-                      manage={() => {
-                        settingsTab = 'workflows';
-                        showSettings = true;
-                      }}
-                    />
+                    <!-- The workflow diagram is as tall as the three other cards together -->
+                    <div
+                      class="flex min-w-0 flex-col {$activeInstance.workflow
+                        ? 'md:col-start-2 md:row-span-3 md:row-start-1 md:self-start xl:self-stretch'
+                        : ''}"
+                    >
+                      <Automation
+                        instance={$activeInstance}
+                        save={saveWorkflow}
+                        edit={instance => (editingWorkflow = instance)}
+                        manage={() => {
+                          settingsTab = 'workflows';
+                          showSettings = true;
+                        }}
+                      />
+                    </div>
                   {/key}
+                {/if}
+
+                <!-- Legacy threshold and torrent progress -->
+                {#if $activeInstance}
+                  {const hasActiveStopCondition = $derived(
+                    $activeInstance.stopAtRatioEnabled ||
+                      $activeInstance.stopAtUploadedEnabled ||
+                      $activeInstance.stopAtDownloadedEnabled ||
+                      $activeInstance.stopAtSeedTimeEnabled
+                  )}
+                  {const isLeeching = $derived(($activeInstance.completionPercent ?? 100) < 100)}
+                  {const showProgressBars = $derived(
+                    !$activeInstance.workflow &&
+                      (hasActiveStopCondition || isLeeching) &&
+                      $activeInstance?.stats
+                  )}
+
+                  {#if showProgressBars}
+                    <div class="md:col-span-2">
+                      <ProgressBars
+                        stats={$activeInstance.stats}
+                        completionPercent={$activeInstance.completionPercent ?? 100}
+                        torrentSize={$activeInstance.torrent?.total_size ?? 0}
+                        stopAtRatioEnabled={$activeInstance.stopAtRatioEnabled}
+                        stopAtRatio={$activeInstance.effectiveStopAtRatio ??
+                          $activeInstance.stopAtRatio}
+                        stopAtUploadedEnabled={$activeInstance.stopAtUploadedEnabled}
+                        stopAtUploadedGB={$activeInstance.stopAtUploadedGB}
+                        stopAtDownloadedEnabled={$activeInstance.stopAtDownloadedEnabled}
+                        stopAtDownloadedGB={$activeInstance.stopAtDownloadedGB}
+                        stopAtSeedTimeEnabled={$activeInstance.stopAtSeedTimeEnabled}
+                        stopAtSeedTimeHours={$activeInstance.stopAtSeedTimeHours}
+                        {formatBytes}
+                        {formatDuration}
+                      />
+                    </div>
+                  {/if}
+                {/if}
+
+                <!-- Session & Total Stats -->
+                {#if $activeInstance?.stats}
+                  <SessionStats stats={$activeInstance.stats} {formatBytes} {formatDuration} />
+                  <TotalStats
+                    stats={$activeInstance.stats}
+                    torrent={$activeInstance.torrent}
+                    {formatBytes}
+                  />
                 {/if}
               </div>
 
               {#if $activeInstance}
-                <ConfigurationForm
-                  {clients}
-                  {clientVersions}
-                  selectedClient={$activeInstance.selectedClient}
-                  selectedClientVersion={$activeInstance.selectedClientVersion}
-                  port={$activeInstance.port}
-                  currentForwardedPort={getForwardedPort(networkStatus)}
-                  vpnPortSyncVisible={isServerMode}
-                  networkStatusConfigured={isServerMode ? isNetworkConfigured(networkStatus) : true}
-                  vpnPortSyncEnabled={isServerMode ? getVpnPortSyncEnabled(networkStatus) : false}
-                  {networkStatusError}
-                  vpnPortSync={$activeInstance.vpnPortSync}
-                  uploadRate={$activeInstance.uploadRate}
-                  downloadRate={$activeInstance.downloadRate}
-                  completionPercent={$activeInstance.completionPercent}
-                  initialUploaded={$activeInstance.initialUploaded}
-                  updateIntervalSeconds={$activeInstance.updateIntervalSeconds}
-                  scrapeInterval={$activeInstance.scrapeInterval}
-                  randomizeRates={$activeInstance.randomizeRates}
-                  randomRangePercent={$activeInstance.randomRangePercent}
-                  idleWhenNoLeechers={$activeInstance.idleWhenNoLeechers}
-                  idleWhenNoSeeders={$activeInstance.idleWhenNoSeeders}
-                  progressiveRatesEnabled={$activeInstance.progressiveRatesEnabled}
-                  targetUploadRate={$activeInstance.targetUploadRate}
-                  targetDownloadRate={$activeInstance.targetDownloadRate}
-                  progressiveDurationHours={$activeInstance.progressiveDurationHours}
-                  isRunning={$activeInstance.isRunning || false}
-                  onRefreshClientVersions={() => refreshClientInfos(true)}
-                  isRefreshingClientVersions={clientInfosRefreshing}
-                  onUpdate={updates => {
-                    // Reset cumulative stats if user changes initial values
-                    if (
-                      updates.initialUploaded !== undefined ||
-                      updates.completionPercent !== undefined
-                    ) {
-                      updates.cumulativeUploaded = 0;
-                      updates.cumulativeDownloaded = 0;
-                    }
-                    instanceActions.updateInstance($activeInstance.id, updates);
-                    // Sync config to server (debounced) so it persists across page refreshes
-                    syncConfigToServer($activeInstance.id);
-                  }}
-                />
+                <div class="flex min-w-0 flex-col gap-2">
+                  <ConfigurationForm
+                    {clients}
+                    {clientVersions}
+                    selectedClient={$activeInstance.selectedClient}
+                    selectedClientVersion={$activeInstance.selectedClientVersion}
+                    port={$activeInstance.port}
+                    currentForwardedPort={getForwardedPort(networkStatus)}
+                    vpnPortSyncVisible={isServerMode}
+                    networkStatusConfigured={isServerMode
+                      ? isNetworkConfigured(networkStatus)
+                      : true}
+                    vpnPortSyncEnabled={isServerMode ? getVpnPortSyncEnabled(networkStatus) : false}
+                    {networkStatusError}
+                    vpnPortSync={$activeInstance.vpnPortSync}
+                    uploadRate={$activeInstance.uploadRate}
+                    downloadRate={$activeInstance.downloadRate}
+                    completionPercent={$activeInstance.completionPercent}
+                    initialUploaded={$activeInstance.initialUploaded}
+                    updateIntervalSeconds={$activeInstance.updateIntervalSeconds}
+                    scrapeInterval={$activeInstance.scrapeInterval}
+                    randomizeRates={$activeInstance.randomizeRates}
+                    randomRangePercent={$activeInstance.randomRangePercent}
+                    idleWhenNoLeechers={$activeInstance.idleWhenNoLeechers}
+                    idleWhenNoSeeders={$activeInstance.idleWhenNoSeeders}
+                    progressiveRatesEnabled={$activeInstance.progressiveRatesEnabled}
+                    targetUploadRate={$activeInstance.targetUploadRate}
+                    targetDownloadRate={$activeInstance.targetDownloadRate}
+                    progressiveDurationHours={$activeInstance.progressiveDurationHours}
+                    isRunning={$activeInstance.isRunning || false}
+                    onRefreshClientVersions={() => refreshClientInfos(true)}
+                    isRefreshingClientVersions={clientInfosRefreshing}
+                    onUpdate={updates => {
+                      // Reset cumulative stats if user changes initial values
+                      if (
+                        updates.initialUploaded !== undefined ||
+                        updates.completionPercent !== undefined
+                      ) {
+                        updates.cumulativeUploaded = 0;
+                        updates.cumulativeDownloaded = 0;
+                      }
+                      instanceActions.updateInstance($activeInstance.id, updates);
+                      // Sync config to server (debounced) so it persists across page refreshes
+                      syncConfigToServer($activeInstance.id);
+                    }}
+                  />
+                  {#if $activeInstance.stats}
+                    <!-- Performance & Peer Analytics (merged) -->
+                    <RateGraph
+                      stats={$activeInstance.stats}
+                      {formatDuration}
+                      visible={windowVisible}
+                    />
+                  {/if}
+                </div>
               {/if}
             </div>
 
-            <!-- Legacy threshold and torrent progress -->
-            {#if $activeInstance}
-              {@const hasActiveStopCondition =
-                $activeInstance.stopAtRatioEnabled ||
-                $activeInstance.stopAtUploadedEnabled ||
-                $activeInstance.stopAtDownloadedEnabled ||
-                $activeInstance.stopAtSeedTimeEnabled}
-              {@const isLeeching = ($activeInstance.completionPercent ?? 100) < 100}
-              {@const showProgressBars =
-                !$activeInstance.workflow &&
-                (hasActiveStopCondition || isLeeching) &&
-                $activeInstance?.stats}
-
-              <div class="mb-2">
-                {#if showProgressBars}
-                  <ProgressBars
-                    stats={$activeInstance.stats}
-                    completionPercent={$activeInstance.completionPercent ?? 100}
-                    torrentSize={$activeInstance.torrent?.total_size ?? 0}
-                    stopAtRatioEnabled={$activeInstance.stopAtRatioEnabled}
-                    stopAtRatio={$activeInstance.effectiveStopAtRatio ??
-                      $activeInstance.stopAtRatio}
-                    stopAtUploadedEnabled={$activeInstance.stopAtUploadedEnabled}
-                    stopAtUploadedGB={$activeInstance.stopAtUploadedGB}
-                    stopAtDownloadedEnabled={$activeInstance.stopAtDownloadedEnabled}
-                    stopAtDownloadedGB={$activeInstance.stopAtDownloadedGB}
-                    stopAtSeedTimeEnabled={$activeInstance.stopAtSeedTimeEnabled}
-                    stopAtSeedTimeHours={$activeInstance.stopAtSeedTimeHours}
-                    {formatBytes}
-                    {formatDuration}
-                  />
-                {/if}
-              </div>
-            {/if}
-
-            <!-- Stats -->
-            {#if $activeInstance?.stats}
-              <!-- Session & Total Stats -->
-              <div class="mb-2 grid grid-cols-1 gap-2 md:grid-cols-2">
-                <SessionStats stats={$activeInstance.stats} {formatBytes} {formatDuration} />
-                <TotalStats
-                  stats={$activeInstance.stats}
-                  torrent={$activeInstance.torrent}
-                  {formatBytes}
-                />
-              </div>
-
-              <!-- Performance & Peer Analytics (merged) -->
-              <div class="mb-2">
-                <RateGraph stats={$activeInstance.stats} {formatDuration} visible={windowVisible} />
-              </div>
-            {/if}
-
             <!-- Logs Section -->
             <Logs
+              instance={$activeInstance}
               bind:logs
               bind:showLogs
               onUpdate={async updates => {

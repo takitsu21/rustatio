@@ -187,7 +187,7 @@ mod tests {
         state.fakers.write().await.insert(
             id,
             FakerInstance {
-                faker: Arc::new(rustatio_core::faker::RatioFakerHandle::new(faker)),
+                faker: Arc::new(rustatio_core::faker::RatioFakerHandle::new(id, faker)),
                 torrent,
                 summary,
                 config,

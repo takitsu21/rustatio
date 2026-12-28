@@ -1,4 +1,5 @@
 use rustatio_core::faker::{FakerConfig, FakerError, FakerStats, RatioFaker, RatioFakerHandle};
+use rustatio_core::logger::{with_instance_context, InstanceContext};
 use rustatio_core::torrent::{TorrentInfo, TorrentSummary};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -118,17 +119,21 @@ pub fn put_instance(id: u32, instance: WasmFakerInstance) {
 
 /// Build the stored faker instance from a loaded torrent and config.
 pub fn build_instance(
+    id: u32,
     torrent: TorrentInfo,
     config: FakerConfig,
     seed: InstanceSeed,
 ) -> Result<WasmFakerInstance, FakerError> {
     let torrent = Arc::new(torrent.without_files());
     let summary = Arc::new(torrent.summary());
-    let faker =
-        RatioFaker::new(Arc::clone(&torrent), config.clone(), None)?.with_seed_time(seed.seed_time);
+    let context = Arc::new(InstanceContext::new(id, &torrent.name));
+    let faker = with_instance_context(&context, || {
+        RatioFaker::new(Arc::clone(&torrent), config.clone(), None)
+    })?
+    .with_seed_time(seed.seed_time);
 
     Ok(WasmFakerInstance {
-        faker: RatioFakerHandle::new(faker),
+        faker: RatioFakerHandle::new(id, faker),
         torrent,
         summary,
         config,
@@ -246,7 +251,7 @@ mod tests {
             created_at: 99,
         };
 
-        let result = build_instance(torrent, FakerConfig::default(), seed);
+        let result = build_instance(1, torrent, FakerConfig::default(), seed);
 
         assert!(result.is_ok());
         if let Ok(instance) = result {
@@ -272,7 +277,7 @@ mod tests {
             created_at: 1,
         };
         let torrent = TorrentInfo { info_hash: [1; 20], total_size: 1024, ..Default::default() };
-        put_instance(9, build_instance(torrent, FakerConfig::default(), seed)?);
+        put_instance(9, build_instance(9, torrent, FakerConfig::default(), seed)?);
 
         assert_eq!(seed_time_of(9, &[1; 20]).as_secs(), 60);
         assert!(seed_time_of(9, &[2; 20]).is_zero());
@@ -319,7 +324,7 @@ mod tests {
             tags: Vec::new(),
             created_at: 1,
         };
-        put_instance(7, build_instance(torrent, FakerConfig::default(), seed)?);
+        put_instance(7, build_instance(7, torrent, FakerConfig::default(), seed)?);
         faker(7)?.start().await?;
         assert_eq!(faker(7)?.stats_snapshot().state, FakerState::Running);
 
@@ -358,7 +363,7 @@ mod tests {
             tags: Vec::new(),
             created_at: 1,
         };
-        put_instance(8, build_instance(torrent, config, seed)?);
+        put_instance(8, build_instance(8, torrent, config, seed)?);
         faker(8)?.start().await?;
         tokio::time::sleep(Duration::from_millis(50)).await;
 

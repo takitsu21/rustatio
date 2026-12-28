@@ -37,7 +37,7 @@
   }
 </script>
 
-<article class="preset-card" class:chosen={isDefault} aria-label={preset.name}>
+<article class={['preset-card', { chosen: isDefault }]} aria-label={preset.name}>
   <header class="flex flex-wrap items-start gap-2.5">
     <span class="icon-tile">
       <PresetIcon icon={preset.icon} size={18} class="text-primary" />

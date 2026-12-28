@@ -490,13 +490,17 @@
         </tr>
 
         {#each visibleData as instance (instance.id)}
-          {@const isSelected = $selectedIds.has(instance.id)}
-          {@const completionPct = instance.torrentCompletion ?? 100}
-          {@const issue = getGridIssue(instance, details.get(String(instance.id)))}
-          {@const liveRateUp = getGridLiveRate(instance.state, instance.currentUploadRate)}
-          {@const liveRateDown = getGridLiveRate(instance.state, instance.currentDownloadRate)}
-          {@const livePeers = getGridLivePeers(instance.state, instance.seeders, instance.leechers)}
-          {@const primary = getPrimaryAction(instance.state)}
+          {const isSelected = $derived($selectedIds.has(instance.id))}
+          {const completionPct = $derived(instance.torrentCompletion ?? 100)}
+          {const issue = $derived(getGridIssue(instance, details.get(String(instance.id))))}
+          {const liveRateUp = $derived(getGridLiveRate(instance.state, instance.currentUploadRate))}
+          {const liveRateDown = $derived(
+            getGridLiveRate(instance.state, instance.currentDownloadRate)
+          )}
+          {const livePeers = $derived(
+            getGridLivePeers(instance.state, instance.seeders, instance.leechers)
+          )}
+          {const primary = $derived(getPrimaryAction(instance.state))}
           <tr
             class={cn(
               'group cursor-pointer select-none transition-colors',
@@ -526,8 +530,10 @@
 
             <!-- Name -->
             <td
-              class:sticky={pinName}
-              class="left-[1.5rem] z-10 overflow-hidden whitespace-nowrap border-b border-border/60 bg-inherit px-1.5 py-1"
+              class={[
+                'left-[1.5rem] z-10 overflow-hidden whitespace-nowrap border-b border-border/60 bg-inherit px-1.5 py-1',
+                { sticky: pinName },
+              ]}
             >
               <span class="flex items-center gap-1.5">
                 <span
@@ -738,7 +744,7 @@
       {#if action === null}
         <div class="mx-2 my-1 h-px bg-border"></div>
       {:else}
-        {@const Icon = action.icon}
+        {const Icon = $derived(action.icon)}
         <button
           class={cn(
             'flex w-full items-center gap-2.5 px-2.5 py-1.5 text-xs text-foreground transition-colors',

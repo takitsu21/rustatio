@@ -9,15 +9,18 @@ pub struct LogEvent {
     pub timestamp: u64,
     pub level: String,
     pub message: String,
+    /// Id of the instance the message is about, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
 }
 
 impl LogEvent {
-    pub fn new(level: &str, message: String) -> Self {
+    pub fn new(level: &str, message: String, instance: Option<String>) -> Self {
         let timestamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
-        Self { timestamp, level: level.to_string(), message }
+        Self { timestamp, level: level.to_string(), message, instance }
     }
 }
 

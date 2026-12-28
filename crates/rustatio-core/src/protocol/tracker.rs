@@ -1,6 +1,6 @@
 use crate::protocol::bencode;
 use crate::torrent::ClientConfig;
-use crate::{log_debug, log_error, log_info, log_trace, log_warn, proxy};
+use crate::{log_debug, log_info, log_trace, log_warn, proxy};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_bencode::value::Value;
@@ -185,7 +185,8 @@ impl<C: HttpClient> TrackerClient<C> {
         log_trace!("Tracker response status: {}", status);
 
         if let Err(error) = Self::check_status(status) {
-            log_error!("Tracker request failed with status: {}", status);
+            // The caller logs the error, at the level that fits what it was doing
+            log_debug!("Tracker request failed with status: {}", status);
             return Err(error);
         }
 
@@ -238,7 +239,7 @@ impl<C: HttpClient> TrackerClient<C> {
     ) -> Result<bencode::Dict> {
         let Ok(value) = bencode::parse(data) else {
             let preview = self.format_response_preview(data);
-            log_error!(
+            log_debug!(
                 "Failed to parse {subject} response as bencode. Response preview: {}",
                 preview
             );
@@ -247,7 +248,7 @@ impl<C: HttpClient> TrackerClient<C> {
             )));
         };
         let Value::Dict(dict) = value else {
-            log_error!("Invalid response: not a dictionary");
+            log_debug!("Invalid response: not a dictionary");
             return Err(TrackerError::InvalidResponse("Response is not a dictionary".into()));
         };
         Ok(dict)
@@ -332,13 +333,14 @@ impl<C: HttpClient> TrackerClient<C> {
             data,
             "tracker",
             "invalid response",
-            ". This usually means: invalid passkey, torrent not registered, IP blocked, or tracker requires login.",
+            // Must not read like a missing torrent, which would stop the retries
+            ". This usually means: invalid passkey, torrent no longer on the tracker, IP blocked, or tracker requires login.",
         )?;
 
         // Check for failure
         if let Some(Value::Bytes(bytes)) = dict.get(b"failure reason".as_ref()) {
             let reason = String::from_utf8_lossy(bytes).to_string();
-            log_error!("Tracker returned failure: {}", reason);
+            log_debug!("Tracker returned failure: {}", reason);
             return Err(TrackerError::TrackerFailure(reason));
         }
 

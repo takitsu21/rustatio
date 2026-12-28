@@ -25,7 +25,7 @@ services:
     container_name: rustatio
     environment:
       - PORT=8080
-      - RUST_LOG=${RUST_LOG:-trace}
+      - RUST_LOG=${RUST_LOG:-info}
       - VPN_PORT_SYNC=${VPN_PORT_SYNC:-on} # must be enabled alongisde with gluetun VPN_PORT_FORWARDING
       - GLUETUN_CONTROL_SERVER_API_KEY=${GLUETUN_API_KEY:-CHANGE_ME}
       - PUID=${PUID:-1000}

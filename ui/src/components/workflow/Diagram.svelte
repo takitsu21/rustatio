@@ -11,6 +11,9 @@
   import Block from './Block.svelte';
   import Cycle from './Cycle.svelte';
   import Group from './Group.svelte';
+  import Refit from './Refit.svelte';
+
+  const fitViewOptions = { padding: { left: 48, right: 16, y: 16 }, maxZoom: 1.1 };
 
   let { flow, goal, apply } = $props();
   const layout = untrack(() => graph(flow, true));
@@ -59,7 +62,7 @@
     bind:edges
     nodeTypes={{ block: Block }}
     fitView
-    fitViewOptions={{ padding: { left: 48, right: 16, y: 16 }, maxZoom: 1.1 }}
+    {fitViewOptions}
     minZoom={0.05}
     nodesDraggable={false}
     nodesConnectable={false}
@@ -71,6 +74,7 @@
   >
     <Background color="var(--color-input)" gap={20} />
     <Controls showLock={false} />
+    <Refit options={fitViewOptions} />
   </SvelteFlow>
 </div>
 <dialog

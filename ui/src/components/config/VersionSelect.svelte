@@ -9,6 +9,8 @@
     disabled = false,
     onchange,
     class: className = '',
+    label = undefined,
+    describedBy = undefined,
   } = $props();
 
   // Ensure a version is always selected when versions are available
@@ -33,6 +35,8 @@
   <button
     {id}
     aria-expanded={state.open}
+    aria-label={label && `${label}: ${value || 'none'}`}
+    aria-describedby={describedBy}
     type="button"
     {disabled}
     onclick={toggle}

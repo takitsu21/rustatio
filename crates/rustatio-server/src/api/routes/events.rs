@@ -200,10 +200,12 @@ mod tests {
             timestamp: 1,
             level: "info".to_string(),
             message: "hello".to_string(),
+            instance: Some("a".to_string()),
         });
         let log = next_text(&mut stream).await;
         assert!(log.contains("event: log"));
         assert!(log.contains("\"message\":\"hello\""));
+        assert!(log.contains("\"instance\":\"a\""));
 
         let _ = instance_tx.send(InstanceEvent::Deleted { id: "a".to_string() });
         let instance = next_text(&mut stream).await;

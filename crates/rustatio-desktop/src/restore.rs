@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use rustatio_core::logger::{with_instance_context, InstanceContext};
 use rustatio_watch::types::InstanceSource;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -131,11 +132,12 @@ async fn restore_instance(
     let torrent = Arc::new(persisted.torrent.to_info());
     let config = restored_config(persisted);
 
-    let faker = match rustatio_core::faker::RatioFaker::new(
-        Arc::clone(&torrent),
-        config,
-        Some(state.http_client().await),
-    ) {
+    let http_client = state.http_client().await;
+    let context = Arc::new(InstanceContext::new(id, &torrent.name));
+    let built = with_instance_context(&context, || {
+        rustatio_core::faker::RatioFaker::new(Arc::clone(&torrent), config, Some(http_client))
+    });
+    let faker = match built {
         Ok(faker) => faker,
         Err(error) => {
             log_and_emit!(app_handle, error, "Failed to restore instance {}: {}", id, error);
@@ -143,7 +145,7 @@ async fn restore_instance(
         }
     };
 
-    let handle = Arc::new(rustatio_core::faker::RatioFakerHandle::new(faker));
+    let handle = Arc::new(rustatio_core::faker::RatioFakerHandle::new(id, faker));
     let stats = restored_stats(handle.stats_snapshot(), persisted);
     handle.restore_snapshot(stats).await;
 

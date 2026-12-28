@@ -4,6 +4,7 @@ use crate::error::AppError;
 use crate::state::{now_secs, AppState};
 use rustatio_core::faker::{FakerConfig, FakerStats, RatioFaker, RatioFakerHandle};
 use rustatio_core::grid::InstanceSummary;
+use rustatio_core::logger::{with_instance_context, InstanceContext};
 use rustatio_core::torrent::{TorrentInfo, TorrentSummary};
 use rustatio_watch::types::InstanceSource;
 use serde::{Deserialize, Serialize};
@@ -63,26 +64,29 @@ impl AppState {
 
     pub async fn build_instance(
         &self,
+        id: u32,
         torrent: TorrentInfo,
         mut config: FakerConfig,
-        tags: Vec<String>,
         source: InstanceSource,
     ) -> Result<FakerInstance, AppError> {
         self.resolve_client_version(&mut config).await;
         let torrent = Arc::new(torrent.without_files());
         let summary = Arc::new(torrent.summary());
-        let faker =
-            RatioFaker::new(Arc::clone(&torrent), config.clone(), Some(self.http_client().await))
-                .map_err(AppError::Create)?;
+        let http_client = self.http_client().await;
+        let context = Arc::new(InstanceContext::new(id, &torrent.name));
+        let faker = with_instance_context(&context, || {
+            RatioFaker::new(Arc::clone(&torrent), config.clone(), Some(http_client))
+        })
+        .map_err(AppError::Create)?;
 
         Ok(FakerInstance {
-            faker: Arc::new(RatioFakerHandle::new(faker)),
+            faker: Arc::new(RatioFakerHandle::new(id, faker)),
             torrent,
             summary,
             config,
             cumulative_uploaded: 0,
             cumulative_downloaded: 0,
-            tags,
+            tags: Vec::new(),
             created_at: now_secs(),
             source,
         })
@@ -96,7 +100,8 @@ impl AppState {
         tags: Vec<String>,
     ) -> Result<(), AppError> {
         let source = InstanceSource::Manual;
-        let instance = self.build_instance(torrent, config, tags, source).await?;
+        let mut instance = self.build_instance(id, torrent, config, source).await?;
+        instance.tags = tags;
         self.fakers.write().await.insert(id, instance);
 
         if let Err(error) = self.save_state().await {
@@ -115,7 +120,7 @@ impl AppState {
         config: FakerConfig,
     ) -> Result<(), AppError> {
         let source = InstanceSource::Manual;
-        let built = self.build_instance(torrent, config, Vec::new(), source).await?;
+        let built = self.build_instance(id, torrent, config, source).await?;
         let mut fakers = self.fakers.write().await;
         let instance = fakers.get_mut(&id).ok_or(AppError::NotFound(id))?;
         if instance.torrent.info_hash == built.torrent.info_hash {

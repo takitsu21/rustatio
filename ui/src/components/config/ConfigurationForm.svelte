@@ -1,18 +1,19 @@
 <script>
+  import Button from '$lib/components/ui/button.svelte';
   import Card from '$lib/components/ui/card.svelte';
-  import Label from '$lib/components/ui/label.svelte';
   import Input from '$lib/components/ui/input.svelte';
-  import Checkbox from '$lib/components/ui/checkbox.svelte';
+  import NumberStepper from '$lib/components/ui/number-stepper.svelte';
+  import Switch from '$lib/components/ui/switch.svelte';
   import { cn } from '$lib/core/utils.js';
   import { roundPercent } from '$lib/core/format.js';
-  import { Settings, ArrowUpDown, Clock, Timer, Upload, Download, RefreshCw } from '@lucide/svelte';
-  import ClientIcon from './ClientIcon.svelte';
+  import { ArrowUpDown, Clock, MonitorDown, RefreshCw, Settings, Timer } from '@lucide/svelte';
   import ClientSelect from './ClientSelect.svelte';
+  import RateRamp from './RateRamp.svelte';
   import VersionSelect from './VersionSelect.svelte';
-  import RandomizationSettings from './RandomizationSettings.svelte';
-  import ProgressiveRateSettings from './ProgressiveRateSettings.svelte';
+  import { PROGRESSIVE_HOURS, VARIANCE_PERCENT } from './rateLimits.js';
+  import InlineHelp from '$lib/components/common/InlineHelp.svelte';
+  import SettingField from '../common/SettingField.svelte';
   import VpnPortSyncMessages from '../common/VpnPortSyncMessages.svelte';
-  import VpnPortSyncToggle from '../common/VpnPortSyncToggle.svelte';
   import {
     getVpnPortSyncFlags,
     getVpnPortSyncUpdate,
@@ -250,343 +251,411 @@
 
     updateValue('vpnPortSync', checked);
   }
+
+  // The spread is shown under the rate it changes
+  function rateNote(rate) {
+    if (!randomizeRates || !(rate > 0)) return '';
+    const spread = rate * (randomRangePercent / 100);
+    return `Varies ${(rate - spread).toFixed(0)}–${(rate + spread).toFixed(0)} KB/s`;
+  }
+
+  const NO_DOWNLOAD = 'No effect at 100% completion';
+  let isComplete = $derived(localCompletionPercent >= 100);
+  let downloadNote = $derived(
+    downloadRate > 0 && isComplete ? NO_DOWNLOAD : rateNote(downloadRate)
+  );
 </script>
 
+{#snippet heading(Icon, title)}
+  <h3
+    id="config-{title.split(' ')[0].toLowerCase()}"
+    class="mb-2 flex items-center gap-2 text-xs font-semibold text-foreground"
+  >
+    <Icon size={14} class="text-muted-foreground" aria-hidden="true" />
+    {title}
+  </h3>
+{/snippet}
+
+{#snippet toggle(id, label, help, checked, onchange, disabled = isRunning)}
+  <div class="flex h-8 items-center gap-2">
+    <Switch
+      {id}
+      aria-describedby="{id}-help"
+      {checked}
+      {disabled}
+      onchange={event => onchange(event.currentTarget.checked)}
+    />
+    <label for={id} class="text-xs text-foreground">{label}</label>
+    <InlineHelp id="{id}-help" text={help} />
+  </div>
+{/snippet}
+
+{#snippet slider(props)}
+  <div class="flex h-8 grow basis-44 items-center gap-3">
+    <input
+      type="range"
+      {...props}
+      disabled={isRunning}
+      class="h-1.5 min-w-0 flex-1 cursor-pointer appearance-none accent-primary disabled:cursor-not-allowed disabled:opacity-50"
+      style:background="linear-gradient(to right, var(--color-primary) {((props.value - props.min) /
+        (props.max - props.min)) *
+        100}%, var(--color-border) 0)"
+    />
+    <span class="min-w-[7ch] text-right text-xs tabular-nums text-foreground" aria-hidden="true">
+      {props['aria-valuetext']}
+    </span>
+  </div>
+{/snippet}
+
+{#snippet rateField(id, label, value, note, onchange)}
+  <SettingField {id} {label} {note}>
+    {#snippet children(describedBy)}
+      <NumberStepper
+        {id}
+        label={label.toLowerCase()}
+        {describedBy}
+        bind:value={() => value, onchange}
+        unit="KB/s"
+        step={50}
+        disabled={isRunning}
+        onfocus={handleFocus}
+        onblur={handleBlur}
+      />
+    {/snippet}
+  </SettingField>
+{/snippet}
+
 <Card>
-  <div class="flex h-8 items-center gap-2 border-b border-border px-2.5">
+  <div class="flex min-h-8 items-center gap-2 border-b border-border px-2.5">
     <Settings size={13} class="text-muted-foreground" />
-    <span class="flex-1 text-xs font-semibold text-foreground"> Configuration </span>
+    <h2 class="flex-1 text-xs font-semibold text-foreground">Configuration</h2>
+    {#if isRunning}
+      <span class="text-xs text-muted-foreground">Stop the instance to edit</span>
+    {/if}
   </div>
 
-  <div class="divide-y divide-border px-2.5 [&>*]:py-3">
-    <!-- Client Settings -->
-    <div class="@container">
-      <div
-        class="mb-2 flex items-center gap-2 text-[0.6875rem] font-semibold text-muted-foreground"
-      >
-        <ClientIcon clientId={selectedClient} size={14} />
-        <span>Client</span>
-        <button
-          type="button"
-          class="ml-auto rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
-          aria-label="Refresh client versions"
-          title="Refresh client versions"
-          disabled={isRefreshingClientVersions || !onRefreshClientVersions}
-          onclick={refreshVersions}
-        >
-          <RefreshCw size={12} />
-        </button>
-      </div>
-      {#if refreshError}
-        <p class="mb-2 text-xs text-stat-ratio" role="alert">{refreshError}</p>
-      {/if}
-      <div class="grid grid-cols-2 gap-3 @lg:grid-cols-3">
-        <div>
-          <Label
-            for="client"
-            class="mb-1 flex h-4 items-center text-[0.6875rem] text-muted-foreground"
-          >
-            Type
-          </Label>
+  <div class="@container divide-y divide-border px-3 [&>section]:py-3">
+    <section aria-labelledby="config-client">
+      {@render heading(MonitorDown, 'Client')}
+      <div class="grid grid-cols-2 gap-x-3 gap-y-2">
+        <SettingField id="client" label="Client type">
           <ClientSelect
+            id="client"
+            label="Client type"
             {clients}
             bind:value={selectedClient}
             disabled={isRunning}
             onchange={() => updateValue('selectedClient', selectedClient)}
           />
-        </div>
-        <div>
-          <Label
-            for="clientVersion"
-            class="mb-1 flex h-4 items-center text-[0.6875rem] text-muted-foreground"
-          >
-            Version
-          </Label>
-          <VersionSelect
-            versions={clientVersions[selectedClient] || []}
-            bind:value={selectedClientVersion}
-            disabled={isRunning}
-            onchange={() => updateValue('selectedClientVersion', selectedClientVersion)}
-          />
-          {#if versionOutdated}
-            <div class="mt-1 flex items-center justify-between gap-2 text-xs">
-              <span class="text-muted-foreground">Latest: {latestVersion}</span>
-              {#if isRunning}
-                <span class="text-muted-foreground">Stop to update</span>
-              {:else}
-                <button
-                  type="button"
-                  class="font-medium text-primary hover:underline"
-                  onclick={useLatestVersion}
-                >
-                  Use latest
-                </button>
-              {/if}
-            </div>
-          {/if}
-        </div>
-        <div class="col-span-2 @lg:col-span-1">
-          <div class="mb-1 flex h-4 items-center justify-between gap-2">
-            <Label for="port" class="text-[0.6875rem] text-muted-foreground">Port</Label>
-            {#if vpnPortSyncVisible}
-              <VpnPortSyncToggle
-                id="vpn-port-sync"
-                checked={vpnPortSync}
-                disabled={vpnFlags.disableToggle}
-                onchange={handleVpnPortSyncChange}
-                withLock
-                help="Use Gluetun's current forwarded port when available."
-              />
+        </SettingField>
+        <SettingField id="clientVersion" label="Version">
+          <div class="flex gap-2">
+            <VersionSelect
+              id="clientVersion"
+              label="Version"
+              describedBy="clientVersion-status"
+              class="min-w-0 flex-1"
+              versions={clientVersions[selectedClient] || []}
+              bind:value={selectedClientVersion}
+              disabled={isRunning}
+              onchange={() => updateValue('selectedClientVersion', selectedClientVersion)}
+            />
+            <Button
+              variant="outline"
+              size="icon"
+              class="h-8 w-8 shrink-0"
+              aria-label="Refresh client versions"
+              title="Refresh client versions"
+              disabled={isRefreshingClientVersions || !onRefreshClientVersions}
+              onclick={refreshVersions}
+            >
+              <RefreshCw size={12} class={isRefreshingClientVersions ? 'animate-spin' : ''} />
+            </Button>
+          </div>
+          <div id="clientVersion-status" class="text-xs">
+            {#if versionOutdated}
+              <div class="mt-1 flex flex-wrap justify-between gap-x-2 text-muted-foreground">
+                <span>Latest: {latestVersion}</span>
+                {#if isRunning}
+                  <span>Stop to update</span>
+                {:else}
+                  <button
+                    type="button"
+                    class="cursor-pointer font-medium text-primary hover:underline"
+                    onclick={useLatestVersion}
+                  >
+                    Use latest
+                  </button>
+                {/if}
+              </div>
+            {/if}
+            {#if refreshError}
+              <p role="alert" class="mt-1 text-stat-danger">{refreshError}</p>
             {/if}
           </div>
-          <Input
-            id="port"
-            type="number"
-            bind:value={localPort}
-            disabled={isRunning || vpnFlags.useSyncedPort}
-            min="1024"
-            max="65535"
-            class={cn(
-              'h-8 tabular-nums transition-colors',
-              vpnFlags.useSyncedPort &&
-                'border-stat-upload/50 bg-stat-upload/10 text-stat-upload placeholder:text-stat-upload/60',
-              vpnFlags.useSyncedPort &&
-                currentForwardedPort &&
-                'ring-1 ring-stat-upload/30 focus-visible:ring-stat-upload'
+        </SettingField>
+        <SettingField
+          id="port"
+          label="Port"
+          help="The port announced to trackers, from 1024 to 65535."
+        >
+          {#snippet children(describedBy)}
+            <Input
+              id="port"
+              type="number"
+              aria-describedby={describedBy}
+              bind:value={localPort}
+              disabled={isRunning || vpnFlags.useSyncedPort}
+              min="1024"
+              max="65535"
+              class={cn(
+                'tabular-nums',
+                vpnFlags.useSyncedPort &&
+                  currentForwardedPort &&
+                  'border-stat-upload/50 bg-stat-upload/10 text-stat-upload [appearance:textfield] disabled:opacity-100'
+              )}
+              onfocus={handleFocus}
+              onblur={handlePortBlur}
+              oninput={handlePortInput}
+            />
+          {/snippet}
+        </SettingField>
+        {#if vpnPortSyncVisible}
+          <div class="self-end">
+            {@render toggle(
+              'vpn-port-sync',
+              'Sync with VPN',
+              'Follow the port forwarded by Gluetun.',
+              vpnPortSync,
+              handleVpnPortSyncChange,
+              vpnFlags.disableToggle
             )}
-            onfocus={handleFocus}
-            onblur={handlePortBlur}
-            oninput={handlePortInput}
-          />
-          <VpnPortSyncMessages
-            variant="config"
-            visible={vpnPortSyncVisible}
-            configured={networkStatusConfigured}
-            enabled={vpnPortSyncEnabled}
-            unavailable={vpnFlags.unavailable}
-            synced={vpnFlags.useSyncedPort}
-            checked={vpnPortSync}
-            forwarded={currentForwardedPort}
-          />
-        </div>
-      </div>
-    </div>
-
-    <!-- Transfer Rates -->
-    <div>
-      <div
-        class="mb-2 flex items-center gap-2 text-[0.6875rem] font-semibold text-muted-foreground"
-      >
-        <ArrowUpDown size={14} />
-        <span>Transfer rates</span>
-      </div>
-      <div class="grid grid-cols-2 gap-3">
-        <div>
-          <div class="flex items-center gap-2 mb-2">
-            <Upload size={14} class="text-stat-upload" />
-            <span class="text-xs text-muted-foreground">Upload</span>
           </div>
-          <div class="flex items-center gap-2">
-            <Input
-              id="upload"
-              type="number"
-              bind:value={uploadRate}
-              disabled={isRunning}
-              min="0"
-              step="0.1"
-              class="flex-1 h-8 text-center tabular-nums"
-              onfocus={handleFocus}
-              onblur={handleBlur}
-              oninput={() => updateValue('uploadRate', uploadRate)}
-            />
-            <span class="text-[0.6875rem] text-muted-foreground">KB/s</span>
-          </div>
-        </div>
-        <div>
-          <div class="flex items-center gap-2 mb-2">
-            <Download size={14} class="text-stat-download" />
-            <span class="text-xs text-muted-foreground">Download</span>
-          </div>
-          <div class="flex items-center gap-2">
-            <Input
-              id="download"
-              type="number"
-              bind:value={downloadRate}
-              disabled={isRunning}
-              min="0"
-              step="0.1"
-              class="flex-1 h-8 text-center tabular-nums"
-              onfocus={handleFocus}
-              onblur={handleBlur}
-              oninput={() => updateValue('downloadRate', downloadRate)}
-            />
-            <span class="text-[0.6875rem] text-muted-foreground">KB/s</span>
-          </div>
-          {#if downloadRate > 0 && localCompletionPercent >= 100}
-            <p class="text-[0.6875rem] text-stat-ratio mt-1">No effect at 100% completion</p>
+          {#if !(vpnFlags.useSyncedPort && currentForwardedPort)}
+            <div class="col-span-2 -mt-1 empty:hidden">
+              <VpnPortSyncMessages
+                variant="config"
+                visible={vpnPortSyncVisible}
+                configured={networkStatusConfigured}
+                enabled={vpnPortSyncEnabled}
+                unavailable={vpnFlags.unavailable}
+                synced={vpnFlags.useSyncedPort}
+                checked={vpnPortSync}
+                forwarded={currentForwardedPort}
+              />
+            </div>
           {/if}
-        </div>
+        {/if}
       </div>
-    </div>
+    </section>
 
-    <!-- Initial State -->
-    <div>
-      <div
-        class="mb-2 flex items-center gap-2 text-[0.6875rem] font-semibold text-muted-foreground"
-      >
-        <Clock size={14} />
-        <span>Initial state</span>
+    <section aria-labelledby="config-transfer">
+      {@render heading(ArrowUpDown, 'Transfer rates')}
+      <div class="grid grid-cols-2 gap-x-3">
+        {@render rateField('upload', 'Upload', uploadRate, rateNote(uploadRate), value => {
+          uploadRate = value;
+          updateValue('uploadRate', value);
+        })}
+        {@render rateField('download', 'Download', downloadRate, downloadNote, value => {
+          downloadRate = value;
+          updateValue('downloadRate', value);
+        })}
       </div>
-      <div class="grid grid-cols-2 gap-3">
-        <div>
-          <Label for="completion" class="mb-1 block text-[0.6875rem] text-muted-foreground">
-            Completion
-          </Label>
-          <div class="flex items-center gap-2">
-            <Input
+      <div class="mt-2 flex flex-wrap gap-x-6">
+        {@render toggle(
+          'randomize',
+          'Randomize rates',
+          'Vary both rates around the values above, so they look realistic.',
+          randomizeRates,
+          checked => {
+            randomizeRates = checked;
+            updateValue('randomizeRates', checked);
+          }
+        )}
+        {#if randomizeRates}
+          {@render slider({
+            id: 'randomRange',
+            ...VARIANCE_PERCENT,
+            value: randomRangePercent,
+            'aria-label': 'Variance',
+            'aria-valuetext': `±${randomRangePercent}%`,
+            oninput: event => {
+              randomRangePercent = event.currentTarget.valueAsNumber;
+              updateValue('randomRangePercent', randomRangePercent);
+            },
+          })}
+        {/if}
+      </div>
+      {@render toggle(
+        'progressive-enabled',
+        'Progressive rates',
+        'Start at the rates above, move steadily to the targets, then stay there.',
+        progressiveRatesEnabled,
+        checked => {
+          progressiveRatesEnabled = checked;
+          updateValue('progressiveRatesEnabled', checked);
+        }
+      )}
+      {#if progressiveRatesEnabled}
+        <div class="mt-1 mb-2 border border-border p-2.5">
+          <div class="mb-1 flex flex-wrap items-center gap-x-3">
+            <label for="progressiveDuration" class="text-xs text-muted-foreground">
+              Reach targets after
+            </label>
+            {@render slider({
+              id: 'progressiveDuration',
+              ...PROGRESSIVE_HOURS,
+              value: progressiveDurationHours,
+              'aria-valuetext': `${progressiveDurationHours} ${progressiveDurationHours === 1 ? 'hour' : 'hours'}`,
+              oninput: event => {
+                progressiveDurationHours = event.currentTarget.valueAsNumber;
+                updateValue('progressiveDurationHours', progressiveDurationHours);
+              },
+            })}
+          </div>
+          <div class="grid grid-cols-2 gap-x-3">
+            <div class="min-w-0">
+              {@render rateField('targetUpload', 'Target upload', targetUploadRate, '', value => {
+                targetUploadRate = value;
+                updateValue('targetUploadRate', value);
+              })}
+              <RateRamp
+                name="Upload"
+                start={uploadRate}
+                target={targetUploadRate}
+                hours={progressiveDurationHours}
+                color="text-stat-upload"
+              />
+            </div>
+            <div class="min-w-0">
+              {@render rateField(
+                'targetDownload',
+                'Target download',
+                targetDownloadRate,
+                isComplete ? NO_DOWNLOAD : '',
+                value => {
+                  targetDownloadRate = value;
+                  updateValue('targetDownloadRate', value);
+                }
+              )}
+              {#if !isComplete}
+                <RateRamp
+                  name="Download"
+                  start={downloadRate}
+                  target={targetDownloadRate}
+                  hours={progressiveDurationHours}
+                  color="text-stat-download"
+                />
+              {/if}
+            </div>
+          </div>
+        </div>
+      {/if}
+      <div class="grid gap-x-3 @sm:grid-cols-2">
+        {@render toggle(
+          'instance-idle-leechers',
+          'Idle when no leechers',
+          'Stop uploading while nobody is downloading.',
+          idleWhenNoLeechers,
+          checked => updateValue('idleWhenNoLeechers', checked)
+        )}
+        {@render toggle(
+          'instance-idle-seeders',
+          'Idle when no seeders',
+          'Stop downloading while nobody is seeding.',
+          idleWhenNoSeeders,
+          checked => updateValue('idleWhenNoSeeders', checked)
+        )}
+      </div>
+    </section>
+
+    <section aria-labelledby="config-initial">
+      {@render heading(Clock, 'Initial state')}
+      <div class="grid grid-cols-2 gap-x-3">
+        <SettingField
+          id="completion"
+          label="Completion"
+          help="How much of the torrent is already downloaded when the instance starts."
+        >
+          {#snippet children(describedBy)}
+            <NumberStepper
               id="completion"
-              type="number"
+              label="completion"
+              {describedBy}
               bind:value={localCompletionPercent}
+              unit="%"
+              max={100}
+              step={5}
               disabled={isRunning}
-              min="0"
-              max="100"
-              class="flex-1 h-8 text-center tabular-nums"
               onfocus={handleFocus}
               onblur={handleCompletionPercentBlur}
               oninput={handleCompletionPercentInput}
             />
-            <span class="text-[0.6875rem] text-muted-foreground">%</span>
-          </div>
-        </div>
-        <div>
-          <Label for="initialUp" class="mb-1 block text-[0.6875rem] text-muted-foreground">
-            Already uploaded
-          </Label>
-          <div class="flex items-center gap-2">
-            <Input
-              id="initialUp"
-              type="number"
-              bind:value={localInitialUploaded}
-              disabled={isRunning}
-              min="0"
-              step="1"
-              class="flex-1 h-8 text-center tabular-nums"
-              onfocus={handleFocus}
-              onblur={handleBlur}
-              oninput={() => updateValue('initialUploaded', Math.round(localInitialUploaded || 0))}
-            />
-            <span class="text-[0.6875rem] text-muted-foreground">MB</span>
-          </div>
-        </div>
+          {/snippet}
+        </SettingField>
+        <SettingField id="initialUp" label="Already uploaded">
+          <NumberStepper
+            id="initialUp"
+            label="already uploaded"
+            bind:value={localInitialUploaded}
+            unit="MB"
+            step={100}
+            disabled={isRunning}
+            onfocus={handleFocus}
+            onblur={handleBlur}
+            oninput={() => updateValue('initialUploaded', Math.round(localInitialUploaded || 0))}
+          />
+        </SettingField>
       </div>
-    </div>
+    </section>
 
-    <!-- Timing -->
-    <div>
-      <div
-        class="mb-2 flex items-center gap-2 text-[0.6875rem] font-semibold text-muted-foreground"
-      >
-        <Timer size={14} />
-        <span>Timing</span>
-      </div>
-      <div class="grid grid-cols-2 gap-3">
-        <div>
-          <Label for="updateInterval" class="mb-1 block text-[0.6875rem] text-muted-foreground">
-            Refresh interval
-          </Label>
-          <div class="flex items-center gap-2">
-            <Input
+    <section aria-labelledby="config-timing">
+      {@render heading(Timer, 'Timing')}
+      <div class="grid grid-cols-2 gap-x-3">
+        <SettingField
+          id="updateInterval"
+          label="Refresh interval"
+          help="How often the stats update, from 1 to 300 seconds."
+        >
+          {#snippet children(describedBy)}
+            <NumberStepper
               id="updateInterval"
-              type="number"
+              label="refresh interval"
+              {describedBy}
               bind:value={updateIntervalSeconds}
+              unit="sec"
+              min={1}
+              max={300}
               disabled={isRunning}
-              min="1"
-              max="300"
-              step="1"
-              class="flex-1 h-8 text-center tabular-nums"
               onfocus={handleFocus}
               onblur={handleBlur}
               oninput={() => updateValue('updateIntervalSeconds', updateIntervalSeconds)}
             />
-            <span class="text-[0.6875rem] text-muted-foreground">sec</span>
-          </div>
-        </div>
-        <div>
-          <Label for="scrapeInterval" class="mb-1 block text-[0.6875rem] text-muted-foreground">
-            Scrape interval
-          </Label>
-          <div class="flex items-center gap-2">
-            <Input
+          {/snippet}
+        </SettingField>
+        <SettingField
+          id="scrapeInterval"
+          label="Scrape interval"
+          help="How often to ask the tracker for peer counts, from 10 to 3600 seconds."
+        >
+          {#snippet children(describedBy)}
+            <NumberStepper
               id="scrapeInterval"
-              type="number"
+              label="scrape interval"
+              {describedBy}
               bind:value={localScrapeInterval}
+              unit="sec"
+              min={10}
+              max={3600}
+              step={10}
               disabled={isRunning}
-              min="10"
-              max="3600"
-              step="1"
-              class="flex-1 h-8 text-center tabular-nums"
               onfocus={handleFocus}
               onblur={handleScrapeIntervalBlur}
               oninput={handleScrapeIntervalInput}
             />
-            <span class="text-[0.6875rem] text-muted-foreground">sec</span>
-          </div>
-        </div>
+          {/snippet}
+        </SettingField>
       </div>
-    </div>
-
-    <!-- Rate behavior -->
-    <div class="space-y-3">
-      <!-- Randomization -->
-      <div>
-        <RandomizationSettings
-          bind:enabled={randomizeRates}
-          bind:rangePercent={randomRangePercent}
-          {uploadRate}
-          {downloadRate}
-          disabled={isRunning}
-          onchange={updates => {
-            for (const [key, value] of Object.entries(updates)) updateValue(key, value);
-          }}
-        />
-      </div>
-
-      <div class="flex flex-wrap gap-x-5 gap-y-3 text-xs">
-        <div class="flex items-center gap-2">
-          <Checkbox
-            id="instance-idle-leechers"
-            checked={idleWhenNoLeechers}
-            disabled={isRunning}
-            onchange={checked => onUpdate({ idleWhenNoLeechers: checked })}
-          />
-          <Label for="instance-idle-leechers">Idle when no leechers</Label>
-        </div>
-        <div class="flex items-center gap-2">
-          <Checkbox
-            id="instance-idle-seeders"
-            checked={idleWhenNoSeeders}
-            disabled={isRunning}
-            onchange={checked => onUpdate({ idleWhenNoSeeders: checked })}
-          />
-          <Label for="instance-idle-seeders">Idle when no seeders</Label>
-        </div>
-      </div>
-
-      <!-- Progressive Rates -->
-      <div>
-        <ProgressiveRateSettings
-          bind:enabled={progressiveRatesEnabled}
-          bind:durationHours={progressiveDurationHours}
-          bind:targetUploadRate
-          bind:targetDownloadRate
-          {uploadRate}
-          {downloadRate}
-          disabled={isRunning}
-          onchange={updates => {
-            for (const [key, value] of Object.entries(updates)) updateValue(key, value);
-          }}
-        />
-      </div>
-    </div>
+    </section>
   </div>
 </Card>

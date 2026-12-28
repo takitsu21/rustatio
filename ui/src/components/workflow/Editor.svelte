@@ -418,15 +418,17 @@
       {#each ['Conditions', 'Logic', 'Actions'] as group (group)}
         <h2>{group}</h2>
         {#each palette as data, i (i)}
-          {@const text = metrics[data.metric] ?? logic[data.kind] ?? actions[data.kind]}
-          {@const Icon = icons[data.metric ?? data.kind]}
+          {const text = $derived(metrics[data.metric] ?? logic[data.kind] ?? actions[data.kind])}
+          {const Icon = $derived(icons[data.metric ?? data.kind])}
           {#if (!insertion || outputs(data.kind).length) && group === (data.metric ? 'Conditions' : logic[data.kind] ? 'Logic' : 'Actions') && text
               .toLowerCase()
               .includes(query.toLowerCase())}
             <button
-              class:condition={data.metric}
-              class:logic={logic[data.kind]}
-              class:destructive={data.kind === 'delete_file'}
+              class={{
+                condition: data.metric,
+                logic: logic[data.kind],
+                destructive: data.kind === 'delete_file',
+              }}
               draggable="true"
               ondragstart={event => event.dataTransfer.setData('application/rustatio', String(i))}
               ondragend={() => (hover = '')}
@@ -495,7 +497,7 @@
           />
         </div>
         {#if current}
-          {@const data = current.data}
+          {const data = $derived(current.data)}
           {#if logic[data.kind]}<Group {data} {edit} />{/if}
           {#if data.kind === 'condition'}
             <div class="field">
@@ -552,8 +554,9 @@
             </p>
           {/if}
           {#each outputs(data.kind) as port (port)}
-            {@const title =
-              outputs(data.kind).length === 2 ? (port === 'next' ? 'Yes' : 'No') : 'Next'}
+            {const title = $derived(
+              outputs(data.kind).length === 2 ? (port === 'next' ? 'Yes' : 'No') : 'Next'
+            )}
             <div class="field">
               {title}<Dropdown
                 label={title}

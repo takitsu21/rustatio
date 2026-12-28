@@ -35,7 +35,7 @@
   let ratioBgColor = $derived(() => (cumulativeRatio() >= 1 ? 'bg-stat-upload' : 'bg-stat-ratio'));
 </script>
 
-<Card>
+<Card class="flex flex-col xl:flex-1">
   <div class="flex h-8 items-center gap-2 border-b border-border px-2.5">
     <Trophy size={13} class="text-muted-foreground" />
     <span class="flex-1 text-xs font-semibold text-foreground"> Total </span>
@@ -45,13 +45,13 @@
   </div>
 
   <!-- Main Ratio Display -->
-  <div class="border-b border-border p-2.5 text-center">
+  <div class="flex flex-1 flex-col justify-center border-b border-border p-2.5 text-center">
     <div class="text-[0.6875rem] text-muted-foreground">Cumulative ratio</div>
     <div class="mt-0.5 text-2xl font-bold tabular-nums {ratioColor()}">
       {cumulativeRatio().toFixed(2)}
     </div>
     <!-- Visual ratio bar -->
-    <div class="mx-auto mt-2 max-w-48">
+    <div class="mx-auto mt-2 w-full max-w-48">
       <div class="h-1.5 w-full bg-muted">
         <div
           class="h-full {ratioBgColor()} transition-[width] duration-300"

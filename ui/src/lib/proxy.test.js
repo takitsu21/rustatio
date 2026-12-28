@@ -195,9 +195,9 @@ test('validateProxyForm skips validation when the proxy is disabled', () => {
 
 test('validateProxyForm requires a host and a valid port', () => {
   const enabled = { ...emptyProxyForm(), enabled: true };
-  assert.ok(validateProxyForm(enabled));
-  assert.ok(validateProxyForm({ ...enabled, host: 'proxy.local', port: '0' }));
-  assert.ok(validateProxyForm({ ...enabled, host: 'proxy.local', port: '70000' }));
+  assert.equal(validateProxyForm(enabled).field, 'host');
+  assert.equal(validateProxyForm({ ...enabled, host: 'proxy.local', port: '0' }).field, 'port');
+  assert.equal(validateProxyForm({ ...enabled, host: 'proxy.local', port: '70000' }).field, 'port');
   assert.equal(validateProxyForm({ ...enabled, host: 'proxy.local', port: '1080' }), null);
 });
 
@@ -209,7 +209,7 @@ test('validateProxyForm requires a username when authentication is enabled', () 
     port: '1080',
     authentication: true,
   };
-  assert.ok(validateProxyForm(form));
+  assert.equal(validateProxyForm(form).field, 'username');
   assert.equal(validateProxyForm({ ...form, username: 'user' }), null);
 });
 

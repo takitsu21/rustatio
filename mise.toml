@@ -71,7 +71,16 @@ run = [
 description = "Build WASM for web version"
 depends = ["install-wasm-pack"]
 dir = "crates/rustatio-wasm"
-sources = ["crates/rustatio-wasm/src/**/*.rs", "crates/rustatio-wasm/Cargo.toml", "crates/rustatio-core/src/**/*.rs", "crates/rustatio-core/Cargo.toml"]
+# Paths are relative to dir
+sources = [
+    "src/**/*.rs",
+    "Cargo.toml",
+    "../rustatio-core/src/**/*.rs",
+    "../rustatio-core/Cargo.toml",
+    "../rustatio-core/client-versions.json",
+    "../../Cargo.toml",
+    "../../Cargo.lock",
+]
 outputs = { auto = true }
 run = [
     "echo '🏗️  Building WASM...'",
@@ -235,6 +244,7 @@ sources = [
     "ui/src/components/**/*",
     "ui/src/lib/**/*.js",
     "ui/src/lib/**/*.css",
+    "ui/src/lib/wasm/*.wasm",
     "ui/src/lib/components/**/*",
     "ui/src/lib/presets/**/*",
     "ui/index.html",

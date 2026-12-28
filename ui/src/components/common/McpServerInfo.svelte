@@ -65,16 +65,16 @@
   }
 </script>
 
-<div class="space-y-3">
+<div class="space-y-4">
   <p class="text-xs text-muted-foreground">
     MCP is configured by the Docker server, not by this browser. Set the environment variables below
     and restart the container to enable it.
   </p>
 
-  <div class="border border-border p-3">
+  <div class="border border-border p-4">
     <div class="flex items-start justify-between gap-3">
       <div>
-        <h3 class="text-xs font-semibold text-foreground">MCP server</h3>
+        <h3 class="text-sm font-semibold text-foreground">MCP server</h3>
         <p class="mt-1 text-xs text-muted-foreground">
           Clients connect to the endpoint below with the server's AUTH_TOKEN.
         </p>
@@ -109,8 +109,8 @@
     {/if}
   </div>
 
-  <div class="border border-border p-3">
-    <h3 class="text-xs font-semibold text-foreground">Server configuration</h3>
+  <div class="border border-border p-4">
+    <h3 class="text-sm font-semibold text-foreground">Server configuration</h3>
     <p class="mt-1 text-xs text-muted-foreground">
       The endpoint is <code class="rounded-sm bg-muted px-1 py-0.5">{endpoint}</code>.
       <code class="rounded-sm bg-muted px-1 py-0.5">AUTH_TOKEN</code> is required; MCP stays disabled
@@ -126,8 +126,8 @@
     </button>
   </div>
 
-  <div class="border border-border p-3">
-    <h3 class="text-xs font-semibold text-foreground">Client configuration</h3>
+  <div class="border border-border p-4">
+    <h3 class="text-sm font-semibold text-foreground">Client configuration</h3>
     <p class="mt-1 text-xs text-muted-foreground">
       Use the same <code class="rounded-sm bg-muted px-1 py-0.5">AUTH_TOKEN</code> you configured on
       the server.

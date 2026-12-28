@@ -403,7 +403,11 @@ impl TorrentSummary {
     }
 
     fn optional_fields(dict: &bencode::Dict) -> (Option<i64>, Option<String>, Option<String>) {
-        let creation_date = dict.get(b"creation date".as_ref()).and_then(bencode::as_int);
+        // A date after the year 9999 is garbage, and too large for the UI to send back intact
+        let creation_date = dict
+            .get(b"creation date".as_ref())
+            .and_then(bencode::as_int)
+            .filter(|date| (0..=253_402_300_799).contains(date));
         let comment = dict.get(b"comment".as_ref()).and_then(bencode::as_text);
         let created_by = dict.get(b"created by".as_ref()).and_then(bencode::as_text);
 
@@ -553,6 +557,26 @@ mod tests {
     fn pieces(count: usize) -> Value {
         let data = vec![0u8; count * 20];
         Value::Bytes(data)
+    }
+
+    #[test]
+    fn unusable_optional_fields_are_left_out() {
+        let read = |date: Value, comment: Value| {
+            let Value::Dict(map) =
+                dict(vec![(b"creation date".to_vec(), date), (b"comment".to_vec(), comment)])
+            else {
+                unreachable!()
+            };
+            TorrentSummary::optional_fields(&map)
+        };
+
+        assert_eq!(TorrentSummary::optional_fields(&HashMap::new()), (None, None, None));
+        assert_eq!(read(int(i64::MAX), int(5)), (None, None, None));
+        assert_eq!(read(int(-1), list(vec![])), (None, None, None));
+        assert_eq!(
+            read(int(1_700_000_000), bytes("hi")),
+            (Some(1_700_000_000), Some("hi".to_string()), None)
+        );
     }
 
     fn sample_single_file() -> Value {

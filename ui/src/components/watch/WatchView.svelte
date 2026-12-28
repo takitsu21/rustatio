@@ -148,15 +148,6 @@
     }
   }
 
-  function indeterminate(node, value) {
-    node.indeterminate = Boolean(value);
-    return {
-      update(next) {
-        node.indeterminate = Boolean(next);
-      },
-    };
-  }
-
   async function confirmFolderDelete(folderPath, count) {
     return askActionConfirm({
       title: 'Delete folder files',
@@ -867,8 +858,10 @@
           </div>
           <div
             id="watch-settings-panel"
-            class="watch-settings-panel space-y-3 border-t border-border px-2.5 py-3 xl:border-t-0"
-            class:open={settingsOpen}
+            class={[
+              'watch-settings-panel space-y-3 border-t border-border px-2.5 py-3 xl:border-t-0',
+              { open: settingsOpen },
+            ]}
           >
             <div>
               <label for="watchDir" class="mb-1 block text-[0.6875rem] text-muted-foreground">
@@ -1014,8 +1007,7 @@
             {#each statusTabs as tab (tab.key)}
               <button
                 type="button"
-                class="filter-tab"
-                class:active={statusFilter === tab.key}
+                class={['filter-tab', { active: statusFilter === tab.key }]}
                 aria-pressed={statusFilter === tab.key}
                 onclick={() => (statusFilter = tab.key)}
               >
@@ -1142,7 +1134,9 @@
                     class="file-cell text-[0.6875rem] font-medium text-muted-foreground"
                   >
                     <input
-                      use:indeterminate={someVisibleSelected}
+                      {@attach node => {
+                        node.indeterminate = someVisibleSelected;
+                      }}
                       type="checkbox"
                       checked={allVisibleSelected}
                       disabled={visibleFilePaths.length === 0 ||
@@ -1177,10 +1171,10 @@
               <div role="rowgroup">
                 {#each displayRows as row, rowIndex (row.id)}
                   {#if row.type === 'folder'}
-                    {@const folderPath = row.path}
-                    {@const count = row.count || 0}
-                    {@const busy = deletingFolder === (folderPath || '/')}
-                    {@const select = folderSelectionState.get(folderPath)}
+                    {const folderPath = $derived(row.path)}
+                    {const count = $derived(row.count || 0)}
+                    {const busy = $derived(deletingFolder === (folderPath || '/'))}
+                    {const select = $derived(folderSelectionState.get(folderPath))}
                     <div role="row" class="watch-row folder-row">
                       <div role="cell" class="file-cell" style="padding-left: {row.depth * 10}px">
                         <button
@@ -1197,7 +1191,9 @@
                           />
                         </button>
                         <input
-                          use:indeterminate={Boolean(select?.some)}
+                          {@attach node => {
+                            node.indeterminate = Boolean(select?.some);
+                          }}
                           type="checkbox"
                           checked={Boolean(select?.all)}
                           disabled={!select ||
@@ -1241,12 +1237,12 @@
                       </div>
                     </div>
                   {:else}
-                    {@const file = filteredMap.get(row.path)}
-                    {@const fileLabel = file?.name || row.name}
-                    {@const fileCheckboxId = `${uid}-file-${rowIndex}`}
-                    {@const StatusIcon = getStatusIcon(file?.status)}
-                    {@const isSelected = selectedPaths.has(String(row.path))}
-                    <div role="row" class="watch-row file-row" class:selected={isSelected}>
+                    {const file = $derived(filteredMap.get(row.path))}
+                    {const fileLabel = $derived(file?.name || row.name)}
+                    {const fileCheckboxId = $derived(`${uid}-file-${rowIndex}`)}
+                    {const StatusIcon = $derived(getStatusIcon(file?.status))}
+                    {const isSelected = $derived(selectedPaths.has(String(row.path)))}
+                    <div role="row" class={['watch-row file-row', { selected: isSelected }]}>
                       <div role="cell" class="file-cell" style="padding-left: {row.depth * 10}px">
                         <input
                           id={fileCheckboxId}

@@ -7,8 +7,8 @@
 </script>
 
 {#snippet chip(block)}
-  {@const Icon = icons[block.metric ?? block.kind]}
-  {@const group = logic[block.kind]}
+  {const Icon = $derived(icons[block.metric ?? block.kind])}
+  {const group = $derived(logic[block.kind])}
   <span class="chip {block.kind}" title={label(block)}>
     <Icon size={14} class="shrink-0" aria-hidden="true" />
     {#if group}

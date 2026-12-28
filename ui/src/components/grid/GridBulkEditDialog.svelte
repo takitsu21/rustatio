@@ -88,11 +88,9 @@
   function show(dialog) {
     const previous = document.activeElement;
     dialog.showModal();
-    return {
-      destroy() {
-        dialog.close();
-        previous?.focus();
-      },
+    return () => {
+      dialog.close();
+      previous?.focus();
     };
   }
   let allPresets = $derived([...builtInPresets, ...normalizePresets(customPresets)]);
@@ -232,7 +230,7 @@
 
 {#if isOpen}
   <dialog
-    use:show
+    {@attach show}
     aria-labelledby="grid-bulk-edit-title"
     aria-describedby="bulk-instructions"
     class="m-auto flex h-[40rem] max-h-[92dvh] w-[calc(100%-1rem)] max-w-3xl flex-col overflow-hidden rounded-xl border border-border bg-card p-0 text-card-foreground shadow-lg backdrop:bg-black/50"
@@ -316,7 +314,7 @@
                 })}
             >
               {#snippet versionFooter()}
-                {@const latest = clientVersions[sections.client.value.selectedClient]?.[0]}
+                {const latest = $derived(clientVersions[sections.client.value.selectedClient]?.[0])}
                 {#if latest && sections.client.value.selectedClientVersion !== latest}
                   <div class="mt-1 flex items-center justify-between gap-2 text-xs">
                     <span class="text-muted-foreground">Latest: {latest}</span>
@@ -531,7 +529,7 @@
               {/if}
               {#if sections.automation.apply && !issue}
                 {#if flow}
-                  {@const risk = impact(flow)}
+                  {const risk = $derived(impact(flow))}
                   {#if risk.instance}<p class="pb-2">This workflow deletes instances.</p>{/if}
                   {#if risk.file}<p class="pb-2">
                       This workflow deletes watch-folder .torrent files.
