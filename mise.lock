@@ -182,91 +182,91 @@ url = "https://github.com/WebAssembly/binaryen/releases/download/version_134.a/b
 url_api = "https://api.github.com/repos/WebAssembly/binaryen/releases/assets/829250050"
 
 [[tools.hadolint]]
-version = "2.17.0"
+version = "2.18.0"
 backend = "aqua:hadolint/hadolint"
 specifiers = ["latest"]
 
 [tools.hadolint."platforms.linux-arm64"]
-checksum = "sha256:10253e832d05a2a0abeae267260d2b046517b7e6249340f55672b6eb300f6ecf"
-url = "https://github.com/hadolint/hadolint/releases/download/v2.17.0/hadolint-linux-arm64"
-url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/901831760"
+checksum = "sha256:61f3c19cecbc4f68966210e2af62add08648b7d321ef60e92f3710b8834cce3f"
+url = "https://github.com/hadolint/hadolint/releases/download/v2.18.0/hadolint-linux-arm64"
+url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/955624820"
 provenance = "github-attestations"
 
 [tools.hadolint."platforms.linux-arm64-musl"]
-checksum = "sha256:10253e832d05a2a0abeae267260d2b046517b7e6249340f55672b6eb300f6ecf"
-url = "https://github.com/hadolint/hadolint/releases/download/v2.17.0/hadolint-linux-arm64"
-url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/901831760"
+checksum = "sha256:61f3c19cecbc4f68966210e2af62add08648b7d321ef60e92f3710b8834cce3f"
+url = "https://github.com/hadolint/hadolint/releases/download/v2.18.0/hadolint-linux-arm64"
+url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/955624820"
 provenance = "github-attestations"
 
 [tools.hadolint."platforms.linux-x64"]
-checksum = "sha256:f6b18723466c74b16396a3d9a7018a7822592978a7246ddb6f4e2de1357706b3"
-url = "https://github.com/hadolint/hadolint/releases/download/v2.17.0/hadolint-linux-x86_64"
-url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/901831763"
+checksum = "sha256:5b4c1223c8490760ac79cc6993233a265c6f939ebd76c6abe86b4780b4753c68"
+url = "https://github.com/hadolint/hadolint/releases/download/v2.18.0/hadolint-linux-x86_64"
+url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/955624819"
 provenance = "github-attestations"
 
 [tools.hadolint."platforms.linux-x64-musl"]
-checksum = "sha256:f6b18723466c74b16396a3d9a7018a7822592978a7246ddb6f4e2de1357706b3"
-url = "https://github.com/hadolint/hadolint/releases/download/v2.17.0/hadolint-linux-x86_64"
-url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/901831763"
+checksum = "sha256:5b4c1223c8490760ac79cc6993233a265c6f939ebd76c6abe86b4780b4753c68"
+url = "https://github.com/hadolint/hadolint/releases/download/v2.18.0/hadolint-linux-x86_64"
+url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/955624819"
 provenance = "github-attestations"
 
 [tools.hadolint."platforms.macos-arm64"]
-checksum = "sha256:bb33421eb8104943f62039656aeb8396a2fbc129a3f83f658217c54ca10c04f2"
-url = "https://github.com/hadolint/hadolint/releases/download/v2.17.0/hadolint-macos-arm64"
-url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/901831756"
+checksum = "sha256:0b79ded0a6621e0b5d2b03c793dfc7e3112ec6ec56e63505aa9ad16a5eb38bb1"
+url = "https://github.com/hadolint/hadolint/releases/download/v2.18.0/hadolint-macos-arm64"
+url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/955624824"
 provenance = "github-attestations"
 
 [tools.hadolint."platforms.macos-x64"]
-checksum = "sha256:e72f0589bdc81a19cc83e4f5ca2f8c74be812fc6c158aacc04a3b56cfe944dc4"
-url = "https://github.com/hadolint/hadolint/releases/download/v2.17.0/hadolint-macos-x86_64"
-url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/901831757"
+checksum = "sha256:0c7465c4b661bf40d195cd673b9746db4c4dddb74f259ff6856af86453d135e6"
+url = "https://github.com/hadolint/hadolint/releases/download/v2.18.0/hadolint-macos-x86_64"
+url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/955624826"
 provenance = "github-attestations"
 
 [tools.hadolint."platforms.windows-x64"]
-checksum = "sha256:c091485e4f0aff4756fb55162f47de3188e052f80dcc2faf01b456ab3bd0795a"
-url = "https://github.com/hadolint/hadolint/releases/download/v2.17.0/hadolint-windows-x86_64.exe"
-url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/901831762"
+checksum = "sha256:c169a2c76124487714ccb27c52eef47399b88440cb2b4953053df7ebb114bff1"
+url = "https://github.com/hadolint/hadolint/releases/download/v2.18.0/hadolint-windows-x86_64.exe"
+url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/955624823"
 provenance = "github-attestations"
 
 [[tools.hk]]
-version = "2.18.0"
+version = "2.19.0"
 backend = "packslip:github.com/jdx/hk"
-specifiers = ["2.18.0"]
+specifiers = ["2.19.0"]
 unsupported_platforms = ["macos-x64"]
 
 [tools.hk."platforms.linux-arm64"]
-checksum = "sha256:d5e23a3802b83561bee53e7857ba770992a38b69618ee2c6e191e3255e68a521"
-url = "https://github.com/jdx/hk/releases/download/v2.18.0/hk-aarch64-unknown-linux-gnu.tar.gz"
+checksum = "sha256:5b16a2f265e81d4e14646822481cda86762af649575f4686dd056d0c1db96d9a"
+url = "https://github.com/jdx/hk/releases/download/v2.19.0/hk-aarch64-unknown-linux-gnu.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/hk/.github/workflows/release.yml"
 repository_ids = { repository = "922514152" }
 
 [tools.hk."platforms.linux-arm64-musl"]
-checksum = "sha256:2ab68ee327afab245e27dc841b3255b1994f33c0f30a613c90feb922207f8143"
-url = "https://github.com/jdx/hk/releases/download/v2.18.0/hk-aarch64-unknown-linux-musl.tar.gz"
+checksum = "sha256:04e21825b5730a930fde14f0939ae9a37c3a6ad2f485ee7dd318658ce7754539"
+url = "https://github.com/jdx/hk/releases/download/v2.19.0/hk-aarch64-unknown-linux-musl.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/hk/.github/workflows/release.yml"
 repository_ids = { repository = "922514152" }
 
 [tools.hk."platforms.linux-x64"]
-checksum = "sha256:f9e7474101c07082c5c2f527a133099429d744fe82d8cc5f61f58e5e1095e6dd"
-url = "https://github.com/jdx/hk/releases/download/v2.18.0/hk-x86_64-unknown-linux-gnu.tar.gz"
+checksum = "sha256:3ce40379a3889c7b8459dc68d6f266619c92367c277564543511fe1ae0dc7e07"
+url = "https://github.com/jdx/hk/releases/download/v2.19.0/hk-x86_64-unknown-linux-gnu.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/hk/.github/workflows/release.yml"
 repository_ids = { repository = "922514152" }
 
 [tools.hk."platforms.linux-x64-musl"]
-checksum = "sha256:b541ae9b27bd5dfe7441c11d193e6ed284433faa468b27c1531206b18b0c0dad"
-url = "https://github.com/jdx/hk/releases/download/v2.18.0/hk-x86_64-unknown-linux-musl.tar.gz"
+checksum = "sha256:b72afdddd7d42f178ec5a48254ae8385f70504fd02479d3cc2a0063958644c53"
+url = "https://github.com/jdx/hk/releases/download/v2.19.0/hk-x86_64-unknown-linux-musl.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/hk/.github/workflows/release.yml"
 repository_ids = { repository = "922514152" }
 
 [tools.hk."platforms.macos-arm64"]
-checksum = "sha256:89beae745e524c261604c859eee0e90cff079dd5642dd89d71422eea5c5daa01"
-url = "https://github.com/jdx/hk/releases/download/v2.18.0/hk-aarch64-apple-darwin.tar.gz"
+checksum = "sha256:f3c3926c9ad6d2973a4fb84eab7aca28c6bf678731a6a578d069764bf3224682"
+url = "https://github.com/jdx/hk/releases/download/v2.19.0/hk-aarch64-apple-darwin.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/hk/.github/workflows/release.yml"
 repository_ids = { repository = "922514152" }
 
 [tools.hk."platforms.windows-x64"]
-checksum = "sha256:d5befdfb06ebf9252415e6dcaff6060169fd83695586c77e19d5dc2427733647"
-url = "https://github.com/jdx/hk/releases/download/v2.18.0/hk-x86_64-pc-windows-msvc.zip"
+checksum = "sha256:bbb896def8e4ff6762776cbe27f5bf25de07ddc9b0ec44b6ba737d6426e0f545"
+url = "https://github.com/jdx/hk/releases/download/v2.19.0/hk-x86_64-pc-windows-msvc.zip"
 signer = "sigstore-oidc:https://github.com/jdx/hk/.github/workflows/release.yml"
 repository_ids = { repository = "922514152" }
 
