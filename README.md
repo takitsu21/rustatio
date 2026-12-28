@@ -228,7 +228,7 @@ services:
     container_name: rustatio
     environment:
       - PORT=8080
-      - RUST_LOG=${RUST_LOG:-trace}
+      - RUST_LOG=${RUST_LOG:-info}
       - VPN_PORT_SYNC=${VPN_PORT_SYNC:-on} # follow gluetun's forwarded port
       - GLUETUN_CONTROL_SERVER_API_KEY=${GLUETUN_API_KEY:-CHANGE_ME}
       - PUID=${PUID:-1000}
@@ -276,7 +276,7 @@ Compose reads `.env` automatically for these substitutions. Do not commit it.
 | `PUID` / `PGID` | User and group ID used for file permissions on mounted volumes | `1000` |
 | `AUTH_TOKEN` | Secret token required to access the web UI and API (generate with `openssl rand -hex 32`) | disabled |
 | `PORT` | Internal server port | `8080` |
-| `RUST_LOG` | Log level (`error`, `warn`, `info`, `debug`, `trace`) | `info` (`trace` in the example above) |
+| `RUST_LOG` | Log level (`error`, `warn`, `info`, `debug`, `trace`) | `info` |
 | `VPN_PORT_SYNC` | Follow Gluetun's forwarded port automatically (requires `VPN_PORT_FORWARDING=on`) | `on` in the example above |
 | `MCP_ENABLED` | Enable the [MCP server](docs/MCP.md) for AI agents (requires `AUTH_TOKEN`) | `false` |
 | `MCP_READ_ONLY` | Disable mutating MCP tools | `false` |
