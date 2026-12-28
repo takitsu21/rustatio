@@ -64,7 +64,7 @@ const describe = (text, level = 'info') => describeLog({ level, source: 'linux',
 
 test('explains the usual steps in plain words', () => {
   assert.deepEqual(describe('Started successfully. Seeders: 25, Leechers: 1, Interval: 1800s'), {
-    kind: 'start',
+    kind: 'report',
     text: 'Connected to the tracker',
     detail: '25 seeders and 1 leecher on this torrent.',
   });
@@ -74,6 +74,15 @@ test('explains the usual steps in plain words', () => {
     'Goal: 2 GB.'
   );
   assert.equal(describe('Target seed time reached: 5401s >= 5400s').detail, 'Goal: 1 h 30 min.');
+});
+
+test('shows a start under its own torrent, even with the wrong label in front', () => {
+  const start = { kind: 'start', text: 'Started', source: '[Group] Show' };
+  assert.deepEqual(describe('Starting ratio faker for torrent: [Group] Show'), start);
+  assert.equal(
+    describe('Restoring active ratio faker for torrent: Show').text,
+    'Started again after a restart'
+  );
 });
 
 test('names the torrent that was loaded, brackets included', () => {

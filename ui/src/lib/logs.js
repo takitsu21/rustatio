@@ -132,9 +132,18 @@ const HIDDEN = null;
 // What a message means for someone who does not know the tracker protocol. The app and the
 // backend often report the same step twice, so only one of the two is kept.
 const RULES = [
+  // Named after the torrent in the message: older servers can put another name in front of it.
+  [
+    /^Starting ratio faker for torrent: (.+)/s,
+    m => ({ kind: 'start', text: 'Started', source: m[1] }),
+  ],
+  [
+    /^Restoring active ratio faker for torrent: (.+)/s,
+    m => ({ kind: 'start', text: 'Started again after a restart', source: m[1] }),
+  ],
   [
     /^Started successfully\. Seeders: (-?\d+), Leechers: (-?\d+)/,
-    m => ({ kind: 'start', text: 'Connected to the tracker', detail: peers(m[1], m[2]) }),
+    m => ({ kind: 'report', text: 'Connected to the tracker', detail: peers(m[1], m[2]) }),
   ],
   [
     /^Periodic announce complete\. Seeders: (-?\d+), Leechers: (-?\d+)/,
