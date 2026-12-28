@@ -704,6 +704,34 @@ fn tracker_invalid_stops_faker_and_clears_runtime_rates() {
     assert!(faker.stats.next_announce.is_none());
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[tokio::test]
+async fn unreadable_tracker_response_is_retried(
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let torrent =
+        torrent_with_announce([17; 20], format!("http://{}/announce", listener.local_addr()?));
+    tokio::spawn(async move {
+        if let Ok((mut stream, _)) = listener.accept().await {
+            let _ = stream.read(&mut [0u8; 2048]).await;
+            let body = "<html>Bad gateway</html>";
+            let head = "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length:";
+            let _ =
+                stream.write_all(format!("{head} {}\r\n\r\n{body}", body.len()).as_bytes()).await;
+        }
+    });
+
+    let client = reqwest::Client::builder().no_proxy().build()?;
+    let mut faker = RatioFaker::new(torrent, FakerConfig::default(), Some(client))?;
+    faker.start().await?;
+
+    assert_eq!(faker.stats.tracker_error.as_deref(), Some(TRACKER_UNAVAILABLE));
+    assert!(faker.stats.tracker_retry_at_ms.is_some());
+    Ok(())
+}
+
 #[test]
 fn tracker_unreachable_stops_faker_and_sets_warning_message() {
     let torrent = torrent([13u8; 20]);

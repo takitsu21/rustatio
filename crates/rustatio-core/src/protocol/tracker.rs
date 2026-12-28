@@ -332,7 +332,8 @@ impl<C: HttpClient> TrackerClient<C> {
             data,
             "tracker",
             "invalid response",
-            ". This usually means: invalid passkey, torrent not registered, IP blocked, or tracker requires login.",
+            // Must not read like a missing torrent, which would stop the retries
+            ". This usually means: invalid passkey, torrent removed from the tracker, IP blocked, or tracker requires login.",
         )?;
 
         // Check for failure
