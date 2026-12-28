@@ -37,16 +37,24 @@
   // Drawing more rows than this slows the page down and nobody scrolls that far.
   const MAX_ROWS = 300;
 
+  const GREEN = { class: 'text-stat-upload', row: 'border-l-stat-upload/50' };
+  const BLUE = { class: 'text-stat-download', row: 'border-l-stat-download/50' };
+  const AMBER = { class: 'text-stat-ratio', row: 'border-l-stat-ratio bg-stat-ratio/5' };
+  const RED = { class: 'text-stat-leecher', row: 'border-l-stat-leecher bg-stat-leecher/5' };
+  const GRAY = { class: 'text-muted-foreground', row: 'border-l-border' };
+
   const KINDS = {
-    start: { icon: Play, class: 'text-stat-upload' },
-    stop: { icon: Square, class: 'text-muted-foreground' },
-    pause: { icon: Pause, class: 'text-muted-foreground' },
-    report: { icon: Send, class: 'text-stat-download' },
-    goal: { icon: Target, class: 'text-stat-upload' },
-    info: { icon: Info, class: 'text-muted-foreground' },
-    warn: { icon: AlertTriangle, class: 'text-stat-ratio', label: 'Warning:' },
-    error: { icon: AlertCircle, class: 'text-stat-leecher', label: 'Problem:' },
+    start: { icon: Play, ...GREEN },
+    stop: { icon: Square, ...GRAY },
+    pause: { icon: Pause, ...GRAY },
+    report: { icon: Send, ...BLUE },
+    goal: { icon: Target, ...GREEN },
+    info: { icon: Info, ...BLUE },
+    warn: { icon: AlertTriangle, ...AMBER, label: 'Warning:' },
+    error: { icon: AlertCircle, ...RED, label: 'Problem:' },
   };
+
+  const LEVELS = { error: RED, warn: AMBER, info: BLUE, debug: GRAY, trace: GRAY };
 
   let toggleButton = $state();
   let allTorrents = $state(false);
@@ -266,7 +274,7 @@
           aria-label="Search activity"
           class="h-7 min-w-32 flex-1 sm:max-w-64"
         />
-        <div class="flex items-center gap-1 sm:ml-auto">
+        <div class="flex flex-wrap items-center gap-1 sm:ml-auto">
           <label
             class="mr-1 flex cursor-pointer items-center gap-2 text-[0.6875rem] whitespace-nowrap"
           >
@@ -325,14 +333,21 @@
           tabindex="0"
           role="region"
           aria-label="Activity, newest first"
-          class="max-h-80 overflow-y-auto"
+          class="relative max-h-80 overflow-y-auto"
         >
           <ul class={technical ? 'py-1 font-mono text-[0.6875rem]' : 'divide-y divide-border'}>
             {#each rows as row, i (i)}
               {#if technical}
-                <li class="flex gap-2.5 px-3 py-0.5 leading-[1.125rem]">
+                {@const color = LEVELS[row.level] ?? GRAY}
+                <li
+                  class={cn(
+                    'flex gap-2.5 border-l-2 px-3 py-0.5 leading-[1.125rem]',
+                    color.class,
+                    color.row
+                  )}
+                >
                   {@render when(row.timestamp)}
-                  <span class={cn('w-9 shrink-0', KINDS[row.level]?.class)}>{row.level}</span>
+                  <span class="w-9 shrink-0 font-bold">{row.level}</span>
                   <span class="min-w-0 wrap-anywhere">
                     {#if row.source}
                       <span class="text-muted-foreground">{row.source}</span>
@@ -342,12 +357,12 @@
                 </li>
               {:else}
                 {@const kind = KINDS[row.kind]}
-                <li class="flex items-start gap-2.5 px-3 py-2 text-xs">
+                <li class={cn('flex items-start gap-2.5 border-l-2 px-3 py-2 text-xs', kind.row)}>
                   <kind.icon size={14} class={cn('mt-px shrink-0', kind.class)} />
                   <div class="min-w-0 flex-1 wrap-anywhere">
                     <p>
                       {#if kind.label}<span class="sr-only">{kind.label}</span>{/if}
-                      <span class="font-medium">{row.text}</span>
+                      <span class={cn('font-medium', kind.class)}>{row.text}</span>
                       {#if row.count > 1}
                         <span class="text-[0.6875rem] whitespace-nowrap text-muted-foreground">
                           {row.count} times
