@@ -80,7 +80,11 @@ const fn default_watch_max_depth() -> u32 {
 }
 
 fn default_watch_auto_start() -> bool {
-    std::env::var("WATCH_AUTO_START").is_ok_and(|v| v.eq_ignore_ascii_case("true") || v == "1")
+    parse_auto_start(std::env::var("WATCH_AUTO_START").ok().as_deref())
+}
+
+pub fn parse_auto_start(value: Option<&str>) -> bool {
+    value.is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

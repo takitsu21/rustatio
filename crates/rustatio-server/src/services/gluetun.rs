@@ -1,3 +1,4 @@
+use crate::util::env::env_var;
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde::Deserialize;
 use std::time::Duration;
@@ -13,10 +14,11 @@ pub struct GluetunAuth {
 
 impl GluetunAuth {
     pub fn from_env() -> Self {
-        let api_key = std::env::var(GLUETUN_API_KEY_ENV)
-            .ok()
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty());
+        Self::from_key(env_var(GLUETUN_API_KEY_ENV).as_deref())
+    }
+
+    fn from_key(key: Option<&str>) -> Self {
+        let api_key = key.map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
 
         Self { api_key }
     }
@@ -148,36 +150,17 @@ impl GluetunClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::util::env::test_env;
-    use std::sync::{Mutex, OnceLock};
-
-    fn env_lock() -> &'static Mutex<()> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| Mutex::new(()))
-    }
 
     #[test]
-    fn from_env_reads_api_key() {
-        let guard = env_lock().lock();
-        assert!(guard.is_ok(), "failed to acquire env mutex");
-
-        test_env::set_var(GLUETUN_API_KEY_ENV, "secret-key");
-        let auth = GluetunAuth::from_env();
+    fn from_key_trims_api_key() {
+        let auth = GluetunAuth::from_key(Some(" secret-key "));
         assert_eq!(auth.api_key.as_deref(), Some("secret-key"));
-
-        test_env::remove_var(GLUETUN_API_KEY_ENV);
     }
 
     #[test]
-    fn from_env_ignores_blank_api_key() {
-        let guard = env_lock().lock();
-        assert!(guard.is_ok(), "failed to acquire env mutex");
-
-        test_env::set_var(GLUETUN_API_KEY_ENV, "   ");
-        let auth = GluetunAuth::from_env();
-        assert_eq!(auth.api_key, None);
-
-        test_env::remove_var(GLUETUN_API_KEY_ENV);
+    fn from_key_ignores_missing_or_blank_api_key() {
+        assert_eq!(GluetunAuth::from_key(None).api_key, None);
+        assert_eq!(GluetunAuth::from_key(Some("   ")).api_key, None);
     }
 
     #[test]

@@ -1,92 +1,45 @@
 #[cfg(test)]
 mod tests {
+    use crate::persistence::parse_auto_start;
     use crate::state::AppState;
-    use crate::watch::{DesktopWatchEngine, default_watch_dir};
+    use crate::watch::{DesktopWatchEngine, watch_dir_or};
     use rustatio_core::faker::FakerConfig;
     use rustatio_core::torrent::TorrentInfo;
     use rustatio_watch::engine::{NewInstance, WatchEngine};
     use rustatio_watch::types::InstanceSource;
-    use std::ffi::OsStr;
-    use std::sync::{Arc, Mutex, OnceLock};
-    use tempfile::TempDir;
+    use std::sync::Arc;
     use tokio::sync::RwLock;
 
-    fn env_lock() -> &'static Mutex<()> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| Mutex::new(()))
-    }
-
-    /// Set an environment variable from a test.
-    #[allow(unsafe_code)]
-    fn set_var(name: &str, value: impl AsRef<OsStr>) {
-        // SAFETY: test-only, and the tests read the environment through std, which
-        // synchronizes with this write.
-        unsafe { std::env::set_var(name, value) }
-    }
-
-    /// Remove an environment variable from a test.
-    #[allow(unsafe_code)]
-    fn remove_var(name: &str) {
-        // SAFETY: see `set_var`.
-        unsafe { std::env::remove_var(name) }
+    #[test]
+    fn watch_dir_uses_fallback_without_settings() {
+        let resolved = watch_dir_or(None, Some("/data/watch".to_string()));
+        assert_eq!(resolved.to_string_lossy(), "/data/watch");
     }
 
     #[test]
-    fn default_watch_dir_uses_env() -> Result<(), Box<dyn std::error::Error>> {
-        let guard = env_lock().lock();
-        if guard.is_err() {
-            return Err("failed to acquire env mutex".into());
-        }
-
-        let temp_dir = TempDir::new()?;
-        let path = temp_dir.path().to_string_lossy().to_string();
-
-        set_var("WATCH_DIR", &path);
-        let resolved = default_watch_dir(None);
-        assert_eq!(resolved, temp_dir.path());
-        remove_var("WATCH_DIR");
-        Ok(())
+    fn watch_dir_defaults_to_torrents() {
+        assert_eq!(watch_dir_or(None, None).to_string_lossy(), "torrents");
     }
 
     #[test]
-    fn default_watch_dir_falls_back() {
-        let guard = env_lock().lock();
-        assert!(guard.is_ok(), "failed to acquire env mutex");
-
-        remove_var("WATCH_DIR");
-        let resolved = default_watch_dir(None);
-        assert_eq!(resolved.to_string_lossy(), "torrents");
-    }
-
-    #[test]
-    fn default_watch_dir_uses_settings_first() {
-        let guard = env_lock().lock();
-        assert!(guard.is_ok(), "failed to acquire env mutex");
-
-        remove_var("WATCH_DIR");
+    fn watch_dir_uses_settings_first() {
         let settings = crate::persistence::WatchSettings {
             max_depth: 2,
             auto_start: false,
             watch_dir: Some("/tmp/rustatio-watch".to_string()),
         };
-        let resolved = default_watch_dir(Some(&settings));
+        let resolved = watch_dir_or(Some(&settings), Some("/data/watch".to_string()));
         assert_eq!(resolved.to_string_lossy(), "/tmp/rustatio-watch");
     }
 
     #[test]
-    fn watch_settings_default_uses_env_auto_start() {
-        let guard = env_lock().lock();
-        assert!(guard.is_ok(), "failed to acquire env mutex");
-
-        set_var("WATCH_AUTO_START", "true");
-        let settings = crate::persistence::WatchSettings::default();
-        assert!(settings.auto_start);
-
-        set_var("WATCH_AUTO_START", "0");
-        let settings = crate::persistence::WatchSettings::default();
-        assert!(!settings.auto_start);
-
-        remove_var("WATCH_AUTO_START");
+    fn auto_start_accepts_only_true_and_one() {
+        for value in ["true", "TRUE", "1"] {
+            assert!(parse_auto_start(Some(value)), "{value}");
+        }
+        for value in [None, Some("0"), Some("false"), Some("")] {
+            assert!(!parse_auto_start(value), "{value:?}");
+        }
     }
 
     #[test]

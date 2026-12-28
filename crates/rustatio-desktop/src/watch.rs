@@ -119,6 +119,11 @@ impl WatchEngine for DesktopWatchEngine {
 }
 
 pub fn default_watch_dir(settings: Option<&WatchSettings>) -> PathBuf {
+    watch_dir_or(settings, std::env::var("WATCH_DIR").ok())
+}
+
+/// The folder from the settings, else `fallback`, else `torrents`.
+pub fn watch_dir_or(settings: Option<&WatchSettings>, fallback: Option<String>) -> PathBuf {
     if let Some(path) = settings.and_then(|s| s.watch_dir.as_deref()) {
         let trimmed = path.trim();
         if !trimmed.is_empty() {
@@ -126,7 +131,7 @@ pub fn default_watch_dir(settings: Option<&WatchSettings>) -> PathBuf {
         }
     }
 
-    std::env::var("WATCH_DIR").map_or_else(|_| PathBuf::from("torrents"), PathBuf::from)
+    fallback.map_or_else(|| PathBuf::from("torrents"), PathBuf::from)
 }
 
 pub fn build_watch_service(

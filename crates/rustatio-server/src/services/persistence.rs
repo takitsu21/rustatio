@@ -271,33 +271,11 @@ pub use rustatio_core::persistence::now_timestamp;
 
 #[cfg(test)]
 mod tests {
-    use super::{InstanceSource, PersistedInstance, PersistedState, Persistence, WatchSettings};
-    use crate::util::env::test_env;
+    use super::{InstanceSource, PersistedInstance, PersistedState, Persistence};
     use rustatio_core::faker::{FakerConfig, FakerState};
     use rustatio_core::torrent::TorrentInfo;
     use std::collections::HashMap;
-    use std::sync::{Arc, Mutex, OnceLock};
-
-    fn env_lock() -> &'static Mutex<()> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| Mutex::new(()))
-    }
-
-    #[test]
-    fn watch_settings_default_uses_env_auto_start() {
-        let guard = env_lock().lock();
-        assert!(guard.is_ok(), "failed to acquire env mutex");
-
-        test_env::set_var("WATCH_AUTO_START", "1");
-        let settings = WatchSettings::default();
-        assert!(settings.auto_start);
-
-        test_env::set_var("WATCH_AUTO_START", "false");
-        let settings = WatchSettings::default();
-        assert!(!settings.auto_start);
-
-        test_env::remove_var("WATCH_AUTO_START");
-    }
+    use std::sync::Arc;
 
     fn sample_state(count: usize) -> PersistedState {
         let mut instances = HashMap::new();
