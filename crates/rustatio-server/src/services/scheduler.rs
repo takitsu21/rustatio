@@ -3,14 +3,14 @@ use super::persistence::InstanceSource;
 use super::state::AppState;
 use super::watch::WatchService;
 use rustatio_core::faker::{
-    should_delete_instance, stats_dirty, FakerState, FakerStats, RatioFakerHandle,
+    FakerState, FakerStats, RatioFakerHandle, should_delete_instance, stats_dirty,
 };
-use rustatio_core::logger::{with_instance_context, InstanceContext};
-use rustatio_core::retry::{should_log_retry_failure, RetryQueue};
+use rustatio_core::logger::{InstanceContext, with_instance_context};
+use rustatio_core::retry::{RetryQueue, should_log_retry_failure};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::{mpsc, RwLock};
+use tokio::sync::{RwLock, mpsc};
 
 #[derive(Default)]
 struct Batch {
@@ -142,10 +142,8 @@ async fn scheduler_loop(
                     state.emit_instance_summaries(&updated).await;
                 }
 
-                if dirty {
-                    if let Err(e) = state.save_state().await {
-                        tracing::warn!("Scheduler: failed to save state after runtime change: {}", e);
-                    }
+                if dirty && let Err(e) = state.save_state().await {
+                    tracing::warn!("Scheduler: failed to save state after runtime change: {}", e);
                 }
 
                 if last_save.elapsed() >= save_interval {
@@ -260,13 +258,10 @@ async fn finish_deletions(
         }
         let (deleted, failed) = state.delete_instances_with_metadata(ids, force).await;
         failures.extend(failed);
-        if force {
-            if let Some(watch) = watch {
-                let service = watch.read().await;
-                for item in deleted.iter().filter(|item| item.source == InstanceSource::WatchFolder)
-                {
-                    service.remove_info_hash(&item.info_hash).await;
-                }
+        if force && let Some(watch) = watch {
+            let service = watch.read().await;
+            for item in deleted.iter().filter(|item| item.source == InstanceSource::WatchFolder) {
+                service.remove_info_hash(&item.info_hash).await;
             }
         }
     }

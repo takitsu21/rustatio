@@ -238,7 +238,12 @@ impl AppConfig {
 
     /// Get the default config file path
     pub fn default_path() -> PathBuf {
-        dirs::config_dir().map_or_else(
+        Self::path_in(dirs::config_dir())
+    }
+
+    /// Config file path inside the user's config directory, or the working directory without one
+    fn path_in(config_dir: Option<PathBuf>) -> PathBuf {
+        config_dir.map_or_else(
             || PathBuf::from("rustatio.toml"),
             |config_dir| config_dir.join("rustatio").join("config.toml"),
         )
@@ -260,10 +265,10 @@ impl AppConfig {
             let config = Self::default();
 
             // Try to create config directory and save default config
-            if let Some(parent) = path.parent() {
-                if let Err(e) = fs::create_dir_all(parent) {
-                    log::warn!("Failed to create config directory: {e}");
-                }
+            if let Some(parent) = path.parent()
+                && let Err(e) = fs::create_dir_all(parent)
+            {
+                log::warn!("Failed to create config directory: {e}");
             }
 
             if let Err(e) = config.save(path) {
@@ -280,21 +285,11 @@ impl AppConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
 
     fn temp_path(name: &str) -> PathBuf {
         let mut path = std::env::temp_dir();
         path.push(name);
         path
-    }
-
-    fn set_env(key: &str, value: Option<&str>) {
-        match value {
-            Some(val) => std::env::set_var(key, val),
-            None => std::env::remove_var(key),
-        }
     }
 
     #[test]
@@ -348,100 +343,35 @@ mod tests {
     }
 
     #[test]
-    fn test_default_path_with_home() {
-        let _guard = ENV_LOCK.lock();
-        let current_home = std::env::var("HOME").ok();
-        let current_xdg = std::env::var("XDG_CONFIG_HOME").ok();
-        let temp = std::env::temp_dir();
-        let temp_str = temp.to_string_lossy().to_string();
-        set_env("HOME", Some(&temp_str));
-        set_env("XDG_CONFIG_HOME", Some(&temp_str));
-
-        let path = AppConfig::default_path();
-        assert_eq!(path, temp.join("rustatio").join("config.toml"));
-
-        set_env("HOME", current_home.as_deref());
-        set_env("XDG_CONFIG_HOME", current_xdg.as_deref());
+    fn test_path_in_config_dir() {
+        let path = AppConfig::path_in(Some(PathBuf::from("/home/user/.config")));
+        assert_eq!(path, Path::new("/home/user/.config").join("rustatio").join("config.toml"));
     }
 
     #[test]
-    fn test_default_path_without_home() {
-        let _guard = ENV_LOCK.lock();
-        let current_home = std::env::var("HOME").ok();
-        let current_xdg = std::env::var("XDG_CONFIG_HOME").ok();
-
-        let temp = std::env::temp_dir();
-        let temp_str = temp.to_string_lossy().to_string();
-        set_env("HOME", Some(&temp_str));
-        set_env("XDG_CONFIG_HOME", None);
-
-        let path = AppConfig::default_path();
-        assert_eq!(path, temp.join(".config").join("rustatio").join("config.toml"));
-
-        set_env("HOME", current_home.as_deref());
-        set_env("XDG_CONFIG_HOME", current_xdg.as_deref());
+    fn test_path_without_config_dir() {
+        assert_eq!(AppConfig::path_in(None), PathBuf::from("rustatio.toml"));
     }
 
     #[test]
     fn test_load_or_default_creates_file() -> Result<()> {
-        let _guard = ENV_LOCK.lock();
-        let current_home = std::env::var("HOME").ok();
-        let current_xdg = std::env::var("XDG_CONFIG_HOME").ok();
+        let temp = tempfile::tempdir()?;
+        let path = AppConfig::path_in(Some(temp.path().to_path_buf()));
 
-        let temp = temp_path("rustatio_config_home");
-        std::fs::create_dir_all(&temp)?;
-        let temp_str = temp.to_string_lossy().to_string();
-        set_env("HOME", Some(&temp_str));
-        set_env("XDG_CONFIG_HOME", Some(&temp_str));
-
-        let config = AppConfig::load_or_default();
+        let config = AppConfig::load_or_default_at(&path);
         assert_eq!(config.client.default_port, 6881);
-
-        let path = AppConfig::default_path();
         assert!(path.exists());
-
-        if let Ok(meta) = std::fs::metadata(&path) {
-            if meta.is_file() {
-                let _ = std::fs::remove_file(&path);
-            }
-        }
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::remove_dir_all(parent);
-        }
-
-        set_env("HOME", current_home.as_deref());
-        set_env("XDG_CONFIG_HOME", current_xdg.as_deref());
         Ok(())
     }
 
     #[test]
     fn test_load_or_default_invalid_file() -> Result<()> {
-        let _guard = ENV_LOCK.lock();
-        let current_home = std::env::var("HOME").ok();
-        let current_xdg = std::env::var("XDG_CONFIG_HOME").ok();
-
-        let temp = temp_path("rustatio_config_bad_home");
-        std::fs::create_dir_all(&temp)?;
-        let temp_str = temp.to_string_lossy().to_string();
-        set_env("HOME", Some(&temp_str));
-        set_env("XDG_CONFIG_HOME", Some(&temp_str));
-
-        let path = AppConfig::default_path();
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("config.toml");
         std::fs::write(&path, "not toml")?;
 
-        let config = AppConfig::load_or_default();
+        let config = AppConfig::load_or_default_at(&path);
         assert_eq!(config.faker.default_download_rate, 100.0);
-
-        let _ = std::fs::remove_file(&path);
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::remove_dir_all(parent);
-        }
-
-        set_env("HOME", current_home.as_deref());
-        set_env("XDG_CONFIG_HOME", current_xdg.as_deref());
         Ok(())
     }
 

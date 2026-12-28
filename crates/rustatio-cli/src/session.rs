@@ -185,13 +185,11 @@ impl Session {
             serde_json::from_str(&content).with_context(|| "Failed to parse session file")?;
 
         // Migrate old sessions: try to get torrent_size from the torrent file
-        if session.torrent_size == 0 {
-            if let Ok(data) = fs::read(&session.torrent_path) {
-                if let Ok(torrent) = rustatio_core::torrent::TorrentInfo::from_bytes_summary(&data)
-                {
-                    session.torrent_size = torrent.total_size;
-                }
-            }
+        if session.torrent_size == 0
+            && let Ok(data) = fs::read(&session.torrent_path)
+            && let Ok(torrent) = rustatio_core::torrent::TorrentInfo::from_bytes_summary(&data)
+        {
+            session.torrent_size = torrent.total_size;
         }
 
         Ok(session)
@@ -230,11 +228,7 @@ impl Session {
     /// Load session by info hash (if exists)
     pub fn load_for_hash(info_hash: &str) -> Option<Self> {
         let path = Self::path_for_hash(info_hash);
-        if path.exists() {
-            Self::load(&path).ok()
-        } else {
-            None
-        }
+        if path.exists() { Self::load(&path).ok() } else { None }
     }
 
     /// Save session (uses `info_hash` as filename)
@@ -264,10 +258,10 @@ impl Session {
         for entry in fs::read_dir(&dir)? {
             let entry = entry?;
             let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) == Some("json") {
-                if let Ok(session) = Self::load(&path) {
-                    sessions.push(SessionSummary::from(&session));
-                }
+            if path.extension().and_then(|s| s.to_str()) == Some("json")
+                && let Ok(session) = Self::load(&path)
+            {
+                sessions.push(SessionSummary::from(&session));
             }
         }
 

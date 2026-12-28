@@ -141,11 +141,7 @@ impl<C: HttpClient> TrackerClient<C> {
         let window = web_sys::window()?;
         let storage = window.local_storage().ok()??;
         let proxy = storage.get_item("rustatio-proxy-url").ok()??;
-        if proxy.is_empty() {
-            None
-        } else {
-            Some(proxy)
-        }
+        if proxy.is_empty() { None } else { Some(proxy) }
     }
 
     /// Send an announce request to the tracker
@@ -311,10 +307,10 @@ impl<C: HttpClient> TrackerClient<C> {
         let path_end = tracker_url.find('?').unwrap_or(tracker_url.len());
         let host_start = tracker_url.find("://").map_or(0, |index| index + 3);
         let mut scrape_url = tracker_url.to_string();
-        if let Some(index) = tracker_url[..path_end].rfind("/announce") {
-            if index >= host_start {
-                scrape_url.replace_range(index..index + "/announce".len(), "/scrape");
-            }
+        if let Some(index) = tracker_url[..path_end].rfind("/announce")
+            && index >= host_start
+        {
+            scrape_url.replace_range(index..index + "/announce".len(), "/scrape");
         }
 
         // URL encode info_hash (same format as announce)
@@ -412,13 +408,12 @@ impl<C: HttpClient> TrackerClient<C> {
             // Try to extract a meaningful snippet from HTML
             let text = String::from_utf8_lossy(&data[..data.len().min(500)]);
             // Try to find title or error message
-            if let Some(start) = text.find("<title>").or_else(|| text.find("<TITLE>")) {
-                if let Some(end) =
+            if let Some(start) = text.find("<title>").or_else(|| text.find("<TITLE>"))
+                && let Some(end) =
                     text[start..].find("</title>").or_else(|| text[start..].find("</TITLE>"))
-                {
-                    let title = &text[start + 7..start + end];
-                    return format!("Received HTML page with title: \"{}\"", title.trim());
-                }
+            {
+                let title = &text[start + 7..start + end];
+                return format!("Received HTML page with title: \"{}\"", title.trim());
             }
             return "Received HTML page instead of tracker response".to_string();
         }

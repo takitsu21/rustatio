@@ -243,11 +243,9 @@ impl Persistence {
                 "Corrupted state backed up to {}. Move it back after repairing it to restore instances.",
                 backup
             ),
-            Err(rename_err) => tracing::error!(
-                "Failed to back up corrupted state to {}: {}",
-                backup,
-                rename_err
-            ),
+            Err(rename_err) => {
+                tracing::error!("Failed to back up corrupted state to {}: {}", backup, rename_err);
+            }
         }
     }
 
@@ -273,32 +271,11 @@ pub use rustatio_core::persistence::now_timestamp;
 
 #[cfg(test)]
 mod tests {
-    use super::{InstanceSource, PersistedInstance, PersistedState, Persistence, WatchSettings};
+    use super::{InstanceSource, PersistedInstance, PersistedState, Persistence};
     use rustatio_core::faker::{FakerConfig, FakerState};
     use rustatio_core::torrent::TorrentInfo;
     use std::collections::HashMap;
-    use std::sync::{Arc, Mutex, OnceLock};
-
-    fn env_lock() -> &'static Mutex<()> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| Mutex::new(()))
-    }
-
-    #[test]
-    fn watch_settings_default_uses_env_auto_start() {
-        let guard = env_lock().lock();
-        assert!(guard.is_ok(), "failed to acquire env mutex");
-
-        std::env::set_var("WATCH_AUTO_START", "1");
-        let settings = WatchSettings::default();
-        assert!(settings.auto_start);
-
-        std::env::set_var("WATCH_AUTO_START", "false");
-        let settings = WatchSettings::default();
-        assert!(!settings.auto_start);
-
-        std::env::remove_var("WATCH_AUTO_START");
-    }
+    use std::sync::Arc;
 
     fn sample_state(count: usize) -> PersistedState {
         let mut instances = HashMap::new();
@@ -379,8 +356,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn state_version_defaults_when_missing_and_rejects_unsupported_versions(
-    ) -> anyhow::Result<()> {
+    async fn state_version_defaults_when_missing_and_rejects_unsupported_versions()
+    -> anyhow::Result<()> {
         let temp = tempfile::tempdir()?;
         let persistence = Persistence::new(&temp.path().to_string_lossy());
 

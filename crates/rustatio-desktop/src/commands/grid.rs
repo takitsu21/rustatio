@@ -6,7 +6,7 @@ use tauri::{AppHandle, State};
 use tokio::task::JoinSet;
 
 use crate::error::AppError;
-use crate::grid_import::{import_files, torrent_files, GridImportResponse};
+use crate::grid_import::{GridImportResponse, import_files, torrent_files};
 use crate::logging::{format_instance_message, log_and_emit};
 use crate::state::AppState;
 use rustatio_core::faker::RatioFakerHandle;
@@ -609,8 +609,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn grid_stop_keeps_transfers_of_a_tick_waiting_for_the_tracker(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    async fn grid_stop_keeps_transfers_of_a_tick_waiting_for_the_tracker()
+    -> Result<(), Box<dyn std::error::Error>> {
         let state = app_state();
         let config =
             FakerConfig { upload_rate: 1000.0, scrape_interval: 0, ..FakerConfig::default() };

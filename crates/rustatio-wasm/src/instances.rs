@@ -1,6 +1,6 @@
 use crate::state;
 use rustatio_core::faker::{FakerConfig, RatioFakerHandle};
-use rustatio_core::logger::{in_instance_context, with_instance_context, InstanceContext};
+use rustatio_core::logger::{InstanceContext, in_instance_context, with_instance_context};
 use rustatio_core::torrent::{ClientType, TorrentInfo};
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;

@@ -1,7 +1,7 @@
 use super::config::{FakerConfig, PostStopAction};
 use super::stats::{
-    completion_from_left, should_retry_tracker, tracker_error_is_retryable, FakerState, FakerStats,
-    TRACKER_NOT_FOUND, TRACKER_UNAVAILABLE,
+    FakerState, FakerStats, TRACKER_NOT_FOUND, TRACKER_UNAVAILABLE, completion_from_left,
+    should_retry_tracker, tracker_error_is_retryable,
 };
 use super::{FakerError, Result};
 use crate::protocol::tracker::{
@@ -262,30 +262,30 @@ impl RatioFaker {
     }
 
     fn resolve_stop_ratio(config: &mut FakerConfig) {
-        if config.randomize_ratio {
-            if let Some(base_ratio) = config.stop_at_ratio {
-                let effective = if let Some(precomputed) = config.effective_stop_at_ratio {
-                    log_info!(
-                        "Using pre-computed stop ratio: base={:.4}, effective={:.4}",
-                        base_ratio,
-                        precomputed
-                    );
+        if config.randomize_ratio
+            && let Some(base_ratio) = config.stop_at_ratio
+        {
+            let effective = if let Some(precomputed) = config.effective_stop_at_ratio {
+                log_info!(
+                    "Using pre-computed stop ratio: base={:.4}, effective={:.4}",
+                    base_ratio,
                     precomputed
-                } else {
-                    let range = config.random_ratio_range_percent.clamp(0.0, 100.0) / 100.0;
-                    let mut rng = rand::rng();
-                    let variation: f64 = rng.random::<f64>().mul_add(2.0, -1.0).mul_add(range, 1.0);
-                    let computed = (base_ratio * variation * 10000.0).round() / 10000.0;
-                    log_info!(
-                        "Randomized stop ratio: base={:.4}, range=±{:.0}%, effective={:.4}",
-                        base_ratio,
-                        config.random_ratio_range_percent,
-                        computed
-                    );
+                );
+                precomputed
+            } else {
+                let range = config.random_ratio_range_percent.clamp(0.0, 100.0) / 100.0;
+                let mut rng = rand::rng();
+                let variation: f64 = rng.random::<f64>().mul_add(2.0, -1.0).mul_add(range, 1.0);
+                let computed = (base_ratio * variation * 10000.0).round() / 10000.0;
+                log_info!(
+                    "Randomized stop ratio: base={:.4}, range=±{:.0}%, effective={:.4}",
+                    base_ratio,
+                    config.random_ratio_range_percent,
                     computed
-                };
-                config.stop_at_ratio = Some(effective);
-            }
+                );
+                computed
+            };
+            config.stop_at_ratio = Some(effective);
         }
     }
 
@@ -1330,51 +1330,51 @@ impl RatioFaker {
         }
 
         // Check ratio target (cumulative across all sessions)
-        if let Some(target_ratio) = self.config.stop_at_ratio {
-            if stats.ratio >= target_ratio - 0.001 {
-                log_info!(
-                    "Target ratio reached: {:.3} >= {:.3} (cumulative)",
-                    stats.ratio,
-                    target_ratio
-                );
-                return true;
-            }
+        if let Some(target_ratio) = self.config.stop_at_ratio
+            && stats.ratio >= target_ratio - 0.001
+        {
+            log_info!(
+                "Target ratio reached: {:.3} >= {:.3} (cumulative)",
+                stats.ratio,
+                target_ratio
+            );
+            return true;
         }
 
         // Check uploaded target (cumulative across all sessions)
-        if let Some(target_uploaded) = self.config.stop_at_uploaded {
-            if stats.uploaded >= target_uploaded {
-                log_info!(
-                    "Target uploaded reached: {} >= {} bytes (cumulative)",
-                    stats.uploaded,
-                    target_uploaded
-                );
-                return true;
-            }
+        if let Some(target_uploaded) = self.config.stop_at_uploaded
+            && stats.uploaded >= target_uploaded
+        {
+            log_info!(
+                "Target uploaded reached: {} >= {} bytes (cumulative)",
+                stats.uploaded,
+                target_uploaded
+            );
+            return true;
         }
 
         // Check downloaded target (cumulative across all sessions)
-        if let Some(target_downloaded) = self.config.stop_at_downloaded {
-            if stats.downloaded >= target_downloaded {
-                log_info!(
-                    "Target downloaded reached: {} >= {} bytes (cumulative)",
-                    stats.downloaded,
-                    target_downloaded
-                );
-                return true;
-            }
+        if let Some(target_downloaded) = self.config.stop_at_downloaded
+            && stats.downloaded >= target_downloaded
+        {
+            log_info!(
+                "Target downloaded reached: {} >= {} bytes (cumulative)",
+                stats.downloaded,
+                target_downloaded
+            );
+            return true;
         }
 
         // Check seed time target
-        if let Some(target_seed_time) = self.config.stop_at_seed_time {
-            if stats.elapsed_time.as_secs() >= target_seed_time {
-                log_info!(
-                    "Target seed time reached: {}s >= {}s",
-                    stats.elapsed_time.as_secs(),
-                    target_seed_time
-                );
-                return true;
-            }
+        if let Some(target_seed_time) = self.config.stop_at_seed_time
+            && stats.elapsed_time.as_secs() >= target_seed_time
+        {
+            log_info!(
+                "Target seed time reached: {}s >= {}s",
+                stats.elapsed_time.as_secs(),
+                target_seed_time
+            );
+            return true;
         }
 
         false

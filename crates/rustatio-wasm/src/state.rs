@@ -1,8 +1,8 @@
 use rustatio_core::faker::{FakerConfig, FakerError, FakerStats, RatioFaker, RatioFakerHandle};
-use rustatio_core::logger::{with_instance_context, InstanceContext};
+use rustatio_core::logger::{InstanceContext, with_instance_context};
 use rustatio_core::torrent::{TorrentInfo, TorrentSummary};
-use serde::de::DeserializeOwned;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -221,8 +221,8 @@ pub fn allocate_id() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_instance, edit_instance, faker, put_instance, seed_time_of, stop, Duration,
-        InstanceSeed, INSTANCES,
+        Duration, INSTANCES, InstanceSeed, build_instance, edit_instance, faker, put_instance,
+        seed_time_of, stop,
     };
     use rustatio_core::faker::{FakerConfig, FakerState};
     use rustatio_core::torrent::TorrentInfo;
@@ -296,10 +296,10 @@ mod tests {
                 let mut request = [0u8; 2048];
                 let _ = stream.read(&mut request).await;
                 requests += 1;
-                if requests == 2 {
-                    if let Some(release) = release.take() {
-                        let _ = release.await;
-                    }
+                if requests == 2
+                    && let Some(release) = release.take()
+                {
+                    let _ = release.await;
                 }
                 let body = "d8:completei5e10:incompletei3e8:intervali1800ee";
                 let head = "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length:";
@@ -312,8 +312,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn instance_stays_usable_and_deletable_while_the_tracker_answers(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    async fn instance_stays_usable_and_deletable_while_the_tracker_answers()
+    -> Result<(), Box<dyn std::error::Error>> {
         let (release, wait) = oneshot::channel();
         let torrent =
             TorrentInfo { announce: tracker(wait).await?, total_size: 1024, ..Default::default() };
@@ -349,8 +349,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stop_keeps_transfers_of_a_tick_waiting_for_the_tracker(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    async fn stop_keeps_transfers_of_a_tick_waiting_for_the_tracker()
+    -> Result<(), Box<dyn std::error::Error>> {
         let (release, wait) = oneshot::channel();
         let torrent =
             TorrentInfo { announce: tracker(wait).await?, total_size: 1024, ..Default::default() };

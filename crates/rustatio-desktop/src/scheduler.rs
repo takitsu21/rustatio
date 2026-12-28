@@ -1,11 +1,11 @@
 use crate::instance::build_summary;
 use crate::state::AppState;
 use rustatio_core::faker::{
-    apply_runtime_stats, should_delete_instance, stats_dirty, FakerState, FakerStats,
-    RatioFakerHandle,
+    FakerState, FakerStats, RatioFakerHandle, apply_runtime_stats, should_delete_instance,
+    stats_dirty,
 };
 use rustatio_core::grid::InstanceSummary;
-use rustatio_core::retry::{should_log_retry_failure, RetryQueue};
+use rustatio_core::retry::{RetryQueue, should_log_retry_failure};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -295,10 +295,8 @@ async fn publish(state: &AppState, app: &AppHandle, dirty: bool, updated: &[u32]
         state.refresh_peer_listener_port().await;
     }
 
-    if dirty {
-        if let Err(error) = state.save_state().await {
-            log::warn!("Scheduler failed to save state: {error}");
-        }
+    if dirty && let Err(error) = state.save_state().await {
+        log::warn!("Scheduler failed to save state: {error}");
     }
 }
 

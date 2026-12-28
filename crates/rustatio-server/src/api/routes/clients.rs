@@ -1,19 +1,19 @@
 //! `BitTorrent` client information endpoints.
 
 use axum::{
+    Router,
     extract::{Query, State},
     http::StatusCode,
     response::Response,
     routing::{get, post},
-    Router,
 };
 use rustatio_core::torrent::{CatalogStatus, ClientType};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::api::{
-    common::{ApiError, ApiSuccess},
     ServerState,
+    common::{ApiError, ApiSuccess},
 };
 
 #[derive(Serialize, ToSchema)]

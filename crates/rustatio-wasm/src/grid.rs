@@ -1,8 +1,8 @@
 use crate::state;
-use rustatio_core::faker::{source_label, FakerConfig, PresetSettings};
+use rustatio_core::faker::{FakerConfig, PresetSettings, source_label};
 use rustatio_core::grid::{GridImportSettings, InstanceSummary};
-use rustatio_core::torrent::{hex_info_hash, TorrentInfo};
-use serde_json::{json, Value};
+use rustatio_core::torrent::{TorrentInfo, hex_info_hash};
+use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::future::Future;
 use wasm_bindgen::prelude::*;
@@ -93,10 +93,10 @@ pub async fn grid_import(
             Ok(instance) => {
                 let faker = instance.faker.clone();
                 state::put_instance(id, instance);
-                if settings.auto_start {
-                    if let Err(e) = faker.start().await {
-                        errors.push(format!("{name}: failed to start: {e}"));
-                    }
+                if settings.auto_start
+                    && let Err(e) = faker.start().await
+                {
+                    errors.push(format!("{name}: failed to start: {e}"));
                 }
                 imported.push(json!({
                     "id": id.to_string(),

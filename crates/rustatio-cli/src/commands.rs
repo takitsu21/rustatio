@@ -1,12 +1,13 @@
 use crate::cli::{
     self, Cli, ClientsArgs, Commands, ConfigArgs, InfoArgs, ResumeArgs, SessionsArgs, StartArgs,
 };
-use crate::json::{self, format_bytes, ClientsOutput, TorrentInfoOutput};
+use crate::json::{self, ClientsOutput, TorrentInfoOutput, format_bytes};
+use crate::output::out;
 use crate::runner::{self, RunnerConfig};
 use crate::session::{RunOptions, Session, SessionSummary};
 use crate::tui;
-use anyhow::Result;
-use comfy_table::{presets::UTF8_FULL_CONDENSED, Cell, Color, ContentArrangement, Table};
+use anyhow::{Result, anyhow};
+use comfy_table::{Cell, Color, ContentArrangement, Table, presets::UTF8_FULL_CONDENSED};
 use std::path::{Path, PathBuf};
 
 pub async fn run(cli: Cli) -> Result<()> {
@@ -24,22 +25,29 @@ pub async fn run(cli: Cli) -> Result<()> {
     }
 }
 
-/// Report an error as a JSON event, or as text on stderr, then exit.
-fn fail(json: bool, error: String, text: &str) -> ! {
+/// Report an error as a JSON event and exit, or return it as text for `main` to report.
+fn fail(json: bool, error: String, text: String) -> Result<()> {
     if json {
         json::OutputEvent::error(error).emit();
-    } else {
-        eprintln!("{text}");
+        std::process::exit(1);
     }
-    std::process::exit(1);
+    Err(anyhow!(text))
 }
 
-fn require_torrent(path: &Path, json: bool) {
-    if !path.exists() {
-        let error = format!("Torrent file not found: {}", path.display());
-        let text = format!("Error: {error}");
-        fail(json, error, &text);
+fn require_torrent(path: &Path, json: bool) -> Result<()> {
+    if path.exists() {
+        return Ok(());
     }
+    let error = format!("Torrent file not found: {}", path.display());
+    fail(json, error.clone(), error)
+}
+
+fn log_resume(session: &Session) {
+    log::info!(
+        "Resuming session: {} uploaded, ratio {:.3}",
+        format_bytes(session.uploaded),
+        session.ratio()
+    );
 }
 
 async fn start(args: StartArgs) -> Result<()> {
@@ -76,7 +84,7 @@ async fn start(args: StartArgs) -> Result<()> {
         no_save_session,
     } = args;
 
-    require_torrent(&torrent, json);
+    require_torrent(&torrent, json)?;
 
     // Load config file (if specified) or use defaults
     let app_config = load_config(config_file.as_ref(), json);
@@ -91,13 +99,7 @@ async fn start(args: StartArgs) -> Result<()> {
     // Determine initial values: session > CLI args > config defaults
     let (effective_uploaded, effective_downloaded) =
         existing_session.as_ref().map_or((initial_uploaded, initial_downloaded), |session| {
-            if !json {
-                eprintln!(
-                    "Resuming session: {} uploaded, ratio {:.3}",
-                    format_bytes(session.uploaded),
-                    session.ratio()
-                );
-            }
+            log_resume(session);
             (session.uploaded, session.downloaded)
         });
 
@@ -151,11 +153,11 @@ async fn resume(args: ResumeArgs) -> Result<()> {
     } = args;
 
     let Some(session) = Session::load_for_hash(&info_hash) else {
-        fail(
+        return fail(
             json,
             format!("Session not found: {info_hash}"),
-            &format!(
-                "Error: No saved session found for hash: {info_hash}\n\nRun `rustatio sessions` to list available sessions."
+            format!(
+                "No saved session found for hash: {info_hash}\n\nRun `rustatio sessions` to list available sessions."
             ),
         );
     };
@@ -164,22 +166,12 @@ async fn resume(args: ResumeArgs) -> Result<()> {
     if !torrent_path.exists() {
         let error = format!("Torrent file no longer exists: {}", session.torrent_path);
         let text = format!(
-            "Error: {error}\n\nThe session was saved but the torrent file has been moved or deleted."
+            "{error}\n\nThe session was saved but the torrent file has been moved or deleted."
         );
-        fail(json, error, &text);
+        return fail(json, error, text);
     }
 
-    if !json {
-        eprintln!(
-            "Resuming session: {} uploaded, ratio {}",
-            format_bytes(session.uploaded),
-            if session.ratio().is_infinite() {
-                "inf".to_string()
-            } else {
-                format!("{:.3}", session.ratio())
-            }
-        );
-    }
+    log_resume(&session);
 
     let torrent_info = runner::load_torrent(&torrent_path)?;
     let config = RunnerConfig {
@@ -218,13 +210,13 @@ fn client_arg(name: &str) -> cli::ClientArg {
 }
 
 fn info(args: &InfoArgs) -> Result<()> {
-    require_torrent(&args.torrent, args.json);
+    require_torrent(&args.torrent, args.json)?;
 
     let torrent_info = rustatio_core::torrent::TorrentInfo::from_file(&args.torrent)?;
 
     if args.json {
         let output = TorrentInfoOutput::from(&torrent_info);
-        println!("{}", serde_json::to_string_pretty(&output)?);
+        out!("{}", serde_json::to_string_pretty(&output)?);
     } else {
         print_torrent_info(&torrent_info);
     }
@@ -235,15 +227,15 @@ fn clients(args: &ClientsArgs) -> Result<()> {
     let clients = ClientsOutput::new();
 
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&clients)?);
+        out!("{}", serde_json::to_string_pretty(&clients)?);
     } else {
-        println!("Supported BitTorrent Clients:");
-        println!();
+        out!("Supported BitTorrent Clients:");
+        out!();
         for client in &clients.clients {
-            println!("  {:14} {} (default: {})", client.id, client.name, client.default_version);
+            out!("  {:14} {} (default: {})", client.id, client.name, client.default_version);
         }
-        println!();
-        println!("Use --client <id> to select a client.");
+        out!();
+        out!("Use --client <id> to select a client.");
     }
     Ok(())
 }
@@ -253,16 +245,16 @@ fn config(args: &ConfigArgs) -> Result<()> {
 
     if args.path {
         if args.json {
-            println!("{}", serde_json::json!({ "path": config_path.display().to_string() }));
+            out!("{}", serde_json::json!({ "path": config_path.display().to_string() }));
         } else {
-            println!("{}", config_path.display());
+            out!("{}", config_path.display());
         }
     } else if args.init {
         if config_path.exists() {
-            fail(
+            return fail(
                 args.json,
                 "Config file already exists".to_string(),
-                &format!(
+                format!(
                     "Config file already exists at: {}\nUse --show to view current config.",
                     config_path.display()
                 ),
@@ -279,7 +271,7 @@ fn config(args: &ConfigArgs) -> Result<()> {
         config.save(&config_path)?;
 
         if args.json {
-            println!(
+            out!(
                 "{}",
                 serde_json::json!({
                     "created": true,
@@ -287,14 +279,14 @@ fn config(args: &ConfigArgs) -> Result<()> {
                 })
             );
         } else {
-            println!("Created default config at: {}", config_path.display());
+            out!("Created default config at: {}", config_path.display());
         }
     } else if args.show {
         if !config_path.exists() {
-            fail(
+            return fail(
                 args.json,
                 "No config file found".to_string(),
-                &format!(
+                format!(
                     "No config file found at: {}\nUse --init to create one.",
                     config_path.display()
                 ),
@@ -305,19 +297,19 @@ fn config(args: &ConfigArgs) -> Result<()> {
 
         if args.json {
             let config = rustatio_core::config::AppConfig::load(&config_path)?;
-            println!("{}", serde_json::to_string_pretty(&config)?);
+            out!("{}", serde_json::to_string_pretty(&config)?);
         } else {
-            println!("# Config file: {}", config_path.display());
-            println!();
-            println!("{content}");
+            out!("# Config file: {}", config_path.display());
+            out!();
+            out!("{content}");
         }
     } else {
         // Show help if no subcommand
-        println!("Config management commands:");
-        println!();
-        println!("  rustatio config --path   Show config file path");
-        println!("  rustatio config --init   Create default config file");
-        println!("  rustatio config --show   Show current configuration");
+        out!("Config management commands:");
+        out!();
+        out!("  rustatio config --path   Show config file path");
+        out!("  rustatio config --init   Create default config file");
+        out!("  rustatio config --show   Show current configuration");
     }
     Ok(())
 }
@@ -326,9 +318,9 @@ fn sessions(args: SessionsArgs) -> Result<()> {
     if args.path {
         let sessions_dir = Session::sessions_dir();
         if args.json {
-            println!("{}", serde_json::json!({ "path": sessions_dir.display().to_string() }));
+            out!("{}", serde_json::json!({ "path": sessions_dir.display().to_string() }));
         } else {
-            println!("{}", sessions_dir.display());
+            out!("{}", sessions_dir.display());
         }
     } else if args.clear {
         let sessions = Session::list_all()?;
@@ -341,33 +333,33 @@ fn sessions(args: SessionsArgs) -> Result<()> {
         }
 
         if args.json {
-            println!("{}", serde_json::json!({ "deleted": count }));
+            out!("{}", serde_json::json!({ "deleted": count }));
         } else {
-            println!("Deleted {count} session(s)");
+            out!("Deleted {count} session(s)");
         }
     } else if let Some(hash) = args.delete {
         let Some(session) = Session::load_for_hash(&hash) else {
             let error = format!("Session not found: {hash}");
             let text = error.clone();
-            fail(args.json, error, &text);
+            return fail(args.json, error, text);
         };
         session.delete()?;
         if args.json {
-            println!("{}", serde_json::json!({ "deleted": true, "info_hash": hash }));
+            out!("{}", serde_json::json!({ "deleted": true, "info_hash": hash }));
         } else {
-            println!("Deleted session for {hash}");
+            out!("Deleted session for {hash}");
         }
     } else {
         // List all sessions
         let sessions = Session::list_all()?;
 
         if args.json {
-            println!("{}", serde_json::to_string_pretty(&sessions)?);
+            out!("{}", serde_json::to_string_pretty(&sessions)?);
         } else if sessions.is_empty() {
-            println!("No saved sessions found.");
-            println!();
-            println!("Sessions are created when you run `rustatio start` (saved by default).");
-            println!("Use --resume to continue from a saved session.");
+            out!("No saved sessions found.");
+            out!();
+            out!("Sessions are created when you run `rustatio start` (saved by default).");
+            out!("Use --resume to continue from a saved session.");
         } else {
             print_sessions(&sessions);
         }
@@ -408,19 +400,19 @@ fn print_sessions(sessions: &[SessionSummary]) {
         ]);
     }
 
-    println!("{table}");
-    println!();
+    out!("{table}");
+    out!();
 
     // Show info hashes in a separate section for easy copying
-    println!("Session Hashes (for resume/delete):");
+    out!("Session Hashes (for resume/delete):");
     for (i, session) in sessions.iter().enumerate() {
-        println!("  {} → {}", i + 1, session.info_hash);
+        out!("  {} → {}", i + 1, session.info_hash);
     }
-    println!();
-    println!("Commands:");
-    println!("  rustatio resume <hash>            Resume a session by hash");
-    println!("  rustatio start <file> --resume    Resume by torrent file");
-    println!("  rustatio sessions --delete <hash> Delete a session");
+    out!();
+    out!("Commands:");
+    out!("  rustatio resume <hash>            Resume a session by hash");
+    out!("  rustatio start <file> --resume    Resume by torrent file");
+    out!("  rustatio sessions --delete <hash> Delete a session");
 }
 
 /// Dispatch a configured run to the requested output mode.
@@ -445,8 +437,10 @@ fn load_config(config_path: Option<&PathBuf>, json_mode: bool) -> rustatio_core:
                 if json_mode {
                     json::OutputEvent::error(format!("Failed to load config: {e}")).emit();
                 } else {
-                    eprintln!("Warning: Failed to load config from {}: {e}", path.display());
-                    eprintln!("Using default configuration.");
+                    log::warn!(
+                        "Failed to load config from {}: {e}. Using defaults.",
+                        path.display()
+                    );
                 }
                 rustatio_core::config::AppConfig::default()
             }
@@ -455,56 +449,56 @@ fn load_config(config_path: Option<&PathBuf>, json_mode: bool) -> rustatio_core:
 }
 
 fn print_torrent_info(torrent: &rustatio_core::torrent::TorrentInfo) {
-    println!("Torrent Information");
-    println!("===================");
-    println!();
-    println!("Name:        {}", torrent.name);
-    println!("Size:        {}", format_bytes(torrent.total_size));
-    println!("Info Hash:   {}", torrent.info_hash_hex());
-    println!();
-    println!("Tracker:     {}", torrent.announce);
+    out!("Torrent Information");
+    out!("===================");
+    out!();
+    out!("Name:        {}", torrent.name);
+    out!("Size:        {}", format_bytes(torrent.total_size));
+    out!("Info Hash:   {}", torrent.info_hash_hex());
+    out!();
+    out!("Tracker:     {}", torrent.announce);
 
-    if let Some(ref list) = torrent.announce_list {
-        if !list.is_empty() {
-            println!("Announce List:");
-            for (i, tier) in list.iter().enumerate() {
-                for url in tier {
-                    println!("  Tier {}: {}", i + 1, url);
-                }
+    if let Some(ref list) = torrent.announce_list
+        && !list.is_empty()
+    {
+        out!("Announce List:");
+        for (i, tier) in list.iter().enumerate() {
+            for url in tier {
+                out!("  Tier {}: {}", i + 1, url);
             }
         }
     }
 
-    println!();
-    println!("Pieces:      {} x {}", torrent.num_pieces, format_bytes(torrent.piece_length));
+    out!();
+    out!("Pieces:      {} x {}", torrent.num_pieces, format_bytes(torrent.piece_length));
 
-    if let Some(date) = torrent.creation_date {
-        if let Some(dt) = chrono::DateTime::from_timestamp(date, 0) {
-            println!("Created:     {}", dt.format("%Y-%m-%d %H:%M:%S UTC"));
-        }
+    if let Some(date) = torrent.creation_date
+        && let Some(dt) = chrono::DateTime::from_timestamp(date, 0)
+    {
+        out!("Created:     {}", dt.format("%Y-%m-%d %H:%M:%S UTC"));
     }
 
     if let Some(ref by) = torrent.created_by {
-        println!("Created By:  {by}");
+        out!("Created By:  {by}");
     }
 
     if let Some(ref comment) = torrent.comment {
-        println!("Comment:     {comment}");
+        out!("Comment:     {comment}");
     }
 
-    println!();
+    out!();
 
     if torrent.is_single_file {
-        println!("Type:        Single file");
+        out!("Type:        Single file");
     } else {
         let file_count =
             if torrent.file_count > 0 { torrent.file_count } else { torrent.files.len() };
-        println!("Type:        Multi-file ({file_count} files)");
-        println!();
-        println!("Files:");
+        out!("Type:        Multi-file ({file_count} files)");
+        out!();
+        out!("Files:");
         for file in &torrent.files {
             let path = file.path.join("/");
-            println!("  {:>12}  {}", format_bytes(file.length), path);
+            out!("  {:>12}  {}", format_bytes(file.length), path);
         }
     }
 }

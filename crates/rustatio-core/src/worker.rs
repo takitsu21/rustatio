@@ -10,10 +10,10 @@ pub async fn finish(mut handle: JoinHandle<()>, grace: Duration) {
         Err(_) => {
             log::warn!("Worker did not stop within {grace:?}, aborting");
             handle.abort();
-            if let Err(error) = handle.await {
-                if !error.is_cancelled() {
-                    log::error!("Worker failed during shutdown: {error}");
-                }
+            if let Err(error) = handle.await
+                && !error.is_cancelled()
+            {
+                log::error!("Worker failed during shutdown: {error}");
             }
         }
     }

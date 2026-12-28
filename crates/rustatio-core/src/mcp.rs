@@ -231,25 +231,25 @@ impl InstancePatch {
             validate_update_interval(interval)
                 .map_err(|error| PatchError::new(error.to_string()))?;
         }
-        if let Some(interval) = self.scrape_interval {
-            if interval == 0 {
-                return Err(PatchError::new("scrape_interval must be at least 1"));
-            }
+        if let Some(interval) = self.scrape_interval
+            && interval == 0
+        {
+            return Err(PatchError::new("scrape_interval must be at least 1"));
         }
-        if let Some(count) = self.num_want {
-            if count > 2000 {
-                return Err(PatchError::new("num_want must be at most 2000"));
-            }
+        if let Some(count) = self.num_want
+            && count > 2000
+        {
+            return Err(PatchError::new("num_want must be at most 2000"));
         }
-        if let Some(duration) = self.progressive_duration {
-            if duration == 0 {
-                return Err(PatchError::new("progressive_duration must be at least 1"));
-            }
+        if let Some(duration) = self.progressive_duration
+            && duration == 0
+        {
+            return Err(PatchError::new("progressive_duration must be at least 1"));
         }
-        if let Some(ratio) = self.stop_at_ratio.flatten() {
-            if !ratio.is_finite() || ratio < 0.0 {
-                return Err(PatchError::new("stop_at_ratio must be a finite non-negative number"));
-            }
+        if let Some(ratio) = self.stop_at_ratio.flatten()
+            && (!ratio.is_finite() || ratio < 0.0)
+        {
+            return Err(PatchError::new("stop_at_ratio must be a finite non-negative number"));
         }
         if let Some(rate) = self.target_upload_rate.flatten() {
             validate_rate(rate, "target_upload_rate")

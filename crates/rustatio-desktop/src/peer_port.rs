@@ -1,7 +1,7 @@
 //! Port of the peer listener, following the instances that are running.
 
 use crate::state::AppState;
-use rustatio_core::peer_listener::{desired_peer_port, PeerListenerService, PeerListenerStatus};
+use rustatio_core::peer_listener::{PeerListenerService, PeerListenerStatus, desired_peer_port};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use tokio::sync::{Mutex, RwLock};

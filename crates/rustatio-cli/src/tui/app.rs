@@ -1,28 +1,29 @@
 use crate::json::{format_bytes, format_duration};
+use crate::output::out;
 use crate::runner::RunnerConfig;
 use anyhow::Result;
 use crossterm::{
     cursor::Show,
     event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind},
     execute,
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
 use ratatui::{
+    Frame, Terminal,
     backend::CrosstermBackend,
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Gauge, Paragraph},
-    Frame, Terminal,
 };
 use rustatio_core::faker::{FakerState, FakerStats};
 use rustatio_core::torrent::{ClientConfig, ClientType, TorrentInfo};
 use std::io;
-use std::sync::mpsc;
 use std::sync::Arc;
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration as StdDuration, Instant};
-use tokio::time::{interval, Duration};
+use tokio::time::{Duration, interval};
 
 /// TUI Application state
 pub struct App {
@@ -128,24 +129,26 @@ pub async fn run_tui_mode(config: RunnerConfig, torrent: TorrentInfo) -> Result<
     let (key_tx, key_rx) = mpsc::channel::<KeyCommand>();
 
     // Spawn keyboard event reader thread
-    thread::spawn(move || loop {
-        if !event::poll(StdDuration::from_millis(100)).unwrap_or(false) {
-            continue;
-        }
-        let Ok(Event::Key(key)) = event::read() else { continue };
-        if key.kind != KeyEventKind::Press {
-            continue;
-        }
-        let cmd = match key.code {
-            KeyCode::Char('q') | KeyCode::Esc => Some(KeyCommand::Quit),
-            KeyCode::Char('p') => Some(KeyCommand::Pause),
-            KeyCode::Char('r') => Some(KeyCommand::Resume),
-            KeyCode::Char('x') => Some(KeyCommand::Stop),
-            KeyCode::Char('s') => Some(KeyCommand::Scrape),
-            _ => None,
-        };
-        if let Some(cmd) = cmd {
-            if key_tx.send(cmd).is_err() {
+    thread::spawn(move || {
+        loop {
+            if !event::poll(StdDuration::from_millis(100)).unwrap_or(false) {
+                continue;
+            }
+            let Ok(Event::Key(key)) = event::read() else { continue };
+            if key.kind != KeyEventKind::Press {
+                continue;
+            }
+            let cmd = match key.code {
+                KeyCode::Char('q') | KeyCode::Esc => Some(KeyCommand::Quit),
+                KeyCode::Char('p') => Some(KeyCommand::Pause),
+                KeyCode::Char('r') => Some(KeyCommand::Resume),
+                KeyCode::Char('x') => Some(KeyCommand::Stop),
+                KeyCode::Char('s') => Some(KeyCommand::Scrape),
+                _ => None,
+            };
+            if let Some(cmd) = cmd
+                && key_tx.send(cmd).is_err()
+            {
                 break;
             }
         }
@@ -269,23 +272,23 @@ pub async fn run_tui_mode(config: RunnerConfig, torrent: TorrentInfo) -> Result<
     drop(terminal_guard);
 
     // Save session if enabled
-    if config.save_session {
-        if let Some(ref stats) = app.stats {
-            if let Err(e) = config.save_progress(stats) {
-                eprintln!("Warning: Failed to save session: {e}");
-            } else {
-                println!("Session saved. Use --resume to continue later.");
-            }
+    if config.save_session
+        && let Some(ref stats) = app.stats
+    {
+        if let Err(e) = config.save_progress(stats) {
+            log::warn!("Failed to save session: {e}");
+        } else {
+            out!("Session saved. Use --resume to continue later.");
         }
     }
 
     // Print final stats
     if let Some(stats) = app.stats {
-        println!("\nFinal Statistics:");
-        println!("  Uploaded:   {}", format_bytes(stats.uploaded));
-        println!("  Downloaded: {}", format_bytes(stats.downloaded));
-        println!("  Ratio:      {:.3}", stats.ratio);
-        println!("  Session:    {}", format_duration(stats.elapsed_time.as_secs()));
+        out!("\nFinal Statistics:");
+        out!("  Uploaded:   {}", format_bytes(stats.uploaded));
+        out!("  Downloaded: {}", format_bytes(stats.downloaded));
+        out!("  Ratio:      {:.3}", stats.ratio);
+        out!("  Session:    {}", format_duration(stats.elapsed_time.as_secs()));
     }
 
     Ok(())

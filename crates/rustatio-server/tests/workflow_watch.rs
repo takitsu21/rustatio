@@ -1,6 +1,6 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use reqwest::{Client, Method};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -73,10 +73,10 @@ impl TestServer {
     async fn wait_health(&self) -> Result<()> {
         let deadline = Instant::now() + WAIT;
         loop {
-            if let Ok(response) = self.client.get(format!("{}/health", self.base)).send().await {
-                if response.status().is_success() {
-                    return Ok(());
-                }
+            if let Ok(response) = self.client.get(format!("{}/health", self.base)).send().await
+                && response.status().is_success()
+            {
+                return Ok(());
             }
             if Instant::now() >= deadline {
                 bail!("server did not become healthy");

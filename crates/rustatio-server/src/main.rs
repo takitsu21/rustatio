@@ -9,6 +9,8 @@ mod services;
 mod updates;
 mod util;
 
+use std::io::Write;
+
 fn main() {
     match cli::action(std::env::args().skip(1)) {
         cli::Action::Run => run(),
@@ -22,15 +24,18 @@ async fn run() {
     app::run().await;
 }
 
-#[allow(clippy::print_stdout)]
-fn print_version() {
-    println!("rustatio-server {}", env!("CARGO_PKG_VERSION"));
+/// Answer a command-line flag on stdout. Everything else goes through `tracing`.
+fn print(text: &str) {
+    let _ = writeln!(std::io::stdout(), "{text}");
 }
 
-#[allow(clippy::print_stdout)]
+fn print_version() {
+    print(&format!("rustatio-server {}", env!("CARGO_PKG_VERSION")));
+}
+
 fn print_help() {
-    println!(
+    print(&format!(
         "rustatio-server {}\n\nUsage: rustatio-server [--version] [--help]\n\nConfiguration is read from environment variables: PORT, DATA_DIR, AUTH_TOKEN, RUST_LOG.",
         env!("CARGO_PKG_VERSION")
-    );
+    ));
 }

@@ -22,7 +22,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{action, Action};
+    use super::{Action, action};
 
     #[test]
     fn detects_version_flags() {

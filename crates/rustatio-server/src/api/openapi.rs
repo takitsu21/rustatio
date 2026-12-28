@@ -1,5 +1,5 @@
-use axum::http::{header::LOCATION, HeaderValue};
-use axum::{middleware, response::Response, Router};
+use axum::http::{HeaderValue, header::LOCATION};
+use axum::{Router, middleware, response::Response};
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 use utoipa_swagger_ui::{Config, SwaggerUi};
@@ -184,7 +184,7 @@ async fn relative_redirect(mut response: Response) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::body::{to_bytes, Body};
+    use axum::body::{Body, to_bytes};
     use axum::http::{Request, StatusCode};
     use tower::ServiceExt;
 

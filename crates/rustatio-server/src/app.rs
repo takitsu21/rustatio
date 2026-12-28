@@ -1,9 +1,9 @@
-use axum::{middleware, routing::get, Router};
+use axum::{Router, middleware, routing::get};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::signal;
-use tokio::sync::{oneshot, OwnedRwLockWriteGuard, RwLock};
+use tokio::sync::{OwnedRwLockWriteGuard, RwLock, oneshot};
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::trace::{MakeSpan, TraceLayer};
 use tracing_subscriber::layer::SubscriberExt;
@@ -223,10 +223,10 @@ pub async fn run() {
     match tokio::time::timeout(std::time::Duration::from_secs(3), &mut server).await {
         Err(_) => {
             server.abort();
-            if let Err(error) = server.await {
-                if !error.is_cancelled() {
-                    tracing::error!("HTTP shutdown failed: {error}");
-                }
+            if let Err(error) = server.await
+                && !error.is_cancelled()
+            {
+                tracing::error!("HTTP shutdown failed: {error}");
             }
         }
         Ok(Ok(Ok(()))) => {}
@@ -244,11 +244,11 @@ pub async fn run() {
         }
     }
     #[cfg(unix)]
-    if let Some(staged) = update {
-        if let Err(error) = staged.restart() {
-            tracing::error!("Failed to restart server: {error}");
-            std::process::exit(1);
-        }
+    if let Some(staged) = update
+        && let Err(error) = staged.restart()
+    {
+        tracing::error!("Failed to restart server: {error}");
+        std::process::exit(1);
     }
 
     tracing::info!("Server shutdown complete");

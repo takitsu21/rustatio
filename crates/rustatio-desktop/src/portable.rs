@@ -11,11 +11,7 @@ fn detect(exe: &Path) -> Option<PathBuf> {
 // Keep the same storage and updater mode for the entire process.
 pub fn data_dir() -> Option<&'static Path> {
     static DATA: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
-        if cfg!(windows) {
-            std::env::current_exe().ok().and_then(|exe| detect(&exe))
-        } else {
-            None
-        }
+        if cfg!(windows) { std::env::current_exe().ok().and_then(|exe| detect(&exe)) } else { None }
     });
     DATA.as_deref()
 }

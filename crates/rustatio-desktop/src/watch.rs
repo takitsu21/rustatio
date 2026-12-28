@@ -105,7 +105,8 @@ impl WatchEngine for DesktopWatchEngine {
 
     fn next_instance_id(&self) -> String {
         let next_id = Arc::clone(&self.state.next_instance_id);
-        let result = tokio::task::block_in_place(|| {
+
+        tokio::task::block_in_place(|| {
             let rt = tokio::runtime::Handle::current();
             rt.block_on(async {
                 let mut id = next_id.write().await;
@@ -113,12 +114,16 @@ impl WatchEngine for DesktopWatchEngine {
                 *id = id.saturating_add(1);
                 current.to_string()
             })
-        });
-        result
+        })
     }
 }
 
 pub fn default_watch_dir(settings: Option<&WatchSettings>) -> PathBuf {
+    watch_dir_or(settings, std::env::var("WATCH_DIR").ok())
+}
+
+/// The folder from the settings, else `fallback`, else `torrents`.
+pub fn watch_dir_or(settings: Option<&WatchSettings>, fallback: Option<String>) -> PathBuf {
     if let Some(path) = settings.and_then(|s| s.watch_dir.as_deref()) {
         let trimmed = path.trim();
         if !trimmed.is_empty() {
@@ -126,7 +131,7 @@ pub fn default_watch_dir(settings: Option<&WatchSettings>) -> PathBuf {
         }
     }
 
-    std::env::var("WATCH_DIR").map_or_else(|_| PathBuf::from("torrents"), PathBuf::from)
+    fallback.map_or_else(|| PathBuf::from("torrents"), PathBuf::from)
 }
 
 pub fn build_watch_service(

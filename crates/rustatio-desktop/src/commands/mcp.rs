@@ -54,10 +54,10 @@ pub async fn set_mcp_enabled(
         state.settings.mcp.write().await.enabled = previous.enabled;
         if enabled {
             server.stop().await;
-        } else if previous.enabled {
-            if let Err(start_error) = server.start().await {
-                log::error!("Failed to restore MCP server after save error: {start_error}");
-            }
+        } else if previous.enabled
+            && let Err(start_error) = server.start().await
+        {
+            log::error!("Failed to restore MCP server after save error: {start_error}");
         }
         return Err(error.into());
     }

@@ -5,7 +5,7 @@ use serde::Serialize;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::fmt::Display;
-use std::future::{poll_fn, Future};
+use std::future::{Future, poll_fn};
 use std::pin::pin;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -155,8 +155,8 @@ fn get_instance_prefix() -> String {
 #[cfg(all(not(target_arch = "wasm32"), feature = "desktop"))]
 pub mod native {
     use serde::Serialize;
-    use std::sync::atomic::{AtomicU8, Ordering};
     use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicU8, Ordering};
     use tauri::Emitter;
 
     // Log event payload
@@ -170,23 +170,11 @@ pub mod native {
     }
 
     // Global app handle storage
-    static APP_HANDLE: OnceLock<AppHandleWrapper> = OnceLock::new();
+    static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
 
     // Maximum log level to emit via IPC (0=error, 1=warn, 2=info, 3=debug, 4=trace)
     // Defaults to info (2) — matches the frontend default
     static MAX_EMIT_LEVEL: AtomicU8 = AtomicU8::new(2);
-
-    // Wrapper to make AppHandle Send + Sync
-    struct AppHandleWrapper {
-        handle: tauri::AppHandle,
-    }
-
-    // Safety: tauri::AppHandle is internally Arc-based and thread-safe,
-    // but doesn't implement Send/Sync due to platform abstractions.
-    #[allow(unsafe_code)]
-    unsafe impl Send for AppHandleWrapper {}
-    #[allow(unsafe_code)]
-    unsafe impl Sync for AppHandleWrapper {}
 
     fn level_to_u8(level: &str) -> u8 {
         match level {
@@ -210,7 +198,7 @@ pub mod native {
 
     /// Initialize the logger with the app handle
     pub fn init_logger(handle: tauri::AppHandle) {
-        let _ = APP_HANDLE.set(AppHandleWrapper { handle });
+        let _ = APP_HANDLE.set(handle);
     }
 
     fn emit_log(level: &str, message: String) {
@@ -218,7 +206,7 @@ pub mod native {
         if !should_emit_level(level) {
             return;
         }
-        if let Some(wrapper) = APP_HANDLE.get() {
+        if let Some(handle) = APP_HANDLE.get() {
             let timestamp = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_else(|_| std::time::Duration::from_secs(0))
@@ -231,7 +219,7 @@ pub mod native {
                 instance: super::current_instance_id(),
             };
 
-            let _ = wrapper.handle.emit("log-event", log_event);
+            let _ = handle.emit("log-event", log_event);
         }
     }
 
@@ -481,7 +469,7 @@ mod tests {
 
     #[test]
     fn instance_context_is_restored_after_a_panic() {
-        use std::panic::{catch_unwind, AssertUnwindSafe};
+        use std::panic::{AssertUnwindSafe, catch_unwind};
         use std::task::{Context, Waker};
 
         let context = Arc::new(InstanceContext::new(1, "abc"));

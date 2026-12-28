@@ -5,20 +5,24 @@ pub fn parse_bool(value: &str) -> bool {
     matches!(value.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "on")
 }
 
+/// Read an environment variable, returning `None` when unset or not valid Unicode.
+pub fn env_var(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+/// Parse an optional boolean flag, returning `default` when it is missing.
+pub fn bool_or(value: Option<&str>, default: bool) -> bool {
+    value.map_or(default, parse_bool)
+}
+
 /// Read a boolean environment variable, returning `default` when unset.
 pub fn env_bool(name: &str, default: bool) -> bool {
-    std::env::var(name).map_or(default, |value| parse_bool(&value))
+    bool_or(env_var(name).as_deref(), default)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Mutex, OnceLock};
-
-    fn env_lock() -> &'static Mutex<()> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| Mutex::new(()))
-    }
 
     #[test]
     fn parse_bool_accepts_truthy_values_case_insensitively() {
@@ -35,21 +39,16 @@ mod tests {
     }
 
     #[test]
-    fn env_bool_uses_default_when_unset_and_parses_when_set() {
-        let guard = env_lock().lock();
-        assert!(guard.is_ok(), "failed to acquire env mutex");
-        let name = "RUSTATIO_TEST_ENV_BOOL";
+    fn bool_or_uses_default_only_when_missing() {
+        assert!(!bool_or(None, false));
+        assert!(bool_or(None, true));
+        assert!(bool_or(Some("Yes"), false));
+        assert!(!bool_or(Some("off"), true));
+    }
 
-        std::env::remove_var(name);
-        assert!(!env_bool(name, false));
-        assert!(env_bool(name, true));
-
-        std::env::set_var(name, "Yes");
-        assert!(env_bool(name, false));
-
-        std::env::set_var(name, "off");
-        assert!(!env_bool(name, true));
-
-        std::env::remove_var(name);
+    #[test]
+    fn env_bool_uses_default_when_unset() {
+        assert!(!env_bool("RUSTATIO_TEST_UNSET", false));
+        assert!(env_bool("RUSTATIO_TEST_UNSET", true));
     }
 }

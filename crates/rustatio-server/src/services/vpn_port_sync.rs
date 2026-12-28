@@ -1,6 +1,6 @@
 use super::state::AppState;
 use crate::services::gluetun::GluetunClient;
-use crate::util::env::env_bool;
+use crate::util::env::{bool_or, env_var};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
@@ -19,10 +19,13 @@ pub struct VpnPortSyncConfig {
 
 impl VpnPortSyncConfig {
     pub fn from_env() -> Self {
-        let enabled = env_bool("VPN_PORT_SYNC", false);
+        Self::from_vars(env_var)
+    }
 
-        let interval = std::env::var("VPN_PORT_SYNC_INTERVAL_SECONDS")
-            .ok()
+    fn from_vars(var: impl Fn(&str) -> Option<String>) -> Self {
+        let enabled = bool_or(var("VPN_PORT_SYNC").as_deref(), false);
+
+        let interval = var("VPN_PORT_SYNC_INTERVAL_SECONDS")
             .and_then(|v| v.parse::<u64>().ok())
             .filter(|secs| *secs > 0)
             .unwrap_or(DEFAULT_INTERVAL_SECS);
@@ -120,23 +123,19 @@ mod tests {
 
     #[test]
     fn config_defaults_to_disabled() {
-        let prev_enabled = std::env::var("VPN_PORT_SYNC").ok();
-        let prev_interval = std::env::var("VPN_PORT_SYNC_INTERVAL_SECONDS").ok();
-
-        std::env::remove_var("VPN_PORT_SYNC");
-        std::env::remove_var("VPN_PORT_SYNC_INTERVAL_SECONDS");
-
-        let config = VpnPortSyncConfig::from_env();
+        let config = VpnPortSyncConfig::from_vars(|_| None);
         assert!(!config.enabled);
         assert_eq!(config.interval, Duration::from_secs(DEFAULT_INTERVAL_SECS));
+    }
 
-        match prev_enabled {
-            Some(value) => std::env::set_var("VPN_PORT_SYNC", value),
-            None => std::env::remove_var("VPN_PORT_SYNC"),
-        }
-        match prev_interval {
-            Some(value) => std::env::set_var("VPN_PORT_SYNC_INTERVAL_SECONDS", value),
-            None => std::env::remove_var("VPN_PORT_SYNC_INTERVAL_SECONDS"),
-        }
+    #[test]
+    fn config_reads_flag_and_interval() {
+        let config = VpnPortSyncConfig::from_vars(|name| match name {
+            "VPN_PORT_SYNC" => Some("true".to_string()),
+            "VPN_PORT_SYNC_INTERVAL_SECONDS" => Some("30".to_string()),
+            _ => None,
+        });
+        assert!(config.enabled);
+        assert_eq!(config.interval, Duration::from_secs(30));
     }
 }

@@ -4,10 +4,10 @@ use super::error::ServiceError;
 use super::state::AppState;
 use crate::util::env::env_bool;
 use rustatio_core::faker::FakerConfig;
-use rustatio_core::peer_listener::{desired_peer_port, PeerListenerService, PeerListenerStatus};
+use rustatio_core::peer_listener::{PeerListenerService, PeerListenerStatus, desired_peer_port};
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU16, Ordering};
 use tokio::sync::{Mutex, RwLock};
 
 type PeerListenerHandle = Arc<Mutex<PeerListenerService>>;
@@ -106,10 +106,10 @@ impl AppState {
     }
 
     pub(super) fn apply_forwarded_port_to_config(&self, config: &mut FakerConfig) {
-        if config.vpn_port_sync {
-            if let Some(port) = self.current_forwarded_port() {
-                config.port = port;
-            }
+        if config.vpn_port_sync
+            && let Some(port) = self.current_forwarded_port()
+        {
+            config.port = port;
         }
     }
 

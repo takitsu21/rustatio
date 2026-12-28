@@ -40,16 +40,16 @@ pub async fn list_watch_files(state: State<'_, AppState>) -> Result<Vec<WatchedF
 pub async fn delete_watch_file(path: String, state: State<'_, AppState>) -> Result<(), String> {
     let watch_guard = state.watch.read().await;
     let watch = watch_guard.as_ref().ok_or_else(|| "Watch service not initialized".to_string())?;
-    let result = watch.delete_file(&path).await;
-    result
+
+    watch.delete_file(&path).await
 }
 
 #[tauri::command]
 pub async fn reload_watch_file(path: String, state: State<'_, AppState>) -> Result<(), String> {
     let watch_guard = state.watch.read().await;
     let watch = watch_guard.as_ref().ok_or_else(|| "Watch service not initialized".to_string())?;
-    let result = watch.reload_file(&path).await;
-    result
+
+    watch.reload_file(&path).await
 }
 
 #[tauri::command]
@@ -81,11 +81,7 @@ pub async fn set_watch_config(
 
     let merged_watch_dir = config.watch_dir.map_or(prior_watch_dir, |path| {
         let trimmed = path.trim().to_string();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed)
-        }
+        if trimmed.is_empty() { None } else { Some(trimmed) }
     });
 
     let merged = WatchSettings {
@@ -104,11 +100,7 @@ pub async fn set_watch_config(
     let norm_path = |path: &Option<String>| {
         path.as_ref().and_then(|value| {
             let trimmed = value.trim();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed.to_string())
-            }
+            if trimmed.is_empty() { None } else { Some(trimmed.to_string()) }
         })
     };
 

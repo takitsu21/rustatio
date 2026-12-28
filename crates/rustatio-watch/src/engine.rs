@@ -6,9 +6,9 @@ use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watche
 use rustatio_core::torrent::TorrentSummary;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
-use tokio::sync::{mpsc, RwLock};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use tokio::sync::{RwLock, mpsc};
 
 #[derive(Clone)]
 pub struct InstanceState {
@@ -443,14 +443,13 @@ impl<E: WatchEngine> WatchContext<E> {
         }
         self.loaded_hashes.write().await.remove(info_hash);
 
-        if manual {
-            if let Err(e) = self
+        if manual
+            && let Err(e) = self
                 .engine
                 .update_instance_source_by_info_hash(info_hash, InstanceSource::Manual)
                 .await
-            {
-                tracing::warn!("Failed to update instance source: {}", e);
-            }
+        {
+            tracing::warn!("Failed to update instance source: {}", e);
         }
 
         if let Err(e) = self.engine.delete_instance_by_info_hash(info_hash).await {
@@ -604,10 +603,8 @@ async fn process_torrent_file<E: WatchEngine>(
 
     tracing::info!("Loaded torrent '{}' from watch folder as instance", torrent.name);
 
-    if auto_start {
-        if let Err(e) = context.engine.start_instance(&new_id).await {
-            tracing::warn!("Failed to auto-start instance {}: {}", new_id, e);
-        }
+    if auto_start && let Err(e) = context.engine.start_instance(&new_id).await {
+        tracing::warn!("Failed to auto-start instance {}: {}", new_id, e);
     }
 
     Ok(None)
@@ -879,8 +876,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn scan_watch_dir_batches_duplicate_source_updates(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    async fn scan_watch_dir_batches_duplicate_source_updates()
+    -> Result<(), Box<dyn std::error::Error>> {
         let temp = TempDir::new()?;
         let data = torrent_bytes();
         let hash = TorrentSummary::from_bytes(&data)?.info_hash;
@@ -918,8 +915,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn watch_context_batches_and_dedups_source_updates(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    async fn watch_context_batches_and_dedups_source_updates()
+    -> Result<(), Box<dyn std::error::Error>> {
         let engine = Arc::new(MockEngine::default());
         let hashes = Arc::new(RwLock::new(HashSet::new()));
         let paths = Arc::new(RwLock::new(HashMap::new()));
@@ -994,8 +991,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn delete_file_by_info_hash_removes_only_tracked_files(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    async fn delete_file_by_info_hash_removes_only_tracked_files()
+    -> Result<(), Box<dyn std::error::Error>> {
         let fixture = delete_setup().await?;
         let replacement = fixture.temp.path().join("replacement.torrent");
         let mut bytes = torrent_bytes();
@@ -1020,8 +1017,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn delete_file_by_info_hash_ignores_untracked_hash(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    async fn delete_file_by_info_hash_ignores_untracked_hash()
+    -> Result<(), Box<dyn std::error::Error>> {
         let fixture = delete_setup().await?;
         let other = [42u8; 20];
         assert!(!fixture.service.delete_file_by_info_hash(&other).await?);
@@ -1034,8 +1031,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn delete_file_by_info_hash_retries_partial_failure(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    async fn delete_file_by_info_hash_retries_partial_failure()
+    -> Result<(), Box<dyn std::error::Error>> {
         let fixture = delete_setup().await?;
         let data = std::fs::read(&fixture.file)?;
         let nested = fixture.temp.path().join("dir.torrent");
@@ -1084,8 +1081,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn file_can_be_deleted_as_soon_as_its_instance_exists(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    async fn file_can_be_deleted_as_soon_as_its_instance_exists()
+    -> Result<(), Box<dyn std::error::Error>> {
         let created = Arc::new(tokio::sync::Barrier::new(2));
         let engine = MockEngine { created: Some(Arc::clone(&created)), ..MockEngine::default() };
         let (_temp, file, service) = service_with_file(engine)?;

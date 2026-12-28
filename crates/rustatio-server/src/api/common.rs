@@ -3,10 +3,10 @@
 #![allow(clippy::option_if_let_else)] // False positive from ToSchema derive on generic struct
 
 use axum::{
-    extract::{multipart::Field, Multipart},
+    Json,
+    extract::{Multipart, multipart::Field},
     http::StatusCode,
     response::{IntoResponse, Response},
-    Json,
 };
 use rustatio_core::torrent::TorrentSummary;
 use serde::Serialize;

@@ -1,11 +1,11 @@
 //! Authentication middleware for API token validation.
 
 use axum::{
+    Json,
     extract::Request,
-    http::{header::AUTHORIZATION, Method, StatusCode},
+    http::{Method, StatusCode, header::AUTHORIZATION},
     middleware::Next,
     response::{IntoResponse, Response},
-    Json,
 };
 use serde::Serialize;
 use std::sync::OnceLock;
@@ -63,26 +63,26 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
 
     let auth_header = request.headers().get(AUTHORIZATION).and_then(|value| value.to_str().ok());
 
-    if let Some(header) = auth_header {
-        if let Some(provided_token) = header.strip_prefix("Bearer ") {
-            if constant_time_eq(provided_token.as_bytes(), expected_token.as_bytes()) {
-                return next.run(request).await;
-            }
-            return AuthError::forbidden();
+    if let Some(header) = auth_header
+        && let Some(provided_token) = header.strip_prefix("Bearer ")
+    {
+        if constant_time_eq(provided_token.as_bytes(), expected_token.as_bytes()) {
+            return next.run(request).await;
         }
+        return AuthError::forbidden();
     }
 
-    if allows_query_token(request.method(), request.uri().path()) {
-        if let Some(query) = request.uri().query() {
-            for param in query.split('&') {
-                if let Some(token_value) = param.strip_prefix("token=") {
-                    // URL decode the token
-                    let decoded_token = urlencoding::decode(token_value).unwrap_or_default();
-                    if constant_time_eq(decoded_token.as_bytes(), expected_token.as_bytes()) {
-                        return next.run(request).await;
-                    }
-                    return AuthError::forbidden();
+    if allows_query_token(request.method(), request.uri().path())
+        && let Some(query) = request.uri().query()
+    {
+        for param in query.split('&') {
+            if let Some(token_value) = param.strip_prefix("token=") {
+                // URL decode the token
+                let decoded_token = urlencoding::decode(token_value).unwrap_or_default();
+                if constant_time_eq(decoded_token.as_bytes(), expected_token.as_bytes()) {
+                    return next.run(request).await;
                 }
+                return AuthError::forbidden();
             }
         }
     }

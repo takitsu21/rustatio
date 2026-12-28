@@ -1,10 +1,10 @@
 //! MCP status endpoint.
 
-use axum::{extract::State, response::Response, routing::get, Router};
+use axum::{Router, extract::State, response::Response, routing::get};
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use crate::api::{common::ApiSuccess, ServerState};
+use crate::api::{ServerState, common::ApiSuccess};
 use crate::mcp::McpClient;
 
 #[derive(Serialize, ToSchema)]
@@ -40,7 +40,7 @@ pub fn router() -> Router<ServerState> {
 mod tests {
     use super::*;
     use crate::services::state::AppState;
-    use crate::services::watch::{new_watch_service, WatchConfig};
+    use crate::services::watch::{WatchConfig, new_watch_service};
     use serde_json::Value;
     use std::error::Error;
     use std::sync::Arc;

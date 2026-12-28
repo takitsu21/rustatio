@@ -291,10 +291,10 @@ mod tests {
     #[test]
     fn rejects_unsorted_versions() {
         let mut catalog = bundled();
-        if let Some(info) = catalog.clients.first_mut() {
-            if info.versions.len() > 1 {
-                info.versions.swap(0, 1);
-            }
+        if let Some(info) = catalog.clients.first_mut()
+            && info.versions.len() > 1
+        {
+            info.versions.swap(0, 1);
         }
         assert!(matches!(catalog.validate(), Err(CatalogError::Invalid(_))));
     }
@@ -311,10 +311,10 @@ mod tests {
     #[test]
     fn rejects_duplicate_versions() {
         let mut catalog = bundled();
-        if let Some(info) = catalog.clients.first_mut() {
-            if let Some(version) = info.versions.first().cloned() {
-                info.versions.push(version);
-            }
+        if let Some(info) = catalog.clients.first_mut()
+            && let Some(version) = info.versions.first().cloned()
+        {
+            info.versions.push(version);
         }
         assert!(matches!(catalog.validate(), Err(CatalogError::Invalid(_))));
     }

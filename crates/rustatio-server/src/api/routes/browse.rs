@@ -1,9 +1,9 @@
-use axum::{extract::Query, http::StatusCode, response::Response, routing::get, Router};
+use axum::{Router, extract::Query, http::StatusCode, response::Response, routing::get};
 use serde::{Deserialize, Serialize};
 
 use crate::api::{
-    common::{ApiError, ApiSuccess},
     ServerState,
+    common::{ApiError, ApiSuccess},
 };
 
 #[derive(Deserialize)]

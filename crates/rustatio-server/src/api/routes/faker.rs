@@ -1,11 +1,11 @@
 //! Faker control endpoints (start, stop, pause, resume, update, stats).
 
 use axum::{
+    Json, Router,
     extract::{Path, State},
     http::StatusCode,
     response::Response,
     routing::{get, post},
-    Json, Router,
 };
 use rustatio_core::faker::FakerConfig;
 use rustatio_core::torrent::TorrentInfo;
@@ -13,8 +13,8 @@ use serde::Deserialize;
 use utoipa::ToSchema;
 
 use crate::api::{
-    common::{ApiError, ApiSuccess, EmptyData},
     ServerState,
+    common::{ApiError, ApiSuccess, EmptyData},
 };
 use crate::services::lifecycle::InstanceLifecycle;
 

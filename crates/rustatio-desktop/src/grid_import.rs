@@ -3,7 +3,7 @@
 use crate::instance::FakerInstance;
 use crate::state::AppState;
 use rustatio_core::grid::GridImportSettings;
-use rustatio_core::torrent::{hex_info_hash, TorrentInfo};
+use rustatio_core::torrent::{TorrentInfo, hex_info_hash};
 use rustatio_watch::types::InstanceSource;
 use serde::Serialize;
 use std::collections::HashSet;
@@ -167,7 +167,7 @@ async fn insert_instances(
 mod tests {
     use super::*;
     use crate::persistence;
-    use crate::state::{test_app_state, StateFile};
+    use crate::state::{StateFile, test_app_state};
 
     fn torrent_bytes(name: &str) -> Vec<u8> {
         format!(
@@ -178,8 +178,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn folder_import_reports_each_file_once_and_saves(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    async fn folder_import_reports_each_file_once_and_saves()
+    -> Result<(), Box<dyn std::error::Error>> {
         let _file = StateFile::new().await?;
         let folder = tempfile::tempdir()?;
         let dir = folder.path();

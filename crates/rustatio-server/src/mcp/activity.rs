@@ -5,8 +5,8 @@
 //! `/api/mcp/status` can report the last activity time.
 
 use crate::mcp::McpClients;
-use axum::body::{to_bytes, Body};
-use axum::http::{header, HeaderMap, Method, Request, StatusCode};
+use axum::body::{Body, to_bytes};
+use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use std::sync::Arc;
 
@@ -36,10 +36,10 @@ pub(super) async fn track_activity(
     };
 
     if let Some((name, version)) = client_details(&bytes) {
-        if let Some(key) = clients.observe(&name, &version, user_agent) {
-            if let Some(session) = session.as_deref() {
-                clients.bind_session(session, key);
-            }
+        if let Some(key) = clients.observe(&name, &version, user_agent)
+            && let Some(session) = session.as_deref()
+        {
+            clients.bind_session(session, key);
         }
     } else if let Some(user_agent) = user_agent {
         clients.observe("", "", Some(user_agent));

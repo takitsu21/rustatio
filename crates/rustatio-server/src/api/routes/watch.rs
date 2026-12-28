@@ -1,18 +1,18 @@
 //! Watch folder management endpoints.
 
 use axum::{
+    Router,
     extract::{Query, State},
     http::StatusCode,
     response::Response,
     routing::{delete, get, post, put},
-    Router,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::api::{
-    common::{ApiError, ApiSuccess, EmptyData},
     ServerState,
+    common::{ApiError, ApiSuccess, EmptyData},
 };
 use crate::services::persistence::WatchSettings;
 use crate::services::watch::{WatchStatus, WatchedFile};

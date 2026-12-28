@@ -1,19 +1,19 @@
 //! Torrent file upload endpoint.
 
 use axum::{
+    Router,
     extract::{DefaultBodyLimit, Multipart, State},
     http::StatusCode,
     response::Response,
     routing::post,
-    Router,
 };
 use rustatio_core::torrent::TorrentSummary;
 use serde::Serialize;
 use utoipa::ToSchema;
 
 use crate::api::{
-    common::{read_torrent_upload, ApiError, ApiSuccess},
     ServerState,
+    common::{ApiError, ApiSuccess, read_torrent_upload},
 };
 
 #[derive(Serialize, ToSchema)]

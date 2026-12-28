@@ -1,6 +1,6 @@
 use crate::services::lifecycle::InstanceLifecycle;
 use crate::services::state::AppState;
-use crate::util::env::{env_bool, parse_bool};
+use crate::util::env::{bool_or, env_var, parse_bool};
 use rustatio_watch::engine::{
     InstanceState, NewInstance, WatchEngine, WatchService as EngineWatchService,
 };
@@ -26,15 +26,17 @@ pub enum WatchDisabledReason {
 
 impl WatchConfig {
     pub fn from_env() -> (Self, Option<WatchDisabledReason>) {
-        let watch_dir = std::env::var("WATCH_DIR").unwrap_or_else(|_| "/torrents".to_string());
+        Self::from_vars(env_var)
+    }
+
+    fn from_vars(var: impl Fn(&str) -> Option<String>) -> (Self, Option<WatchDisabledReason>) {
+        let watch_dir = var("WATCH_DIR").unwrap_or_else(|| "/torrents".to_string());
         let watch_path = PathBuf::from(&watch_dir);
 
-        let auto_start = env_bool("WATCH_AUTO_START", false);
+        let auto_start = bool_or(var("WATCH_AUTO_START").as_deref(), false);
 
-        let max_depth = std::env::var("WATCH_MAX_DEPTH")
-            .ok()
-            .and_then(|value| value.parse::<u32>().ok())
-            .unwrap_or(1);
+        let max_depth =
+            var("WATCH_MAX_DEPTH").and_then(|value| value.parse::<u32>().ok()).unwrap_or(1);
 
         let auto_detect = || {
             if watch_path.exists() && watch_path.is_dir() {
@@ -44,11 +46,11 @@ impl WatchConfig {
             }
         };
 
-        let (enabled, disabled_reason) = match std::env::var("WATCH_ENABLED") {
-            Err(_) => auto_detect(),
-            Ok(value) if value.trim().is_empty() => auto_detect(),
-            Ok(value) if parse_bool(&value) => (true, None),
-            Ok(_) => (false, Some(WatchDisabledReason::ExplicitlyDisabled)),
+        let (enabled, disabled_reason) = match var("WATCH_ENABLED") {
+            None => auto_detect(),
+            Some(value) if value.trim().is_empty() => auto_detect(),
+            Some(value) if parse_bool(&value) => (true, None),
+            Some(_) => (false, Some(WatchDisabledReason::ExplicitlyDisabled)),
         };
 
         (Self { watch_dir: watch_path, auto_start, enabled, max_depth }, disabled_reason)
@@ -148,55 +150,32 @@ pub fn new_watch_service(config: WatchConfig, state: AppState) -> WatchService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Mutex, OnceLock};
-
-    fn env_lock() -> &'static Mutex<()> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| Mutex::new(()))
-    }
 
     #[test]
     fn watch_enabled_preserves_flag_and_auto_detect_semantics() -> anyhow::Result<()> {
-        let guard = env_lock().lock();
-        assert!(guard.is_ok(), "failed to acquire env mutex");
-        let previous_enabled = std::env::var("WATCH_ENABLED").ok();
-        let previous_dir = std::env::var("WATCH_DIR").ok();
         let temp = tempfile::tempdir()?;
-        std::env::set_var("WATCH_DIR", temp.path());
+        let dir = temp.path().to_string_lossy().to_string();
+        let missing = temp.path().join("missing").to_string_lossy().to_string();
+        let config_for = |dir: &str, enabled: Option<&str>| {
+            let (config, reason) = WatchConfig::from_vars(|name| match name {
+                "WATCH_DIR" => Some(dir.to_string()),
+                "WATCH_ENABLED" => enabled.map(str::to_string),
+                _ => None,
+            });
+            (config.enabled, reason)
+        };
 
-        std::env::set_var("WATCH_ENABLED", "off");
-        let (config, reason) = WatchConfig::from_env();
-        assert!(!config.enabled);
-        assert_eq!(reason, Some(WatchDisabledReason::ExplicitlyDisabled));
-
-        std::env::set_var("WATCH_ENABLED", "0");
-        let (config, reason) = WatchConfig::from_env();
-        assert!(!config.enabled);
-        assert_eq!(reason, Some(WatchDisabledReason::ExplicitlyDisabled));
-
-        std::env::set_var("WATCH_ENABLED", "");
-        let (config, reason) = WatchConfig::from_env();
-        assert!(config.enabled);
-        assert_eq!(reason, None);
-
-        std::env::set_var("WATCH_ENABLED", "YES");
-        let (config, reason) = WatchConfig::from_env();
-        assert!(config.enabled);
-        assert_eq!(reason, None);
-
-        std::env::set_var("WATCH_ENABLED", "unexpected");
-        let (config, reason) = WatchConfig::from_env();
-        assert!(!config.enabled);
-        assert_eq!(reason, Some(WatchDisabledReason::ExplicitlyDisabled));
-
-        match previous_enabled {
-            Some(value) => std::env::set_var("WATCH_ENABLED", value),
-            None => std::env::remove_var("WATCH_ENABLED"),
+        for value in ["off", "0", "unexpected"] {
+            let expected = (false, Some(WatchDisabledReason::ExplicitlyDisabled));
+            assert_eq!(config_for(&dir, Some(value)), expected, "{value}");
         }
-        match previous_dir {
-            Some(value) => std::env::set_var("WATCH_DIR", value),
-            None => std::env::remove_var("WATCH_DIR"),
+        for value in [None, Some(""), Some("YES")] {
+            assert_eq!(config_for(&dir, value), (true, None), "{value:?}");
         }
+        assert_eq!(
+            config_for(&missing, None),
+            (false, Some(WatchDisabledReason::DirectoryNotFound))
+        );
         Ok(())
     }
 }
