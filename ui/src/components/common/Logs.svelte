@@ -19,6 +19,7 @@
   import {
     AlertCircle,
     AlertTriangle,
+    ArrowUp,
     Check,
     ChevronRight,
     Copy,
@@ -63,6 +64,9 @@
   let query = $state('');
   let copyState = $state('');
   let copyTimer;
+  let list = $state();
+  // The lines as they were when the user scrolled down, so new ones don't move what they read.
+  let held = $state.raw(null);
 
   // Compared as a string, so the stats that refresh every second don't redraw every line.
   let namePairs = $derived(
@@ -104,32 +108,53 @@
     return !entry.source || entry.source === currentName;
   }
 
-  let events = $derived(
-    logs
+  function eventsIn(lines) {
+    return lines
       .map(log => parse(log).event)
       .filter(Boolean)
       .map(named)
-      .filter(inScope)
-  );
+      .filter(inScope);
+  }
+
+  let events = $derived(eventsIn(logs));
   let latest = $derived(events.at(-1));
   let problemCount = $derived(groupActivity(events.filter(isProblem)).length);
 
+  function isShown(entry) {
+    const problem = technical ? ['error', 'warn'].includes(entry.level) : isProblem(entry);
+    return (!onlyProblems || problem) && matchesLog(entry, query);
+  }
+
+  function shownIn(lines) {
+    if (!technical) return eventsIn(lines).filter(isShown);
+    return lines
+      .map(log => named(parse(log).line))
+      .filter(entry => inScope(entry) && isShown(entry));
+  }
+
   let matching = $derived.by(() => {
     if (!showLogs) return [];
-    const isShown = entry => {
-      const problem = technical ? ['error', 'warn'].includes(entry.level) : isProblem(entry);
-      return (!onlyProblems || problem) && matchesLog(entry, query);
-    };
-    if (technical) {
-      return logs
-        .map(log => named(parse(log).line))
-        .filter(entry => inScope(entry) && isShown(entry))
-        .reverse();
-    }
-    return groupActivity(events.filter(isShown));
+    const shown = shownIn(held ?? logs);
+    return technical ? shown.reverse() : groupActivity(shown);
   });
+  let newCount = $derived(held ? shownIn(logs.slice(logs.lastIndexOf(held.at(-1)) + 1)).length : 0);
   let rows = $derived(matching.slice(0, MAX_ROWS));
   let filtered = $derived(Boolean(onlyProblems || query.trim()));
+
+  $effect(() => {
+    if (!list) held = null;
+  });
+
+  function holdWhileScrolled() {
+    held = list.scrollTop > 0 ? (held ?? logs) : null;
+  }
+
+  // The button disappears once used, so focus moves to the list.
+  function showLatest() {
+    held = null;
+    list.scrollTop = 0;
+    list.focus({ preventScroll: true });
+  }
 
   function setOpen(open) {
     showLogs = open;
@@ -151,6 +176,7 @@
   // These buttons disappear once used, so focus moves to something that stays.
   function clearLogs() {
     logs = [];
+    held = null;
     clearFilters();
     toggleButton?.focus();
   }
@@ -330,11 +356,21 @@
       {:else}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard users need to scroll it) -->
         <div
+          bind:this={list}
+          onscroll={holdWhileScrolled}
           tabindex="0"
           role="region"
           aria-label="Activity, newest first"
           class="relative max-h-80 overflow-y-auto"
         >
+          {#if held}
+            <div class="sticky top-2 z-10 flex h-0 justify-center">
+              <Button size="sm" class="shadow-md" onclick={showLatest}>
+                <ArrowUp size={12} />
+                {newCount > 0 ? `Paused, ${newCount} new` : 'Paused, back to latest'}
+              </Button>
+            </div>
+          {/if}
           <ul class={technical ? 'py-1 font-mono text-[0.6875rem]' : 'divide-y divide-border'}>
             {#each rows as row, i (i)}
               {#if technical}
