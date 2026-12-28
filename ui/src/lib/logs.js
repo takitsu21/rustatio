@@ -41,7 +41,8 @@ export function redactSecrets(text) {
       return `${scheme}${host}${rest.length > authority.length ? '/[hidden]' : ''}`;
     })
     .replace(
-      /\b(passkey|pass_key|authkey|auth_key|torrent_pass|password|secret|token|key)([ \t]*[=:][ \t]*)[^\s&,;)"'“”]+/gi,
+      // The value can be quoted, and a cut off answer can miss the closing quote
+      /\b(passkey|pass_key|authkey|auth_key|torrent_pass|password|secret|token|key)(\\?["'”]?[ \t]*[=:][ \t]*)(?:\\?"(?:\\.|[^"\\\n])*"?|\\?'(?:\\.|[^'\\\n])*'?|“[^”\n]*”?|[^\s&,;)"'“”]+)/gi,
       '$1$2[hidden]'
     )
     .replace(/\b(bearer )[^\s,;)"']+/gi, '$1[hidden]');
