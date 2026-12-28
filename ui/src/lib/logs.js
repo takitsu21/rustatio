@@ -159,7 +159,7 @@ const RULES = [
     m => ({ kind: 'report', text: 'Sent your stats to the tracker', detail: peers(m[1], m[2]) }),
   ],
   [
-    /^(?:Initial|Periodic) announce failed, (?:will retry (?:on )?next cycle|stopping faker): (.+)/s,
+    /^(?:Initial|Periodic|Completion) announce failed, (?:will retry (?:on )?next cycle|stopping faker): (.+)/s,
     m => trackerProblem(m[1]),
   ],
   [

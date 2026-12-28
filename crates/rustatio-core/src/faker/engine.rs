@@ -227,6 +227,11 @@ impl RatioFaker {
             || message.contains("not authorized for use with this tracker")
     }
 
+    fn rejects_torrent(error: &FakerError) -> bool {
+        matches!(error, FakerError::TrackerError(error)
+            if Self::tracker_error_message(error) == TRACKER_NOT_FOUND)
+    }
+
     fn mark_tracker_invalid(&mut self, message: &str) {
         self.stats.tracker_error = Some(message.to_string());
         if tracker_error_is_retryable(message) {
@@ -487,7 +492,17 @@ impl RatioFaker {
     fn apply_completion_result(&mut self, result: Result<AnnounceResponse>) {
         match result {
             Ok(response) => self.record_announce_peers(&response),
-            Err(error) => log_warn!("Completion announce failed, continuing: {}", error),
+            Err(error) => {
+                // Only a rejected torrent matters here, the next announce retries the rest.
+                if Self::rejects_torrent(&error) {
+                    self.note_announce_failure(&error);
+                }
+                if matches!(self.stats.state, FakerState::Stopped) {
+                    log_error!("Completion announce failed, stopping faker: {}", error);
+                } else {
+                    log_warn!("Completion announce failed, continuing: {}", error);
+                }
+            }
         }
     }
 

@@ -1072,6 +1072,27 @@ fn completion_result_records_peer_counts_and_ignores_errors() -> Result<()> {
 }
 
 #[test]
+fn completion_result_only_stops_a_rejected_torrent() -> Result<()> {
+    let failure = |reason: &str| Err(TrackerError::TrackerFailure(reason.to_string()).into());
+    let mut faker = RatioFaker::new(torrent([33u8; 20]), FakerConfig::default(), None)?;
+    faker.stats.state = FakerState::Running;
+
+    faker.apply_completion_result(failure("Try again later"));
+    assert_eq!(faker.stats.state, FakerState::Running);
+    assert!(faker.stats.tracker_error.is_none());
+
+    faker.apply_completion_result(failure("Torrent has been deleted"));
+    assert_eq!(faker.stats.state, FakerState::Stopped);
+    assert_eq!(faker.stats.tracker_error.as_deref(), Some(TRACKER_NOT_FOUND));
+    assert!(faker.stats.tracker_retry_at_ms.is_none());
+
+    faker.stats.state = FakerState::Paused;
+    faker.apply_completion_result(failure("Torrent has been deleted"));
+    assert_eq!(faker.stats.state, FakerState::Paused);
+    Ok(())
+}
+
+#[test]
 fn workflow_deletes_only_after_a_matching_delete_action() {
     let mut stats = RatioFaker::stats_from_config(&FakerConfig::default());
     stats.post_stop_action = PostStopAction::DeleteInstance;
