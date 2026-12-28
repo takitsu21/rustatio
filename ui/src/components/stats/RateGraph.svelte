@@ -372,6 +372,14 @@
     return () => clearTimeout(timer);
   });
 
+  // The card stretches to fill its column, so its size changes without a window resize
+  $effect(() => {
+    if (!chart) return;
+    const observer = new ResizeObserver(handleResize);
+    observer.observe(chartContainer);
+    return () => observer.disconnect();
+  });
+
   // The chart container is sized in rem, so the canvas re-renders when zoom changes
   $effect(() => {
     getZoom(); // tracked
@@ -463,7 +471,8 @@
   }
 </script>
 
-<Card>
+<!-- Next to the other cards (xl), the chart fills the column and the peers are left to the Total card -->
+<Card class="flex flex-col xl:flex-1">
   <div class="flex h-8 items-center gap-2 border-b border-border px-2.5">
     <Activity size={13} class="text-muted-foreground" />
     <span class="flex-1 text-xs font-semibold text-foreground"> Performance </span>
@@ -479,7 +488,7 @@
     {/if}
   </div>
 
-  <div class="space-y-2.5 p-2.5">
+  <div class="flex flex-1 flex-col gap-2.5 p-2.5">
     <!-- Live Stats Bar -->
     {#if stats}
       <div class="grid grid-cols-2 border border-border bg-background sm:grid-cols-4">
@@ -524,9 +533,11 @@
       </div>
     {/if}
 
-    <div class="grid grid-cols-1 gap-2.5 lg:grid-cols-4">
+    <div class="grid flex-1 grid-cols-1 gap-2.5 lg:grid-cols-4 xl:grid-cols-1">
       <!-- Performance Chart -->
-      <div class="flex h-[13.75rem] flex-col border border-border bg-background p-2 lg:col-span-3">
+      <div
+        class="flex h-[13.75rem] flex-col border border-border bg-background p-2 lg:col-span-3 xl:col-span-1 xl:h-auto xl:min-h-48"
+      >
         <!-- Custom Legend -->
         {#if stats && stats.upload_rate_history && stats.upload_rate_history.length > 0}
           <div class="mb-1.5 flex items-center gap-4 px-1">
@@ -554,12 +565,14 @@
           <div class="mb-1.5 h-[1.25rem]"></div>
         {/if}
 
-        <div bind:this={chartContainer} class="min-h-0 w-full flex-1">
+        <div class="relative min-h-0 flex-1">
+          <!-- Absolute, so the canvas size never holds the card open -->
+          <div bind:this={chartContainer} class="absolute inset-0"></div>
           {#if !stats || !stats.upload_rate_history || stats.upload_rate_history.length === 0}
-            <div class="flex h-full w-full items-center justify-center">
+            <div class="absolute inset-0 flex items-center justify-center">
               <div class="text-center">
                 <Activity size={24} class="mx-auto mb-1.5 text-muted-foreground opacity-50" />
-                <p class="text-xs text-muted-foreground">Waiting for data…</p>
+                <p class="text-xs text-muted-foreground">The graph appears once the torrent runs</p>
               </div>
             </div>
           {/if}
@@ -567,7 +580,7 @@
       </div>
 
       <!-- Peer Distribution -->
-      <div class="lg:col-span-1">
+      <div class="lg:col-span-1 xl:hidden">
         {#if stats}
           {@const total = stats.seeders + stats.leechers}
           {@const seederPercent = total > 0 ? (stats.seeders / total) * 100 : 50}
