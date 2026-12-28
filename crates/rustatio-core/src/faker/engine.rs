@@ -963,7 +963,11 @@ impl RatioFaker {
             }
             Err(e) => {
                 self.note_announce_failure(&e);
-                log_error!("Periodic announce failed, will retry next cycle: {}", e);
+                if matches!(self.stats.state, FakerState::Stopped) {
+                    log_error!("Periodic announce failed, stopping faker: {}", e);
+                } else {
+                    log_error!("Periodic announce failed, will retry next cycle: {}", e);
+                }
             }
         }
     }

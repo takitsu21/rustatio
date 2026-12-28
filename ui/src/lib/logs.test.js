@@ -142,7 +142,7 @@ test('does not promise a retry when the tracker lost the torrent', () => {
     'info hash is not authorized with this tracker',
   ]) {
     const issue = describe(
-      `Periodic announce failed, will retry next cycle: Tracker error: Tracker returned error: ${reason}`,
+      `Periodic announce failed, stopping faker: Tracker error: Tracker returned error: ${reason}`,
       'warn'
     );
     assert.equal(issue.kind, 'error', reason);
