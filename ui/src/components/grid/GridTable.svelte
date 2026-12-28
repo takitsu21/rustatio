@@ -503,11 +503,15 @@
           {const primary = $derived(getPrimaryAction(instance.state))}
           <tr
             class={cn(
-              'group cursor-pointer transition-colors',
+              'group cursor-pointer select-none transition-colors',
               isSelected ? 'bg-selected' : 'bg-card hover:bg-muted'
             )}
             style="height: {ROW_HEIGHT_REM}rem"
             onclick={e => handleRowClick(e, instance)}
+            ondblclick={e => {
+              // Fast clicks on the checkbox or action buttons are not a request to open
+              if (!e.target.closest('input, button')) oncontextaction('edit', instance);
+            }}
             oncontextmenu={e => openContextMenu(e, instance)}
           >
             <!-- Select -->
@@ -527,14 +531,9 @@
             <!-- Name -->
             <td
               class={[
-                'left-[1.5rem] z-10 select-none overflow-hidden whitespace-nowrap border-b border-border/60 bg-inherit px-1.5 py-1',
+                'left-[1.5rem] z-10 overflow-hidden whitespace-nowrap border-b border-border/60 bg-inherit px-1.5 py-1',
                 { sticky: pinName },
               ]}
-              ondblclick={e => {
-                e.preventDefault();
-                e.stopPropagation();
-                oncontextaction('edit', instance);
-              }}
             >
               <span class="flex items-center gap-1.5">
                 <span
