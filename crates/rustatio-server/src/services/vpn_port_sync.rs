@@ -117,26 +117,27 @@ async fn sync_once(state: &AppState, client: &GluetunClient) -> Result<(), Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::env::test_env;
 
     #[test]
     fn config_defaults_to_disabled() {
         let prev_enabled = std::env::var("VPN_PORT_SYNC").ok();
         let prev_interval = std::env::var("VPN_PORT_SYNC_INTERVAL_SECONDS").ok();
 
-        std::env::remove_var("VPN_PORT_SYNC");
-        std::env::remove_var("VPN_PORT_SYNC_INTERVAL_SECONDS");
+        test_env::remove_var("VPN_PORT_SYNC");
+        test_env::remove_var("VPN_PORT_SYNC_INTERVAL_SECONDS");
 
         let config = VpnPortSyncConfig::from_env();
         assert!(!config.enabled);
         assert_eq!(config.interval, Duration::from_secs(DEFAULT_INTERVAL_SECS));
 
         match prev_enabled {
-            Some(value) => std::env::set_var("VPN_PORT_SYNC", value),
-            None => std::env::remove_var("VPN_PORT_SYNC"),
+            Some(value) => test_env::set_var("VPN_PORT_SYNC", value),
+            None => test_env::remove_var("VPN_PORT_SYNC"),
         }
         match prev_interval {
-            Some(value) => std::env::set_var("VPN_PORT_SYNC_INTERVAL_SECONDS", value),
-            None => std::env::remove_var("VPN_PORT_SYNC_INTERVAL_SECONDS"),
+            Some(value) => test_env::set_var("VPN_PORT_SYNC_INTERVAL_SECONDS", value),
+            None => test_env::remove_var("VPN_PORT_SYNC_INTERVAL_SECONDS"),
         }
     }
 }

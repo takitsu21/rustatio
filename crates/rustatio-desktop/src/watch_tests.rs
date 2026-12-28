@@ -6,7 +6,7 @@ mod tests {
     use rustatio_core::torrent::TorrentInfo;
     use rustatio_watch::engine::{NewInstance, WatchEngine};
     use rustatio_watch::types::InstanceSource;
-    use std::env;
+    use std::ffi::OsStr;
     use std::sync::{Arc, Mutex, OnceLock};
     use tempfile::TempDir;
     use tokio::sync::RwLock;
@@ -14,6 +14,21 @@ mod tests {
     fn env_lock() -> &'static Mutex<()> {
         static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
         LOCK.get_or_init(|| Mutex::new(()))
+    }
+
+    /// Set an environment variable from a test.
+    #[allow(unsafe_code)]
+    fn set_var(name: &str, value: impl AsRef<OsStr>) {
+        // SAFETY: test-only, and the tests read the environment through std, which
+        // synchronizes with this write.
+        unsafe { std::env::set_var(name, value) }
+    }
+
+    /// Remove an environment variable from a test.
+    #[allow(unsafe_code)]
+    fn remove_var(name: &str) {
+        // SAFETY: see `set_var`.
+        unsafe { std::env::remove_var(name) }
     }
 
     #[test]
@@ -26,10 +41,10 @@ mod tests {
         let temp_dir = TempDir::new()?;
         let path = temp_dir.path().to_string_lossy().to_string();
 
-        env::set_var("WATCH_DIR", &path);
+        set_var("WATCH_DIR", &path);
         let resolved = default_watch_dir(None);
         assert_eq!(resolved, temp_dir.path());
-        env::remove_var("WATCH_DIR");
+        remove_var("WATCH_DIR");
         Ok(())
     }
 
@@ -38,7 +53,7 @@ mod tests {
         let guard = env_lock().lock();
         assert!(guard.is_ok(), "failed to acquire env mutex");
 
-        env::remove_var("WATCH_DIR");
+        remove_var("WATCH_DIR");
         let resolved = default_watch_dir(None);
         assert_eq!(resolved.to_string_lossy(), "torrents");
     }
@@ -48,7 +63,7 @@ mod tests {
         let guard = env_lock().lock();
         assert!(guard.is_ok(), "failed to acquire env mutex");
 
-        env::remove_var("WATCH_DIR");
+        remove_var("WATCH_DIR");
         let settings = crate::persistence::WatchSettings {
             max_depth: 2,
             auto_start: false,
@@ -63,15 +78,15 @@ mod tests {
         let guard = env_lock().lock();
         assert!(guard.is_ok(), "failed to acquire env mutex");
 
-        env::set_var("WATCH_AUTO_START", "true");
+        set_var("WATCH_AUTO_START", "true");
         let settings = crate::persistence::WatchSettings::default();
         assert!(settings.auto_start);
 
-        env::set_var("WATCH_AUTO_START", "0");
+        set_var("WATCH_AUTO_START", "0");
         let settings = crate::persistence::WatchSettings::default();
         assert!(!settings.auto_start);
 
-        env::remove_var("WATCH_AUTO_START");
+        remove_var("WATCH_AUTO_START");
     }
 
     #[test]

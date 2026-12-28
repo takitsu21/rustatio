@@ -181,10 +181,8 @@ impl AppState {
         for id in ids {
             let state = self.clone();
             tasks.spawn(async move {
-                if delete_files {
-                    if let Err(error) = state.delete_watch_file(id).await {
-                        return (id, Err(error));
-                    }
+                if delete_files && let Err(error) = state.delete_watch_file(id).await {
+                    return (id, Err(error));
                 }
                 (id, state.delete_instance(id, true).await)
             });

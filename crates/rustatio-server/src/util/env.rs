@@ -10,6 +10,27 @@ pub fn env_bool(name: &str, default: bool) -> bool {
     std::env::var(name).map_or(default, |value| parse_bool(&value))
 }
 
+/// Environment changes for tests. Tests that share a variable must serialize with a lock.
+#[cfg(test)]
+pub mod test_env {
+    use std::ffi::OsStr;
+
+    /// Set an environment variable from a test.
+    #[allow(unsafe_code)]
+    pub fn set_var(name: &str, value: impl AsRef<OsStr>) {
+        // SAFETY: test-only, and the tests read the environment through std, which
+        // synchronizes with this write.
+        unsafe { std::env::set_var(name, value) }
+    }
+
+    /// Remove an environment variable from a test.
+    #[allow(unsafe_code)]
+    pub fn remove_var(name: &str) {
+        // SAFETY: see `set_var`.
+        unsafe { std::env::remove_var(name) }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -40,16 +61,16 @@ mod tests {
         assert!(guard.is_ok(), "failed to acquire env mutex");
         let name = "RUSTATIO_TEST_ENV_BOOL";
 
-        std::env::remove_var(name);
+        test_env::remove_var(name);
         assert!(!env_bool(name, false));
         assert!(env_bool(name, true));
 
-        std::env::set_var(name, "Yes");
+        test_env::set_var(name, "Yes");
         assert!(env_bool(name, false));
 
-        std::env::set_var(name, "off");
+        test_env::set_var(name, "off");
         assert!(!env_bool(name, true));
 
-        std::env::remove_var(name);
+        test_env::remove_var(name);
     }
 }

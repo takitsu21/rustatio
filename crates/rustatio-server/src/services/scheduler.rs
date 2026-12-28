@@ -142,10 +142,8 @@ async fn scheduler_loop(
                     state.emit_instance_summaries(&updated).await;
                 }
 
-                if dirty {
-                    if let Err(e) = state.save_state().await {
-                        tracing::warn!("Scheduler: failed to save state after runtime change: {}", e);
-                    }
+                if dirty && let Err(e) = state.save_state().await {
+                    tracing::warn!("Scheduler: failed to save state after runtime change: {}", e);
                 }
 
                 if last_save.elapsed() >= save_interval {
@@ -260,13 +258,10 @@ async fn finish_deletions(
         }
         let (deleted, failed) = state.delete_instances_with_metadata(ids, force).await;
         failures.extend(failed);
-        if force {
-            if let Some(watch) = watch {
-                let service = watch.read().await;
-                for item in deleted.iter().filter(|item| item.source == InstanceSource::WatchFolder)
-                {
-                    service.remove_info_hash(&item.info_hash).await;
-                }
+        if force && let Some(watch) = watch {
+            let service = watch.read().await;
+            for item in deleted.iter().filter(|item| item.source == InstanceSource::WatchFolder) {
+                service.remove_info_hash(&item.info_hash).await;
             }
         }
     }

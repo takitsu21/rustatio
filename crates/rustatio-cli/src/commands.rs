@@ -464,13 +464,13 @@ fn print_torrent_info(torrent: &rustatio_core::torrent::TorrentInfo) {
     println!();
     println!("Tracker:     {}", torrent.announce);
 
-    if let Some(ref list) = torrent.announce_list {
-        if !list.is_empty() {
-            println!("Announce List:");
-            for (i, tier) in list.iter().enumerate() {
-                for url in tier {
-                    println!("  Tier {}: {}", i + 1, url);
-                }
+    if let Some(ref list) = torrent.announce_list
+        && !list.is_empty()
+    {
+        println!("Announce List:");
+        for (i, tier) in list.iter().enumerate() {
+            for url in tier {
+                println!("  Tier {}: {}", i + 1, url);
             }
         }
     }
@@ -478,10 +478,10 @@ fn print_torrent_info(torrent: &rustatio_core::torrent::TorrentInfo) {
     println!();
     println!("Pieces:      {} x {}", torrent.num_pieces, format_bytes(torrent.piece_length));
 
-    if let Some(date) = torrent.creation_date {
-        if let Some(dt) = chrono::DateTime::from_timestamp(date, 0) {
-            println!("Created:     {}", dt.format("%Y-%m-%d %H:%M:%S UTC"));
-        }
+    if let Some(date) = torrent.creation_date
+        && let Some(dt) = chrono::DateTime::from_timestamp(date, 0)
+    {
+        println!("Created:     {}", dt.format("%Y-%m-%d %H:%M:%S UTC"));
     }
 
     if let Some(ref by) = torrent.created_by {

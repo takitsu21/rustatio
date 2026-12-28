@@ -6,7 +6,7 @@ resolver = "2"
 # Development placeholder. Release builds overwrite this with the version
 # computed from git tags, so it must never be bumped manually.
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 authors = ["Dylann Batisse <dylann.batisse@protonmail.com>"]
 license = "MIT"
 repository = "https://github.com/takitsu21/rustatio"

@@ -47,10 +47,10 @@ impl SessionManager for TrackingSessionManager {
         let details = initialize_details(&message);
         let response = self.inner.initialize_session(id, message).await?;
 
-        if let Some((name, version, user_agent)) = details {
-            if let Some(key) = self.clients.observe(&name, &version, user_agent) {
-                self.clients.bind_session(id.as_ref(), key);
-            }
+        if let Some((name, version, user_agent)) = details
+            && let Some(key) = self.clients.observe(&name, &version, user_agent)
+        {
+            self.clients.bind_session(id.as_ref(), key);
         }
 
         Ok(response)

@@ -36,10 +36,10 @@ pub(super) async fn track_activity(
     };
 
     if let Some((name, version)) = client_details(&bytes) {
-        if let Some(key) = clients.observe(&name, &version, user_agent) {
-            if let Some(session) = session.as_deref() {
-                clients.bind_session(session, key);
-            }
+        if let Some(key) = clients.observe(&name, &version, user_agent)
+            && let Some(session) = session.as_deref()
+        {
+            clients.bind_session(session, key);
         }
     } else if let Some(user_agent) = user_agent {
         clients.observe("", "", Some(user_agent));

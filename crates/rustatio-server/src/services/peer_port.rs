@@ -106,10 +106,10 @@ impl AppState {
     }
 
     pub(super) fn apply_forwarded_port_to_config(&self, config: &mut FakerConfig) {
-        if config.vpn_port_sync {
-            if let Some(port) = self.current_forwarded_port() {
-                config.port = port;
-            }
+        if config.vpn_port_sync
+            && let Some(port) = self.current_forwarded_port()
+        {
+            config.port = port;
         }
     }
 

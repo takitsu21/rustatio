@@ -295,10 +295,8 @@ async fn publish(state: &AppState, app: &AppHandle, dirty: bool, updated: &[u32]
         state.refresh_peer_listener_port().await;
     }
 
-    if dirty {
-        if let Err(error) = state.save_state().await {
-            log::warn!("Scheduler failed to save state: {error}");
-        }
+    if dirty && let Err(error) = state.save_state().await {
+        log::warn!("Scheduler failed to save state: {error}");
     }
 }
 

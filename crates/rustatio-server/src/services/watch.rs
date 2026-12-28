@@ -148,6 +148,7 @@ pub fn new_watch_service(config: WatchConfig, state: AppState) -> WatchService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::env::test_env;
     use std::sync::{Mutex, OnceLock};
 
     fn env_lock() -> &'static Mutex<()> {
@@ -162,40 +163,40 @@ mod tests {
         let previous_enabled = std::env::var("WATCH_ENABLED").ok();
         let previous_dir = std::env::var("WATCH_DIR").ok();
         let temp = tempfile::tempdir()?;
-        std::env::set_var("WATCH_DIR", temp.path());
+        test_env::set_var("WATCH_DIR", temp.path());
 
-        std::env::set_var("WATCH_ENABLED", "off");
+        test_env::set_var("WATCH_ENABLED", "off");
         let (config, reason) = WatchConfig::from_env();
         assert!(!config.enabled);
         assert_eq!(reason, Some(WatchDisabledReason::ExplicitlyDisabled));
 
-        std::env::set_var("WATCH_ENABLED", "0");
+        test_env::set_var("WATCH_ENABLED", "0");
         let (config, reason) = WatchConfig::from_env();
         assert!(!config.enabled);
         assert_eq!(reason, Some(WatchDisabledReason::ExplicitlyDisabled));
 
-        std::env::set_var("WATCH_ENABLED", "");
+        test_env::set_var("WATCH_ENABLED", "");
         let (config, reason) = WatchConfig::from_env();
         assert!(config.enabled);
         assert_eq!(reason, None);
 
-        std::env::set_var("WATCH_ENABLED", "YES");
+        test_env::set_var("WATCH_ENABLED", "YES");
         let (config, reason) = WatchConfig::from_env();
         assert!(config.enabled);
         assert_eq!(reason, None);
 
-        std::env::set_var("WATCH_ENABLED", "unexpected");
+        test_env::set_var("WATCH_ENABLED", "unexpected");
         let (config, reason) = WatchConfig::from_env();
         assert!(!config.enabled);
         assert_eq!(reason, Some(WatchDisabledReason::ExplicitlyDisabled));
 
         match previous_enabled {
-            Some(value) => std::env::set_var("WATCH_ENABLED", value),
-            None => std::env::remove_var("WATCH_ENABLED"),
+            Some(value) => test_env::set_var("WATCH_ENABLED", value),
+            None => test_env::remove_var("WATCH_ENABLED"),
         }
         match previous_dir {
-            Some(value) => std::env::set_var("WATCH_DIR", value),
-            None => std::env::remove_var("WATCH_DIR"),
+            Some(value) => test_env::set_var("WATCH_DIR", value),
+            None => test_env::remove_var("WATCH_DIR"),
         }
         Ok(())
     }

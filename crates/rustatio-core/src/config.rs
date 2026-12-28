@@ -260,10 +260,10 @@ impl AppConfig {
             let config = Self::default();
 
             // Try to create config directory and save default config
-            if let Some(parent) = path.parent() {
-                if let Err(e) = fs::create_dir_all(parent) {
-                    log::warn!("Failed to create config directory: {e}");
-                }
+            if let Some(parent) = path.parent()
+                && let Err(e) = fs::create_dir_all(parent)
+            {
+                log::warn!("Failed to create config directory: {e}");
             }
 
             if let Err(e) = config.save(path) {
@@ -290,10 +290,15 @@ mod tests {
         path
     }
 
+    #[allow(unsafe_code)]
     fn set_env(key: &str, value: Option<&str>) {
-        match value {
-            Some(val) => std::env::set_var(key, val),
-            None => std::env::remove_var(key),
+        // SAFETY: only this crate's tests call this, holding ENV_LOCK, and they read the
+        // environment through std, which synchronizes with these writes.
+        unsafe {
+            match value {
+                Some(val) => std::env::set_var(key, val),
+                None => std::env::remove_var(key),
+            }
         }
     }
 
@@ -400,10 +405,10 @@ mod tests {
         let path = AppConfig::default_path();
         assert!(path.exists());
 
-        if let Ok(meta) = std::fs::metadata(&path) {
-            if meta.is_file() {
-                let _ = std::fs::remove_file(&path);
-            }
+        if let Ok(meta) = std::fs::metadata(&path)
+            && meta.is_file()
+        {
+            let _ = std::fs::remove_file(&path);
         }
         if let Some(parent) = path.parent() {
             let _ = std::fs::remove_dir_all(parent);

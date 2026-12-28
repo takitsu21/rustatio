@@ -296,10 +296,10 @@ mod tests {
                 let mut request = [0u8; 2048];
                 let _ = stream.read(&mut request).await;
                 requests += 1;
-                if requests == 2 {
-                    if let Some(release) = release.take() {
-                        let _ = release.await;
-                    }
+                if requests == 2
+                    && let Some(release) = release.take()
+                {
+                    let _ = release.await;
                 }
                 let body = "d8:completei5e10:incompletei3e8:intervali1800ee";
                 let head = "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length:";

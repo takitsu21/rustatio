@@ -93,10 +93,10 @@ pub async fn grid_import(
             Ok(instance) => {
                 let faker = instance.faker.clone();
                 state::put_instance(id, instance);
-                if settings.auto_start {
-                    if let Err(e) = faker.start().await {
-                        errors.push(format!("{name}: failed to start: {e}"));
-                    }
+                if settings.auto_start
+                    && let Err(e) = faker.start().await
+                {
+                    errors.push(format!("{name}: failed to start: {e}"));
                 }
                 imported.push(json!({
                     "id": id.to_string(),

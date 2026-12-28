@@ -383,10 +383,10 @@ impl AppState {
             }
         }
 
-        if !succeeded.is_empty() {
-            if let Err(e) = self.save_state().await {
-                tracing::warn!("Failed to save state after bulk config update: {}", e);
-            }
+        if !succeeded.is_empty()
+            && let Err(e) = self.save_state().await
+        {
+            tracing::warn!("Failed to save state after bulk config update: {}", e);
         }
 
         self.refresh_peer_listener_port().await;
@@ -553,10 +553,10 @@ impl AppState {
             }
         }
 
-        if !deleted.is_empty() {
-            if let Err(e) = self.save_state().await {
-                tracing::warn!("Failed to save state after bulk deleting instances: {}", e);
-            }
+        if !deleted.is_empty()
+            && let Err(e) = self.save_state().await
+        {
+            tracing::warn!("Failed to save state after bulk deleting instances: {}", e);
         }
 
         self.refresh_peer_listener_port().await;
@@ -694,10 +694,8 @@ impl AppState {
             }
         }
 
-        if changed {
-            if let Err(e) = self.save_state().await {
-                tracing::warn!("Failed to save state after updating instance sources: {}", e);
-            }
+        if changed && let Err(e) = self.save_state().await {
+            tracing::warn!("Failed to save state after updating instance sources: {}", e);
         }
 
         Ok(())
@@ -823,19 +821,19 @@ impl AppState {
     ) -> ExistingInstanceState {
         let torrent_info_hash = context.torrent.info_hash;
         let instances = self.instances.read().await;
-        if let Some(existing) = instances.get(&context.id) {
-            if existing.torrent_info_hash == torrent_info_hash {
-                let stats = existing.faker.stats_snapshot();
-                return ExistingInstanceState {
-                    cumulative_uploaded: existing.cumulative_uploaded,
-                    cumulative_downloaded: existing.cumulative_downloaded,
-                    created_at: existing.created_at,
-                    source: existing.source,
-                    tags: existing.tags.clone(),
-                    completion_percent: Some(stats.torrent_completion),
-                    seed_time: stats.total_seed_time,
-                };
-            }
+        if let Some(existing) = instances.get(&context.id)
+            && existing.torrent_info_hash == torrent_info_hash
+        {
+            let stats = existing.faker.stats_snapshot();
+            return ExistingInstanceState {
+                cumulative_uploaded: existing.cumulative_uploaded,
+                cumulative_downloaded: existing.cumulative_downloaded,
+                created_at: existing.created_at,
+                source: existing.source,
+                tags: existing.tags.clone(),
+                completion_percent: Some(stats.torrent_completion),
+                seed_time: stats.total_seed_time,
+            };
         }
 
         ExistingInstanceState {
@@ -932,10 +930,10 @@ impl AppState {
         stream::iter(items)
             .for_each_concurrent(TRACKER_CONCURRENCY, |(id, faker)| async move {
                 let stats = faker.stats_snapshot();
-                if stats.state.is_active() {
-                    if let Err(e) = faker.stop().await {
-                        tracing::warn!("Failed to stop instance {}: {}", id, e);
-                    }
+                if stats.state.is_active()
+                    && let Err(e) = faker.stop().await
+                {
+                    tracing::warn!("Failed to stop instance {}: {}", id, e);
                 }
             })
             .await;

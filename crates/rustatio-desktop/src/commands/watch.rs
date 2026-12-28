@@ -40,16 +40,16 @@ pub async fn list_watch_files(state: State<'_, AppState>) -> Result<Vec<WatchedF
 pub async fn delete_watch_file(path: String, state: State<'_, AppState>) -> Result<(), String> {
     let watch_guard = state.watch.read().await;
     let watch = watch_guard.as_ref().ok_or_else(|| "Watch service not initialized".to_string())?;
-    let result = watch.delete_file(&path).await;
-    result
+
+    watch.delete_file(&path).await
 }
 
 #[tauri::command]
 pub async fn reload_watch_file(path: String, state: State<'_, AppState>) -> Result<(), String> {
     let watch_guard = state.watch.read().await;
     let watch = watch_guard.as_ref().ok_or_else(|| "Watch service not initialized".to_string())?;
-    let result = watch.reload_file(&path).await;
-    result
+
+    watch.reload_file(&path).await
 }
 
 #[tauri::command]

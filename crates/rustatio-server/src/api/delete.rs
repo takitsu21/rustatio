@@ -14,12 +14,11 @@ impl ServerState {
         force: bool,
     ) -> Result<Option<DeletedInstance>, ServiceError> {
         let deleted = self.app.delete_instance_with_metadata(id, force).await?;
-        if force {
-            if let Some(item) = &deleted {
-                if item.source == InstanceSource::WatchFolder {
-                    self.watch.write().await.remove_info_hash(&item.info_hash).await;
-                }
-            }
+        if force
+            && let Some(item) = &deleted
+            && item.source == InstanceSource::WatchFolder
+        {
+            self.watch.write().await.remove_info_hash(&item.info_hash).await;
         }
         Ok(deleted)
     }

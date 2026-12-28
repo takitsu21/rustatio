@@ -30,10 +30,10 @@ impl GluetunAuth {
         let url = format!("{base_url}{path}");
         let mut headers = HeaderMap::new();
 
-        if let Some(key) = self.api_key.as_deref() {
-            if let Ok(value) = HeaderValue::from_str(key) {
-                headers.insert(GLUETUN_API_KEY_HEADER, value);
-            }
+        if let Some(key) = self.api_key.as_deref()
+            && let Ok(value) = HeaderValue::from_str(key)
+        {
+            headers.insert(GLUETUN_API_KEY_HEADER, value);
         }
 
         client.get(url).headers(headers)
@@ -148,6 +148,7 @@ impl GluetunClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::env::test_env;
     use std::sync::{Mutex, OnceLock};
 
     fn env_lock() -> &'static Mutex<()> {
@@ -160,11 +161,11 @@ mod tests {
         let guard = env_lock().lock();
         assert!(guard.is_ok(), "failed to acquire env mutex");
 
-        std::env::set_var(GLUETUN_API_KEY_ENV, "secret-key");
+        test_env::set_var(GLUETUN_API_KEY_ENV, "secret-key");
         let auth = GluetunAuth::from_env();
         assert_eq!(auth.api_key.as_deref(), Some("secret-key"));
 
-        std::env::remove_var(GLUETUN_API_KEY_ENV);
+        test_env::remove_var(GLUETUN_API_KEY_ENV);
     }
 
     #[test]
@@ -172,11 +173,11 @@ mod tests {
         let guard = env_lock().lock();
         assert!(guard.is_ok(), "failed to acquire env mutex");
 
-        std::env::set_var(GLUETUN_API_KEY_ENV, "   ");
+        test_env::set_var(GLUETUN_API_KEY_ENV, "   ");
         let auth = GluetunAuth::from_env();
         assert_eq!(auth.api_key, None);
 
-        std::env::remove_var(GLUETUN_API_KEY_ENV);
+        test_env::remove_var(GLUETUN_API_KEY_ENV);
     }
 
     #[test]

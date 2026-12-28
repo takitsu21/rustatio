@@ -222,35 +222,35 @@ pub fn validate_settings(settings: &PresetSettings) -> Result<(), String> {
         validate_update_interval(value)
             .map_err(|error| format!("Invalid update interval: {error}"))?;
     }
-    if let Some(value) = settings.stop_at_ratio {
-        if !value.is_finite() || value < 0.0 || value > 1000.0 {
-            return Err("stopAtRatio must be between 0 and 1000".to_string());
-        }
+    if let Some(value) = settings.stop_at_ratio
+        && (!value.is_finite() || value < 0.0 || value > 1000.0)
+    {
+        return Err("stopAtRatio must be between 0 and 1000".to_string());
     }
-    if let Some(value) = settings.stop_at_uploaded_gb {
-        if !value.is_finite() || !(0.0..=1_000_000.0).contains(&value) {
-            return Err("stopAtUploadedGB must be between 0 and 1,000,000".to_string());
-        }
+    if let Some(value) = settings.stop_at_uploaded_gb
+        && (!value.is_finite() || !(0.0..=1_000_000.0).contains(&value))
+    {
+        return Err("stopAtUploadedGB must be between 0 and 1,000,000".to_string());
     }
-    if let Some(value) = settings.stop_at_downloaded_gb {
-        if !value.is_finite() || !(0.0..=1_000_000.0).contains(&value) {
-            return Err("stopAtDownloadedGB must be between 0 and 1,000,000".to_string());
-        }
+    if let Some(value) = settings.stop_at_downloaded_gb
+        && (!value.is_finite() || !(0.0..=1_000_000.0).contains(&value))
+    {
+        return Err("stopAtDownloadedGB must be between 0 and 1,000,000".to_string());
     }
-    if let Some(value) = settings.stop_at_seed_time_hours {
-        if !value.is_finite() || !(0.0..=8760.0).contains(&value) {
-            return Err("stopAtSeedTimeHours must be between 0 and 8760".to_string());
-        }
+    if let Some(value) = settings.stop_at_seed_time_hours
+        && (!value.is_finite() || !(0.0..=8760.0).contains(&value))
+    {
+        return Err("stopAtSeedTimeHours must be between 0 and 8760".to_string());
     }
-    if let Some(value) = settings.progressive_duration_hours {
-        if !value.is_finite() || !(0.0..=8760.0).contains(&value) {
-            return Err("progressiveDurationHours must be between 0 and 8760".to_string());
-        }
+    if let Some(value) = settings.progressive_duration_hours
+        && (!value.is_finite() || !(0.0..=8760.0).contains(&value))
+    {
+        return Err("progressiveDurationHours must be between 0 and 8760".to_string());
     }
-    if let Some(value) = settings.post_stop_action.as_deref() {
-        if !matches!(value, "idle" | "stop_seeding" | "delete_instance") {
-            return Err("postStopAction must be idle, stop_seeding, or delete_instance".to_string());
-        }
+    if let Some(value) = settings.post_stop_action.as_deref()
+        && !matches!(value, "idle" | "stop_seeding" | "delete_instance")
+    {
+        return Err("postStopAction must be idle, stop_seeding, or delete_instance".to_string());
     }
     Ok(())
 }

@@ -73,10 +73,10 @@ impl TestServer {
     async fn wait_health(&self) -> Result<()> {
         let deadline = Instant::now() + WAIT;
         loop {
-            if let Ok(response) = self.client.get(format!("{}/health", self.base)).send().await {
-                if response.status().is_success() {
-                    return Ok(());
-                }
+            if let Ok(response) = self.client.get(format!("{}/health", self.base)).send().await
+                && response.status().is_success()
+            {
+                return Ok(());
             }
             if Instant::now() >= deadline {
                 bail!("server did not become healthy");

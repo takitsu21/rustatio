@@ -263,14 +263,12 @@ async fn update_instances(
         }
 
         let config_changed = patch.has_config_changes();
-        if config_changed {
-            if let Err(error) =
+        if config_changed
+            && let Err(error) =
                 faker.update_config(config.clone(), Some(state.http_client().await)).await
-            {
-                results
-                    .push(json!({"id": id.to_string(), "ok": false, "error": error.to_string()}));
-                continue;
-            }
+        {
+            results.push(json!({"id": id.to_string(), "ok": false, "error": error.to_string()}));
+            continue;
         }
 
         let tags_updated = tags.is_some();

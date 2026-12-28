@@ -244,7 +244,7 @@ impl Persistence {
                 backup
             ),
             Err(rename_err) => {
-                tracing::error!("Failed to back up corrupted state to {}: {}", backup, rename_err)
+                tracing::error!("Failed to back up corrupted state to {}: {}", backup, rename_err);
             }
         }
     }
@@ -272,6 +272,7 @@ pub use rustatio_core::persistence::now_timestamp;
 #[cfg(test)]
 mod tests {
     use super::{InstanceSource, PersistedInstance, PersistedState, Persistence, WatchSettings};
+    use crate::util::env::test_env;
     use rustatio_core::faker::{FakerConfig, FakerState};
     use rustatio_core::torrent::TorrentInfo;
     use std::collections::HashMap;
@@ -287,15 +288,15 @@ mod tests {
         let guard = env_lock().lock();
         assert!(guard.is_ok(), "failed to acquire env mutex");
 
-        std::env::set_var("WATCH_AUTO_START", "1");
+        test_env::set_var("WATCH_AUTO_START", "1");
         let settings = WatchSettings::default();
         assert!(settings.auto_start);
 
-        std::env::set_var("WATCH_AUTO_START", "false");
+        test_env::set_var("WATCH_AUTO_START", "false");
         let settings = WatchSettings::default();
         assert!(!settings.auto_start);
 
-        std::env::remove_var("WATCH_AUTO_START");
+        test_env::remove_var("WATCH_AUTO_START");
     }
 
     fn sample_state(count: usize) -> PersistedState {

@@ -268,10 +268,10 @@ pub async fn run_json_mode(
     }
 
     // Save session if enabled
-    if config.save_session {
-        if let Err(e) = config.save_progress(&final_stats) {
-            json::OutputEvent::error(format!("Failed to save session: {e}")).emit();
-        }
+    if config.save_session
+        && let Err(e) = config.save_progress(&final_stats)
+    {
+        json::OutputEvent::error(format!("Failed to save session: {e}")).emit();
     }
 
     // Emit stopped event
@@ -344,28 +344,28 @@ fn determine_stop_reason(
     config: &RunnerConfig,
     stats: &rustatio_core::faker::FakerStats,
 ) -> crate::json::StopReason {
-    if let Some(target_ratio) = stats.effective_stop_at_ratio.or(config.stop_ratio) {
-        if stats.ratio >= target_ratio - 0.001 {
-            return crate::json::StopReason::TargetRatio;
-        }
+    if let Some(target_ratio) = stats.effective_stop_at_ratio.or(config.stop_ratio)
+        && stats.ratio >= target_ratio - 0.001
+    {
+        return crate::json::StopReason::TargetRatio;
     }
 
-    if let Some(target_gb) = config.stop_uploaded {
-        if stats.uploaded >= gigabytes_to_bytes(target_gb) {
-            return crate::json::StopReason::TargetUploaded;
-        }
+    if let Some(target_gb) = config.stop_uploaded
+        && stats.uploaded >= gigabytes_to_bytes(target_gb)
+    {
+        return crate::json::StopReason::TargetUploaded;
     }
 
-    if let Some(target_gb) = config.options.stop_downloaded {
-        if stats.downloaded >= gigabytes_to_bytes(target_gb) {
-            return crate::json::StopReason::TargetDownloaded;
-        }
+    if let Some(target_gb) = config.options.stop_downloaded
+        && stats.downloaded >= gigabytes_to_bytes(target_gb)
+    {
+        return crate::json::StopReason::TargetDownloaded;
     }
 
-    if let Some(target_hours) = config.options.stop_time {
-        if stats.elapsed_time.as_secs() >= hours_to_seconds(target_hours) {
-            return crate::json::StopReason::TargetSeedTime;
-        }
+    if let Some(target_hours) = config.options.stop_time
+        && stats.elapsed_time.as_secs() >= hours_to_seconds(target_hours)
+    {
+        return crate::json::StopReason::TargetSeedTime;
     }
 
     if stats.tracker_error.is_some() {

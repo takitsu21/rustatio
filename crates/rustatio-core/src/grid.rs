@@ -14,18 +14,18 @@ pub fn primary_tracker_host(announce: &str) -> Option<String> {
         return None;
     }
 
-    if let Ok(parsed) = Url::parse(value) {
-        if let Some(host) = parsed.host_str() {
-            return normalize_tracker_host(host);
-        }
+    if let Ok(parsed) = Url::parse(value)
+        && let Some(host) = parsed.host_str()
+    {
+        return normalize_tracker_host(host);
     }
 
     if !value.contains("://") {
         let fallback = format!("https://{value}");
-        if let Ok(parsed) = Url::parse(&fallback) {
-            if let Some(host) = parsed.host_str() {
-                return normalize_tracker_host(host);
-            }
+        if let Ok(parsed) = Url::parse(&fallback)
+            && let Some(host) = parsed.host_str()
+        {
+            return normalize_tracker_host(host);
         }
     }
 

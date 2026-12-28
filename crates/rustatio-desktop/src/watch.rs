@@ -105,7 +105,8 @@ impl WatchEngine for DesktopWatchEngine {
 
     fn next_instance_id(&self) -> String {
         let next_id = Arc::clone(&self.state.next_instance_id);
-        let result = tokio::task::block_in_place(|| {
+
+        tokio::task::block_in_place(|| {
             let rt = tokio::runtime::Handle::current();
             rt.block_on(async {
                 let mut id = next_id.write().await;
@@ -113,8 +114,7 @@ impl WatchEngine for DesktopWatchEngine {
                 *id = id.saturating_add(1);
                 current.to_string()
             })
-        });
-        result
+        })
     }
 }
 

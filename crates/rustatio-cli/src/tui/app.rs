@@ -145,10 +145,10 @@ pub async fn run_tui_mode(config: RunnerConfig, torrent: TorrentInfo) -> Result<
                 KeyCode::Char('s') => Some(KeyCommand::Scrape),
                 _ => None,
             };
-            if let Some(cmd) = cmd {
-                if key_tx.send(cmd).is_err() {
-                    break;
-                }
+            if let Some(cmd) = cmd
+                && key_tx.send(cmd).is_err()
+            {
+                break;
             }
         }
     });
@@ -271,13 +271,13 @@ pub async fn run_tui_mode(config: RunnerConfig, torrent: TorrentInfo) -> Result<
     drop(terminal_guard);
 
     // Save session if enabled
-    if config.save_session {
-        if let Some(ref stats) = app.stats {
-            if let Err(e) = config.save_progress(stats) {
-                eprintln!("Warning: Failed to save session: {e}");
-            } else {
-                println!("Session saved. Use --resume to continue later.");
-            }
+    if config.save_session
+        && let Some(ref stats) = app.stats
+    {
+        if let Err(e) = config.save_progress(stats) {
+            eprintln!("Warning: Failed to save session: {e}");
+        } else {
+            println!("Session saved. Use --resume to continue later.");
         }
     }
 

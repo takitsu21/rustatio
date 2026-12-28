@@ -28,12 +28,12 @@ const AUTO_SAVE_INTERVAL: Duration = Duration::from_secs(30);
 pub fn run() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
-    if let Some(dir) = portable::data_dir() {
-        if let Err(error) = portable::prepare_data_dir(dir) {
-            log::error!("{error}");
-            show_startup_error(&error);
-            return;
-        }
+    if let Some(dir) = portable::data_dir()
+        && let Err(error) = portable::prepare_data_dir(dir)
+    {
+        log::error!("{error}");
+        show_startup_error(&error);
+        return;
     }
 
     log::info!("Starting Rustatio v{} (Multi-Instance)", env!("CARGO_PKG_VERSION"));

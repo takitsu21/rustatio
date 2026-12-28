@@ -443,14 +443,13 @@ impl<E: WatchEngine> WatchContext<E> {
         }
         self.loaded_hashes.write().await.remove(info_hash);
 
-        if manual {
-            if let Err(e) = self
+        if manual
+            && let Err(e) = self
                 .engine
                 .update_instance_source_by_info_hash(info_hash, InstanceSource::Manual)
                 .await
-            {
-                tracing::warn!("Failed to update instance source: {}", e);
-            }
+        {
+            tracing::warn!("Failed to update instance source: {}", e);
         }
 
         if let Err(e) = self.engine.delete_instance_by_info_hash(info_hash).await {
@@ -604,10 +603,8 @@ async fn process_torrent_file<E: WatchEngine>(
 
     tracing::info!("Loaded torrent '{}' from watch folder as instance", torrent.name);
 
-    if auto_start {
-        if let Err(e) = context.engine.start_instance(&new_id).await {
-            tracing::warn!("Failed to auto-start instance {}: {}", new_id, e);
-        }
+    if auto_start && let Err(e) = context.engine.start_instance(&new_id).await {
+        tracing::warn!("Failed to auto-start instance {}: {}", new_id, e);
     }
 
     Ok(None)
