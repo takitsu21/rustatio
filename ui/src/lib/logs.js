@@ -20,6 +20,13 @@ export function splitSource(message) {
   return { source: '', text: message };
 }
 
+// The torrent a line is about, or '' when it is not known. Some lines only carry the instance id,
+// which is looked up in `names`. A name in the line wins: the instance can hold another torrent now.
+export function torrentOf({ instance, source }, names) {
+  const named = source && source !== instance && source !== `Instance ${instance}`;
+  return named ? source : (names.get(instance) ?? '');
+}
+
 export function matchesLog(entry, query) {
   const needle = query.trim().toLowerCase();
   const text = `${entry.source} ${entry.text} ${entry.detail ?? ''}`;

@@ -14,6 +14,7 @@
     matchesLog,
     redactSecrets,
     splitSource,
+    torrentOf,
   } from '$lib/logs.js';
   import {
     AlertCircle,
@@ -78,14 +79,19 @@
     return entry;
   }
 
+  // The first name found is kept, since an instance can be given another torrent later.
   function named(entry) {
-    return { ...entry, source: names.get(entry.instance) ?? entry.source };
+    entry.torrent ||= torrentOf(entry, names);
+    return { ...entry, source: entry.torrent || entry.source };
   }
 
   // Lines without a torrent are about the whole app, so they concern every torrent.
   function inScope(entry) {
     if (allTorrents) return true;
-    if (entry.instance) return entry.instance === currentId;
+    if (entry.instance) {
+      const sameTorrent = !entry.torrent || !currentName || entry.torrent === currentName;
+      return entry.instance === currentId && sameTorrent;
+    }
     // Older servers only send the name
     return !entry.source || entry.source === currentName;
   }

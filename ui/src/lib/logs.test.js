@@ -8,6 +8,7 @@ import {
   matchesLog,
   redactSecrets,
   splitSource,
+  torrentOf,
 } from './logs.js';
 
 test('splits the source label from the message', () => {
@@ -25,6 +26,16 @@ test('keeps brackets that belong to the torrent name', () => {
 test('copes with names whose brackets are not balanced', () => {
   assert.deepEqual(splitSource('[a [b] text'), { source: 'a [b', text: 'text' });
   assert.deepEqual(splitSource('[1,2]'), { source: '', text: '[1,2]' });
+});
+
+test('keeps the torrent of a line when its instance gets another one', () => {
+  const names = new Map([['7', 'New']]);
+  assert.equal(torrentOf({ instance: '7', source: 'Old' }, names), 'Old');
+  assert.equal(torrentOf({ instance: '7', source: '7' }, names), 'New');
+  assert.equal(torrentOf({ instance: '7', source: 'Instance 7' }, names), 'New');
+  assert.equal(torrentOf({ instance: '7', source: '' }, names), 'New');
+  assert.equal(torrentOf({ instance: '8', source: '8' }, names), '');
+  assert.equal(torrentOf({ instance: '', source: '' }, names), '');
 });
 
 test('filters by text in the source, the message or the detail', () => {
