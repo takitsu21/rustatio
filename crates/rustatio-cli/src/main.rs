@@ -1,8 +1,7 @@
-#![allow(clippy::print_stdout, clippy::print_stderr)]
-
 mod cli;
 mod commands;
 mod json;
+mod output;
 mod runner;
 mod session;
 mod tui;

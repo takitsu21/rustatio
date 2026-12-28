@@ -1,4 +1,5 @@
 use crate::json::{format_bytes, format_duration};
+use crate::output::out;
 use crate::runner::RunnerConfig;
 use anyhow::Result;
 use crossterm::{
@@ -275,19 +276,19 @@ pub async fn run_tui_mode(config: RunnerConfig, torrent: TorrentInfo) -> Result<
         && let Some(ref stats) = app.stats
     {
         if let Err(e) = config.save_progress(stats) {
-            eprintln!("Warning: Failed to save session: {e}");
+            log::warn!("Failed to save session: {e}");
         } else {
-            println!("Session saved. Use --resume to continue later.");
+            out!("Session saved. Use --resume to continue later.");
         }
     }
 
     // Print final stats
     if let Some(stats) = app.stats {
-        println!("\nFinal Statistics:");
-        println!("  Uploaded:   {}", format_bytes(stats.uploaded));
-        println!("  Downloaded: {}", format_bytes(stats.downloaded));
-        println!("  Ratio:      {:.3}", stats.ratio);
-        println!("  Session:    {}", format_duration(stats.elapsed_time.as_secs()));
+        out!("\nFinal Statistics:");
+        out!("  Uploaded:   {}", format_bytes(stats.uploaded));
+        out!("  Downloaded: {}", format_bytes(stats.downloaded));
+        out!("  Ratio:      {:.3}", stats.ratio);
+        out!("  Session:    {}", format_duration(stats.elapsed_time.as_secs()));
     }
 
     Ok(())

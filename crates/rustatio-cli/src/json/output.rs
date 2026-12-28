@@ -1,3 +1,4 @@
+use crate::output::out;
 use chrono::{DateTime, Utc};
 use rustatio_core::faker::{FakerState, FakerStats};
 use rustatio_core::torrent::{ClientType, TorrentInfo};
@@ -238,7 +239,7 @@ impl OutputEvent {
     /// Serialize event to JSON and print to stdout
     pub fn emit(&self) {
         if let Ok(json) = serde_json::to_string(self) {
-            println!("{json}");
+            out!("{json}");
         }
     }
 
