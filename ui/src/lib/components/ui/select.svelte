@@ -14,6 +14,7 @@
     disabled = false,
     class: className = '',
     leading = null,
+    describedBy = undefined,
   } = $props();
 
   let open = $state(false);
@@ -200,6 +201,7 @@
     onkeydown={onButtonKeydown}
     aria-haspopup="listbox"
     aria-expanded={open}
+    aria-describedby={describedBy}
     class="flex h-8 w-full cursor-pointer items-center gap-2 border border-input bg-background px-2.5 text-xs text-foreground transition-colors focus-visible:border-ring disabled:cursor-not-allowed disabled:opacity-50"
   >
     {#if leading && selected}

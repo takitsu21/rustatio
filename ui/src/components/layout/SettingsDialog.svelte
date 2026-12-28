@@ -5,17 +5,7 @@
   import { sameId } from '$lib/core/utils.js';
   import { get } from 'svelte/store';
   import { api, getRunMode } from '$lib/api.js';
-  import {
-    PROXY_TYPES,
-    defaultPortFor,
-    emptyProxyForm,
-    errorText,
-    formFromSettings,
-    settingsFromForm,
-    validateProxyForm,
-  } from '$lib/proxy.js';
   import Button from '$lib/components/ui/button.svelte';
-  import Select from '$lib/components/ui/select.svelte';
   import BaseModal from '../common/BaseModal.svelte';
   import { builtInPresets } from '$lib/presets/index.js';
   import {
@@ -33,45 +23,21 @@
     presetChanges,
   } from '$lib/presets/customPreset.js';
   import {
-    THEMES,
-    getTheme,
-    getLightTheme,
-    getDarkTheme,
-    selectTheme,
-    selectLightTheme,
-    selectDarkTheme,
-  } from '$lib/themes/themeStore.svelte.js';
-  import ThemeSelect from '../common/ThemeSelect.svelte';
-  import { ZOOM_MAX, ZOOM_MIN, zoomPercent } from '$lib/core/zoom.js';
-  import { getZoom, resetZoom, zoomIn, zoomOut } from '$lib/core/zoomStore.svelte.js';
-  import { Settings, X, Save, ZoomIn, ZoomOut } from '@lucide/svelte';
+    Bookmark,
+    Bot,
+    Network,
+    Settings,
+    ShieldCheck,
+    SlidersHorizontal,
+    Workflow,
+    X,
+  } from '@lucide/svelte';
+  import GeneralSettings from './GeneralSettings.svelte';
+  import ConnectionSettings from './ConnectionSettings.svelte';
   import PresetLibrary from '../config/PresetLibrary.svelte';
   import PresetFormDialog from '../config/PresetFormDialog.svelte';
   import McpSettings from '../common/McpSettings.svelte';
   import DetectionTips from '../config/DetectionTips.svelte';
-
-  const LOG_LEVEL_OPTIONS = [
-    { value: 'error', label: 'Error', help: 'Only critical errors.' },
-    { value: 'warn', label: 'Warning', help: 'Errors and warnings.' },
-    { value: 'info', label: 'Info', help: 'General information (default).' },
-    { value: 'debug', label: 'Debug', help: 'Detailed debugging information.' },
-    { value: 'trace', label: 'Trace', help: 'Very verbose, includes all internal operations.' },
-  ];
-  const CLOSE_BEHAVIOR_OPTIONS = [
-    { value: 'prompt', label: 'Ask every time', help: 'Show a prompt to choose what happens.' },
-    { value: 'tray', label: 'Minimize to tray', help: 'Keep Rustatio running in the background.' },
-    { value: 'quit', label: 'Quit application', help: 'Close Rustatio completely.' },
-  ];
-  const PROXY_TYPE_OPTIONS = PROXY_TYPES.map(type => ({ value: type.id, label: type.label }));
-
-  // Theme picker options, split by tone for the automatic light/dark pair
-  const allThemeIds = Object.keys(THEMES);
-  const lightThemeIds = Object.values(THEMES)
-    .filter(info => info.isDark === false)
-    .map(info => info.id);
-  const darkThemeIds = Object.values(THEMES)
-    .filter(info => info.isDark === true)
-    .map(info => info.id);
 
   import Library from '../workflow/Library.svelte';
   let {
@@ -85,13 +51,6 @@
   // Check if running in Tauri
   const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-  // Interface zoom (global app preference)
-  const isMac =
-    typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent);
-  const modifierLabel = isMac ? '⌘' : 'Ctrl';
-  let zoomValue = $derived(getZoom());
-  let zoomPct = $derived(zoomPercent(zoomValue));
-
   // Subscribe to stores for reactivity
   let currentInstances = $state([]);
   let currentActiveId = $state(null);
@@ -99,115 +58,21 @@
   instances.subscribe(value => (currentInstances = value));
   activeInstanceId.subscribe(value => (currentActiveId = value));
 
-  // Tab state
-
-  // Log level state (stored in localStorage)
-  const LOG_LEVEL_KEY = 'rustatio-log-level';
-  let logLevel = $state(localStorage.getItem(LOG_LEVEL_KEY) || 'info');
-
-  function saveLogLevel(level) {
-    logLevel = level;
-    localStorage.setItem(LOG_LEVEL_KEY, level);
-    api.setLogLevel(level);
-  }
-
-  // Window Close Behavior state
-  const CLOSE_BEHAVIOR_KEY = 'rustatio-close-behavior';
-  function getCloseBehavior() {
-    return localStorage.getItem(CLOSE_BEHAVIOR_KEY) || 'prompt';
-  }
-
-  let closeBehavior = $state(getCloseBehavior());
-
-  function saveCloseBehavior(behavior) {
-    closeBehavior = behavior;
-    localStorage.setItem(CLOSE_BEHAVIOR_KEY, behavior);
-  }
-
-  $effect(() => {
-    if (isOpen) {
-      closeBehavior = getCloseBehavior();
-    }
-  });
-
-  // Proxy settings (server and desktop only)
-  const proxySupported = getRunMode() !== 'wasm';
-  const mcpSupported = getRunMode() !== 'wasm';
+  // Proxy and MCP need a backend, so the browser-only build leaves them out
+  const hasBackend = getRunMode() !== 'wasm';
   const tabs = [
-    { id: 'general', label: 'General' },
-    ...(proxySupported ? [{ id: 'connection', label: 'Connection' }] : []),
-    ...(mcpSupported ? [{ id: 'agents', label: 'AI Agents' }] : []),
-    { id: 'presets', label: 'Presets' },
-    { id: 'workflows', label: 'Workflows' },
-    { id: 'tips', label: 'Detection tips' },
+    { id: 'general', label: 'General', icon: SlidersHorizontal },
+    ...(hasBackend
+      ? [
+          { id: 'connection', label: 'Connection', icon: Network },
+          { id: 'agents', label: 'AI Agents', icon: Bot },
+        ]
+      : []),
+    { id: 'presets', label: 'Presets', icon: Bookmark },
+    { id: 'workflows', label: 'Workflows', icon: Workflow },
+    { id: 'tips', label: 'Detection tips', icon: ShieldCheck },
   ];
-  let proxyForm = $state(emptyProxyForm());
-  let proxySaving = $state(false);
-  let proxyTesting = $state(false);
-  let proxyMessage = $state('');
-  let proxyError = $state('');
-
-  const socksLookupAvailable = $derived(proxyForm.type === 'socks4' || proxyForm.type === 'socks5');
-
-  function handleProxyTypeChange(type) {
-    proxyForm.type = type;
-    if (!proxyForm.port) {
-      proxyForm.port = String(defaultPortFor(type));
-    }
-  }
-
-  async function loadProxySettings() {
-    if (!proxySupported) return;
-    try {
-      proxyForm = formFromSettings(await api.getProxySettings());
-      proxyError = '';
-    } catch (e) {
-      proxyError = `Failed to load proxy settings: ${errorText(e)}`;
-    }
-  }
-
-  async function saveProxySettings() {
-    proxyMessage = '';
-    proxyError = validateProxyForm(proxyForm) || '';
-    if (proxyError) return;
-
-    proxySaving = true;
-    try {
-      const payload = settingsFromForm(proxyForm);
-      await api.setProxySettings(payload);
-      proxyForm = formFromSettings(payload);
-      proxyMessage = 'Proxy settings saved and applied to instances';
-      window.dispatchEvent(new Event('rustatio:refresh-network-status'));
-    } catch (e) {
-      proxyError = `Failed to save proxy settings: ${errorText(e)}`;
-    } finally {
-      proxySaving = false;
-    }
-  }
-
-  async function testProxySettings() {
-    proxyMessage = '';
-    proxyError = validateProxyForm(proxyForm) || '';
-    if (proxyError) return;
-
-    proxyTesting = true;
-    try {
-      const result = await api.testProxy(settingsFromForm(proxyForm));
-      proxyMessage = result?.ip
-        ? `Proxy connected - egress IP: ${result.ip}`
-        : 'Proxy connection succeeded';
-    } catch (e) {
-      proxyError = `Proxy test failed: ${errorText(e)}`;
-    } finally {
-      proxyTesting = false;
-    }
-  }
-
-  $effect(() => {
-    if (isOpen) {
-      loadProxySettings();
-    }
-  });
+  let connectionDirty = $state(false);
 
   let customPresets = $state([]);
 
@@ -541,8 +406,8 @@
     bind:open={isOpen}
     onClose={close}
     titleId="settings-title"
-    maxWidthClass="max-w-2xl"
-    panelClass="max-h-[85vh] flex flex-col"
+    maxWidthClass="max-w-4xl"
+    panelClass="h-[min(46rem,88vh)] flex flex-col overflow-hidden"
   >
     <!-- Header -->
     <div class="flex flex-shrink-0 items-center justify-between border-b border-border px-3 py-2">
@@ -559,359 +424,77 @@
       </button>
     </div>
 
-    <!-- Tabs -->
-    <nav
-      aria-label="Settings sections"
-      class="flex flex-shrink-0 flex-wrap gap-1 border-b border-border px-2 py-1.5"
-    >
-      {#each tabs as tab (tab.id)}
-        <button
-          type="button"
-          class="h-7 cursor-pointer whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors {activeTab ===
-          tab.id
-            ? 'bg-selected text-foreground'
-            : 'text-muted-foreground hover:bg-muted hover:text-foreground'}"
-          aria-current={activeTab === tab.id ? 'true' : undefined}
-          onclick={() => (activeTab = tab.id)}
-        >
-          {tab.label}
-        </button>
-      {/each}
-    </nav>
-
-    <!-- Content -->
-    <div class="flex-1 overflow-y-auto p-3">
-      {#if activeTab === 'general'}
-        <!-- General Settings Tab -->
-        <div class="space-y-3">
-          <!-- Log Level Section -->
-          <div class="border border-border p-3">
-            <h3 class="mb-1 text-xs font-semibold text-foreground">Log level</h3>
-            <p class="mb-2.5 text-xs text-muted-foreground">
-              How much detail the backend writes to the logs.
-            </p>
-            <div class="flex items-center gap-4">
-              <label for="logLevel" class="min-w-[3.75rem] text-xs text-muted-foreground">
-                Level
-              </label>
-              <Select
-                id="logLevel"
-                class="w-40"
-                label="Log level"
-                value={logLevel}
-                options={LOG_LEVEL_OPTIONS}
-                onchange={saveLogLevel}
-              />
-            </div>
-            <p class="mt-2 text-xs text-muted-foreground" aria-live="polite">
-              {LOG_LEVEL_OPTIONS.find(option => option.value === logLevel)?.help}
-            </p>
-          </div>
-
-          <!-- Window Behavior Section (Tauri only) -->
-          {#if isTauri}
-            <div class="border border-border p-3">
-              <h3 class="mb-1 text-xs font-semibold text-foreground">Window behavior</h3>
-              <p class="mb-2.5 text-xs text-muted-foreground">
-                What happens when you close the window.
-              </p>
-              <div class="flex items-center gap-4">
-                <label for="closeBehavior" class="min-w-[3.75rem] text-xs text-muted-foreground">
-                  On close
-                </label>
-                <Select
-                  id="closeBehavior"
-                  class="w-56"
-                  label="Window close behavior"
-                  value={closeBehavior}
-                  options={CLOSE_BEHAVIOR_OPTIONS}
-                  onchange={saveCloseBehavior}
-                />
-              </div>
-              <p class="mt-2 text-xs text-muted-foreground" aria-live="polite">
-                {CLOSE_BEHAVIOR_OPTIONS.find(option => option.value === closeBehavior)?.help}
-              </p>
-            </div>
-          {/if}
-
-          <!-- Theme Section -->
-          <div class="border border-border p-3">
-            <h3 class="mb-1 text-xs font-semibold text-foreground">Theme</h3>
-            <p class="mb-2.5 text-xs text-muted-foreground">Choose your preferred color theme.</p>
-            <div class="flex items-center gap-4">
-              <label for="themeSelect" class="min-w-[3.75rem] text-xs text-muted-foreground">
-                Theme
-              </label>
-              <ThemeSelect
-                id="themeSelect"
-                class="w-56"
-                value={getTheme()}
-                themes={allThemeIds}
-                onchange={selectTheme}
-              />
-            </div>
-            <p class="mt-2 text-xs text-muted-foreground">
-              {THEMES[getTheme()]?.description || ''}
-            </p>
-            <h4 class="mt-3 border-t border-border pt-3 text-xs font-medium text-foreground">
-              Automatic pair
-            </h4>
-            <p class="mt-1 mb-2.5 text-xs text-muted-foreground">
-              Used when Theme is Automatic. Changing either one switches Theme to Automatic; picking
-              a theme above updates both to match its family.
-            </p>
-            <div class="flex items-center gap-4">
-              <label for="lightThemeSelect" class="min-w-[3.75rem] text-xs text-muted-foreground">
-                Light
-              </label>
-              <ThemeSelect
-                id="lightThemeSelect"
-                class="w-56"
-                label="Light theme"
-                value={getLightTheme()}
-                themes={lightThemeIds}
-                onchange={selectLightTheme}
-              />
-            </div>
-            <div class="mt-2 flex items-center gap-4">
-              <label for="darkThemeSelect" class="min-w-[3.75rem] text-xs text-muted-foreground">
-                Dark
-              </label>
-              <ThemeSelect
-                id="darkThemeSelect"
-                class="w-56"
-                label="Dark theme"
-                value={getDarkTheme()}
-                themes={darkThemeIds}
-                onchange={selectDarkTheme}
-              />
-            </div>
-          </div>
-
-          <!-- Interface Section -->
-          <div class="border border-border p-3">
-            <h3 class="mb-1 text-xs font-semibold text-foreground">Interface</h3>
-            <p class="mb-2.5 text-xs text-muted-foreground">
-              Scale the whole interface up or down.
-            </p>
-            <div class="flex items-center gap-4">
-              <span class="flex min-w-[3.75rem] items-center gap-1.5 text-xs text-muted-foreground">
-                Zoom
-              </span>
-              <div class="flex items-center gap-1">
-                <button
-                  type="button"
-                  class="flex h-7 w-7 cursor-pointer items-center justify-center border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
-                  onclick={zoomOut}
-                  disabled={zoomValue <= ZOOM_MIN}
-                  title="Zoom out"
-                  aria-label="Zoom out"
-                >
-                  <ZoomOut size={12} />
-                </button>
-                <span
-                  class="w-10 text-center text-xs font-semibold tabular-nums text-foreground"
-                  title="Interface zoom"
-                >
-                  {zoomPct}%
-                </span>
-                <button
-                  type="button"
-                  class="flex h-7 w-7 cursor-pointer items-center justify-center border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
-                  onclick={zoomIn}
-                  disabled={zoomValue >= ZOOM_MAX}
-                  title="Zoom in"
-                  aria-label="Zoom in"
-                >
-                  <ZoomIn size={12} />
-                </button>
-                <button
-                  type="button"
-                  class="ml-1 h-7 cursor-pointer border border-border px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
-                  onclick={resetZoom}
-                  disabled={zoomPct === 100}
-                  title="Reset zoom to 100%"
-                >
-                  Reset
-                </button>
-              </div>
-            </div>
-            <p class="mt-2 text-[0.6875rem] leading-4 text-muted-foreground">
-              Shortcuts: {modifierLabel} + / {modifierLabel} − · {modifierLabel} + wheel ·
-              {modifierLabel} 0 resets.
-            </p>
-          </div>
-        </div>
-      {:else if activeTab === 'connection'}
-        <!-- Connection Settings Tab -->
-        <div class="space-y-3">
-          <p class="text-xs text-muted-foreground">
-            Route tracker traffic through a proxy instead of a full VPN. Changes apply to new and
-            running instances.
-          </p>
-
-          <label class="flex cursor-pointer items-center gap-2 text-xs text-foreground">
-            <input
-              type="checkbox"
-              bind:checked={proxyForm.enabled}
-              class="h-3.5 w-3.5 cursor-pointer"
-            />
-            Use a proxy for tracker traffic
-          </label>
-
-          <fieldset
-            class="border border-border p-3 transition-opacity disabled:opacity-60"
-            aria-labelledby="proxy-server-title"
-            disabled={!proxyForm.enabled}
+    <div class="flex min-h-0 flex-1 flex-col sm:flex-row">
+      <nav
+        aria-label="Settings sections"
+        class="flex shrink-0 flex-wrap gap-1 border-b border-border p-2 sm:w-44 sm:flex-col sm:flex-nowrap sm:border-r sm:border-b-0"
+      >
+        {#each tabs as tab (tab.id)}
+          {@const Icon = tab.icon}
+          <button
+            type="button"
+            class="flex h-8 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors {activeTab ===
+            tab.id
+              ? 'bg-selected text-foreground'
+              : 'text-muted-foreground hover:bg-muted hover:text-foreground'}"
+            aria-current={activeTab === tab.id ? 'true' : undefined}
+            onclick={() => (activeTab = tab.id)}
           >
-            <h3 id="proxy-server-title" class="mb-2.5 text-xs font-semibold text-foreground">
-              Proxy server
-            </h3>
+            <Icon size={14} class="shrink-0" aria-hidden="true" />
+            {tab.label}
+            {#if tab.id === 'connection' && connectionDirty}
+              <span class="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-stat-ratio"></span>
+              <span class="sr-only">(unsaved changes)</span>
+            {/if}
+          </button>
+        {/each}
+      </nav>
 
-            <div class="flex flex-wrap items-center gap-2">
-              <label for="proxyType" class="text-xs text-muted-foreground">Type</label>
-              <Select
-                id="proxyType"
-                class="w-28"
-                label="Proxy type"
-                value={proxyForm.type}
-                options={PROXY_TYPE_OPTIONS}
-                onchange={handleProxyTypeChange}
+      <!-- Stays mounted, so unsaved edits survive a look at another section -->
+      {#if hasBackend}
+        <ConnectionSettings hidden={activeTab !== 'connection'} bind:dirty={connectionDirty} />
+      {/if}
+
+      {#if activeTab !== 'connection'}
+        {#key activeTab}
+          <!-- Focusable, so sections without controls can be scrolled from the keyboard -->
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+          <div
+            class="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 focus-visible:-outline-offset-2"
+            role="region"
+            aria-label={tabs.find(tab => tab.id === activeTab)?.label}
+            tabindex="0"
+          >
+            {#if activeTab === 'general'}
+              <GeneralSettings />
+            {:else if activeTab === 'workflows'}
+              <Library {instance} {count} apply={applyWorkflow} />
+            {:else if activeTab === 'presets'}
+              <PresetLibrary
+                builtIn={builtInPresets}
+                custom={customPresets}
+                {defaultPresetId}
+                {defaultPresetName}
+                {appliedPresetId}
+                {instance}
+                {saving}
+                error={presetError || importError}
+                message={exportSuccess || importSuccess}
+                onApply={applyPreset}
+                onSetDefault={setAsDefault}
+                onClearDefault={clearDefault}
+                onDelete={deleteCustomPreset}
+                onSaveCurrent={openSaveDialog}
+                onExportCurrent={openExportDialog}
+                onImport={handleFileImport}
               />
-
-              <label for="proxyHost" class="ml-1 text-xs text-muted-foreground"> Host </label>
-              <input
-                id="proxyHost"
-                type="text"
-                bind:value={proxyForm.host}
-                placeholder="127.0.0.1"
-                class="h-8 min-w-[8rem] flex-1 border border-input bg-background px-2.5 text-xs text-foreground"
-              />
-
-              <label for="proxyPort" class="text-xs text-muted-foreground">Port</label>
-              <input
-                id="proxyPort"
-                type="text"
-                inputmode="numeric"
-                bind:value={proxyForm.port}
-                class="h-8 w-20 border border-input bg-background px-2.5 text-xs text-foreground"
-              />
-            </div>
-
-            <label
-              class="mt-3 flex items-center gap-2 text-xs {socksLookupAvailable
-                ? 'cursor-pointer text-foreground'
-                : 'text-muted-foreground'}"
-            >
-              <input
-                type="checkbox"
-                bind:checked={proxyForm.resolveHostnameViaProxy}
-                disabled={!socksLookupAvailable}
-                class="h-3.5 w-3.5"
-              />
-              Perform hostname lookup via proxy
-            </label>
-
-            <div
-              role="group"
-              aria-label="Proxy authentication"
-              class="mt-3 border-t border-border pt-3"
-            >
-              <div class="mb-2.5">
-                <label class="flex cursor-pointer items-center gap-2 text-xs text-foreground">
-                  <input
-                    type="checkbox"
-                    bind:checked={proxyForm.authentication}
-                    class="h-3.5 w-3.5 cursor-pointer"
-                  />
-                  Authentication
-                </label>
-              </div>
-
-              <div class="space-y-1.5">
-                <div class="flex items-center gap-2">
-                  <label for="proxyUsername" class="w-20 text-xs text-muted-foreground">
-                    Username
-                  </label>
-                  <input
-                    id="proxyUsername"
-                    type="text"
-                    bind:value={proxyForm.username}
-                    disabled={!proxyForm.authentication}
-                    class="h-8 flex-1 border border-input bg-background px-2.5 text-xs text-foreground disabled:opacity-50"
-                  />
-                </div>
-                <div class="flex items-center gap-2">
-                  <label for="proxyPassword" class="w-20 text-xs text-muted-foreground">
-                    Password
-                  </label>
-                  <input
-                    id="proxyPassword"
-                    type="password"
-                    bind:value={proxyForm.password}
-                    disabled={!proxyForm.authentication}
-                    class="h-8 flex-1 border border-input bg-background px-2.5 text-xs text-foreground disabled:opacity-50"
-                  />
-                </div>
-              </div>
-
-              <p class="mt-2 text-[0.6875rem] text-muted-foreground">
-                Note: the password is saved unencrypted.
-              </p>
-            </div>
-          </fieldset>
-
-          <div class="flex items-center gap-2">
-            <Button size="sm" onclick={saveProxySettings} disabled={proxySaving}>
-              <Save size={12} />
-              {proxySaving ? 'Saving...' : 'Save'}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onclick={testProxySettings}
-              disabled={proxyTesting || !proxyForm.enabled || !proxyForm.host}
-            >
-              {proxyTesting ? 'Testing...' : 'Test connection'}
-            </Button>
+            {:else if activeTab === 'agents'}
+              <McpSettings />
+            {:else if activeTab === 'tips'}
+              <DetectionTips />
+            {/if}
           </div>
-
-          {#if proxyError}
-            <p role="alert" class="text-xs text-stat-leecher">{proxyError}</p>
-          {:else if proxyMessage}
-            <p role="status" class="text-xs text-stat-upload">{proxyMessage}</p>
-          {/if}
-
-          <p class="text-xs text-muted-foreground">
-            SOCKS5/SOCKS4 with hostname lookup resolve DNS through the proxy (recommended). In
-            Docker, use the host address (e.g. host.docker.internal) instead of localhost.
-          </p>
-        </div>
-      {:else if activeTab === 'workflows'}
-        <Library {instance} {count} apply={applyWorkflow} />
-      {:else if activeTab === 'presets'}
-        <PresetLibrary
-          builtIn={builtInPresets}
-          custom={customPresets}
-          {defaultPresetId}
-          {defaultPresetName}
-          {appliedPresetId}
-          {instance}
-          {saving}
-          error={presetError || importError}
-          message={exportSuccess || importSuccess}
-          onApply={applyPreset}
-          onSetDefault={setAsDefault}
-          onClearDefault={clearDefault}
-          onDelete={deleteCustomPreset}
-          onSaveCurrent={openSaveDialog}
-          onExportCurrent={openExportDialog}
-          onImport={handleFileImport}
-        />
-      {:else if activeTab === 'agents'}
-        <McpSettings />
-      {:else if activeTab === 'tips'}
-        <DetectionTips />
+        {/key}
       {/if}
     </div>
   </BaseModal>

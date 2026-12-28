@@ -10,6 +10,7 @@
     onchange = () => {},
     label = 'Theme',
     class: className = '',
+    describedBy = undefined,
   } = $props();
 
   let groups = $derived(groupThemes(themes));
@@ -24,7 +25,7 @@
   );
 </script>
 
-<Select {id} {value} {options} {label} {onchange} class={className}>
+<Select {id} {value} {options} {label} {onchange} {describedBy} class={className}>
   {#snippet leading(option)}
     <ThemeIcon theme={option.value} />
   {/snippet}

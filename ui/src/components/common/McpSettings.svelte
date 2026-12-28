@@ -6,6 +6,9 @@
   import McpConfigBlock from './McpConfigBlock.svelte';
   import McpServerInfo from './McpServerInfo.svelte';
   import McpTokenRow from './McpTokenRow.svelte';
+  import SettingGroup from './SettingGroup.svelte';
+  import SettingRow from './SettingRow.svelte';
+  import Switch from '$lib/components/ui/switch.svelte';
   import {
     claudeDesktopConfig as buildClaudeDesktopConfig,
     copyMcpText,
@@ -142,7 +145,7 @@
 </script>
 
 {#if isDesktop}
-  <div class="space-y-3">
+  <div class="space-y-4">
     <p class="text-xs text-muted-foreground">
       Let AI agents control this Rustatio app through the Model Context Protocol. The server only
       listens on this computer and requires approval for each new client.
@@ -151,33 +154,48 @@
     {#if loading}
       <p class="text-xs text-muted-foreground">Loading MCP status...</p>
     {:else}
-      <div class="border border-border p-3">
-        <div class="flex items-start justify-between gap-3">
-          <div>
-            <h3 class="text-xs font-semibold text-foreground">MCP server</h3>
-            <p class="mt-1 text-xs text-muted-foreground">
-              Keep Rustatio open while agents are connected.
-            </p>
-          </div>
-          <label class="flex cursor-pointer items-center gap-2 text-xs text-foreground">
-            <input
-              type="checkbox"
+      <SettingGroup title="MCP server">
+        <SettingRow
+          id="mcpEnabled"
+          label="Allow AI agents to connect"
+          description="Keep Rustatio open while agents are connected."
+          inline
+        >
+          {#snippet children(helpId)}
+            <Switch
+              id="mcpEnabled"
+              aria-describedby={helpId}
               checked={state?.enabled ?? false}
               disabled={busy}
               onchange={event => setEnabled(event.target.checked)}
             />
-            {state?.enabled ? 'Enabled' : 'Disabled'}
-          </label>
-        </div>
+          {/snippet}
+        </SettingRow>
 
         {#if state?.enabled && !running}
-          <p class="mt-3 border-t border-border pt-3 text-xs text-stat-leecher">
+          <p class="py-3 text-xs text-stat-leecher">
             MCP is enabled but the server is not running. Toggle it off and on to retry.
           </p>
         {/if}
 
         {#if running}
-          <div class="mt-3 space-y-2 border-t border-border pt-3">
+          <SettingRow
+            id="mcpReadOnly"
+            label="Read-only mode"
+            description="Rejects tools that add, update, start, stop, or delete instances."
+            inline
+          >
+            {#snippet children(helpId)}
+              <Switch
+                id="mcpReadOnly"
+                aria-describedby={helpId}
+                checked={state?.readOnly ?? false}
+                disabled={busy}
+                onchange={event => setReadOnly(event.target.checked)}
+              />
+            {/snippet}
+          </SettingRow>
+          <div class="space-y-2 py-3">
             <div class="flex flex-wrap items-center gap-2 text-xs">
               <span class="font-medium text-foreground">Endpoint</span>
               <code class="rounded-sm bg-muted px-1.5 py-0.5 text-xs">{status.url}</code>
@@ -193,28 +211,15 @@
               {status.tools?.length ?? 0} tools available · {activeClients.length} active · {clients.length}
               known
             </p>
-
-            <label class="flex cursor-pointer items-center gap-2 text-xs text-foreground">
-              <input
-                type="checkbox"
-                checked={state?.readOnly ?? false}
-                disabled={busy}
-                onchange={event => setReadOnly(event.target.checked)}
-              />
-              Read-only mode
-            </label>
-            <p class="text-[0.6875rem] text-muted-foreground">
-              Read-only mode rejects tools that add, update, start, stop, or delete instances.
-            </p>
           </div>
         {/if}
-      </div>
+      </SettingGroup>
 
       {#if running && configs}
-        <div class="border border-border p-3">
+        <div class="border border-border p-4">
           <div class="flex items-start justify-between gap-3">
             <div>
-              <h3 class="text-xs font-semibold text-foreground">Client configuration</h3>
+              <h3 class="text-sm font-semibold text-foreground">Client configuration</h3>
               <p class="mt-1 text-xs text-muted-foreground">
                 These snippets contain the bearer token. It is masked by default; use Show to reveal
                 it. Copy inserts the real token, so treat the clipboard as a secret.
@@ -287,9 +292,9 @@
       {/if}
 
       {#if running}
-        <div class="border border-border p-3">
+        <div class="border border-border p-4">
           <div class="flex items-baseline justify-between gap-3">
-            <h3 class="text-xs font-semibold text-foreground">Clients</h3>
+            <h3 class="text-sm font-semibold text-foreground">Clients</h3>
             <p class="text-[0.6875rem] text-muted-foreground">
               {activeClients.length} active · {clients.length} known
             </p>
