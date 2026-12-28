@@ -29,7 +29,7 @@ export function fromNestedDialog(event) {
   return Boolean(dialog) && dialog !== event.currentTarget && event.currentTarget.contains(dialog);
 }
 
-/** Svelte action: keep focus inside a dialog, then return it to the opener. */
+/** Svelte attachment: keep focus inside a dialog, then return it to the opener. */
 export function trapFocus(node) {
   const opener = document.activeElement;
   if (!node.contains(opener)) node.focus({ preventScroll: true });
@@ -47,10 +47,8 @@ export function trapFocus(node) {
   }
 
   node.addEventListener('keydown', keydown);
-  return {
-    destroy() {
-      node.removeEventListener('keydown', keydown);
-      if (opener?.isConnected) opener.focus({ preventScroll: true });
-    },
+  return () => {
+    node.removeEventListener('keydown', keydown);
+    if (opener?.isConnected) opener.focus({ preventScroll: true });
   };
 }

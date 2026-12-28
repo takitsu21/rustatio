@@ -374,7 +374,7 @@
           <ul class={technical ? 'py-1 font-mono text-[0.6875rem]' : 'divide-y divide-border'}>
             {#each rows as row, i (i)}
               {#if technical}
-                {@const color = LEVELS[row.level] ?? GRAY}
+                {const color = $derived(LEVELS[row.level] ?? GRAY)}
                 <li
                   class={cn(
                     'flex gap-2.5 border-l-2 px-3 py-0.5 leading-[1.125rem]',
@@ -392,7 +392,7 @@
                   </span>
                 </li>
               {:else}
-                {@const kind = KINDS[row.kind]}
+                {const kind = $derived(KINDS[row.kind])}
                 <li class={cn('flex items-start gap-2.5 border-l-2 px-3 py-2 text-xs', kind.row)}>
                   <kind.icon size={14} class={cn('mt-px shrink-0', kind.class)} />
                   <div class="min-w-0 flex-1 wrap-anywhere">

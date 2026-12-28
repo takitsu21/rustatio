@@ -13,8 +13,10 @@
     <button
       bind:this={header}
       type="button"
-      class="group grid min-w-0 flex-1 cursor-pointer grid-cols-[auto_1fr] items-center gap-x-2 px-3 py-2.5 text-left hover:bg-muted focus-visible:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground sm:grid-cols-[auto_12rem_1fr]"
-      class:bg-background={expanded}
+      class={[
+        'group grid min-w-0 flex-1 cursor-pointer grid-cols-[auto_1fr] items-center gap-x-2 px-3 py-2.5 text-left hover:bg-muted focus-visible:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground sm:grid-cols-[auto_12rem_1fr]',
+        expanded && 'bg-background',
+      ]}
       aria-expanded={expanded}
       aria-controls={id}
       aria-describedby={error ? `${id}-error` : undefined}

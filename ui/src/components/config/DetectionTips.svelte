@@ -88,7 +88,7 @@
       </h4>
       <div class="grid gap-2">
         {#each group.items as tip (tip.title)}
-          {@const Icon = tip.icon}
+          {const Icon = $derived(tip.icon)}
           <article class="tip">
             <span class="icon" aria-hidden="true"><Icon size={16} /></span>
             <div class="min-w-0">

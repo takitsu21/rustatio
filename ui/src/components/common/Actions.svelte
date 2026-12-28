@@ -56,7 +56,7 @@
     aria-haspopup="menu"
     aria-expanded={open}
     aria-controls={open ? id : undefined}
-    class:apply
+    class={{ apply }}
     onkeydown={event => {
       if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
         event.preventDefault();
@@ -84,12 +84,12 @@
       onkeydown={navigate}
     >
       {#each options as option (option.label)}
-        {@const Icon = option.icon}
+        {const Icon = $derived(option.icon)}
         <button
           type="button"
           role="menuitem"
           tabindex="-1"
-          class:danger={option.danger}
+          class={{ danger: option.danger }}
           onclick={() => {
             close();
             option.run();

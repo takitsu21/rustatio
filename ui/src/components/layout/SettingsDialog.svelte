@@ -430,7 +430,7 @@
         class="flex shrink-0 flex-wrap gap-1 border-b border-border p-2 sm:w-44 sm:flex-col sm:flex-nowrap sm:border-r sm:border-b-0"
       >
         {#each tabs as tab (tab.id)}
-          {@const Icon = tab.icon}
+          {const Icon = $derived(tab.icon)}
           <button
             type="button"
             class="flex h-8 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors {activeTab ===

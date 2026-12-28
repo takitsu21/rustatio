@@ -100,14 +100,14 @@
     onmousedown={event => event.preventDefault()}
   >
     {#each options as option, i (option.value)}
-      {@const Symbol = option.icon}
+      {const Symbol = $derived(option.icon)}
       <button
         type="button"
         role="option"
         tabindex="-1"
         id={`${id}-${i}`}
         aria-selected={i === index}
-        class:active={active === i}
+        class={{ active: active === i }}
         onclick={() => choose(option)}
       >
         {#if Symbol}<Symbol size={15} class="shrink-0" aria-hidden="true" />{/if}

@@ -205,7 +205,7 @@
       aria-labelledby="update-heading"
       class="fixed bottom-10 right-3 z-50 flex w-[min(24rem,calc(100vw-1.5rem))] flex-col gap-3 animate-pop rounded-xl border border-border bg-popover p-4 shadow-lg"
     >
-      <div class="flex justify-between" class:items-center={!!phase}>
+      <div class={['flex justify-between', phase && 'items-center']}>
         <div>
           <h2 id="update-heading" class="font-semibold text-foreground">
             {phase

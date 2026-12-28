@@ -1935,16 +1935,18 @@
 
                 <!-- Legacy threshold and torrent progress -->
                 {#if $activeInstance}
-                  {@const hasActiveStopCondition =
+                  {const hasActiveStopCondition = $derived(
                     $activeInstance.stopAtRatioEnabled ||
-                    $activeInstance.stopAtUploadedEnabled ||
-                    $activeInstance.stopAtDownloadedEnabled ||
-                    $activeInstance.stopAtSeedTimeEnabled}
-                  {@const isLeeching = ($activeInstance.completionPercent ?? 100) < 100}
-                  {@const showProgressBars =
+                      $activeInstance.stopAtUploadedEnabled ||
+                      $activeInstance.stopAtDownloadedEnabled ||
+                      $activeInstance.stopAtSeedTimeEnabled
+                  )}
+                  {const isLeeching = $derived(($activeInstance.completionPercent ?? 100) < 100)}
+                  {const showProgressBars = $derived(
                     !$activeInstance.workflow &&
-                    (hasActiveStopCondition || isLeeching) &&
-                    $activeInstance?.stats}
+                      (hasActiveStopCondition || isLeeching) &&
+                      $activeInstance?.stats
+                  )}
 
                   {#if showProgressBars}
                     <div class="md:col-span-2">
