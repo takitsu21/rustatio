@@ -326,7 +326,7 @@ mod tests {
     fn faker_handle() -> Arc<RatioFakerHandle> {
         let faker = RatioFaker::new(torrent(), FakerConfig::default(), None);
         assert!(faker.is_ok());
-        Arc::new(RatioFakerHandle::new(faker.unwrap_or_else(|_| unreachable!())))
+        Arc::new(RatioFakerHandle::new(1, faker.unwrap_or_else(|_| unreachable!())))
     }
 
     fn free_port() -> u16 {

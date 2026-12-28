@@ -493,7 +493,7 @@ mod tests {
         state.fakers.write().await.insert(
             id,
             FakerInstance {
-                faker: Arc::new(RatioFakerHandle::new(faker)),
+                faker: Arc::new(RatioFakerHandle::new(id, faker)),
                 torrent,
                 summary,
                 config,
@@ -586,7 +586,7 @@ mod tests {
             rustatio_core::reqwest::Client::builder().no_proxy().build()?;
         let info = TorrentInfo { announce, ..torrent() };
         let config = FakerConfig { port, ..FakerConfig::default() };
-        let instance = state.build_instance(info, config, vec![], InstanceSource::Manual).await?;
+        let instance = state.build_instance(5, info, config, InstanceSource::Manual).await?;
         let faker = Arc::clone(&instance.faker);
         state.fakers.write().await.insert(5, instance);
 
@@ -617,7 +617,8 @@ mod tests {
         insert_instance(&state, 5, config.clone()).await;
         let info = Arc::new(TorrentInfo { announce: tracker().await?, ..torrent() });
         let client = rustatio_core::reqwest::Client::builder().no_proxy().build()?;
-        let faker = Arc::new(RatioFakerHandle::new(RatioFaker::new(info, config, Some(client))?));
+        let faker =
+            Arc::new(RatioFakerHandle::new(5, RatioFaker::new(info, config, Some(client))?));
         if let Some(instance) = state.fakers.write().await.get_mut(&5) {
             instance.faker = Arc::clone(&faker);
         }

@@ -174,7 +174,7 @@ impl AppState {
                         auto_start_ids.push(id.clone());
                     }
                     let instance = FakerInstance {
-                        faker: Arc::new(rustatio_core::faker::RatioFakerHandle::new(faker)),
+                        faker: Arc::new(rustatio_core::faker::RatioFakerHandle::new(id, faker)),
                         torrent,
                         summary,
                         config: persisted.config.clone(),
@@ -427,7 +427,6 @@ impl AppState {
         tags: Vec<String>,
         auto_started: bool,
     ) -> Result<(), ServiceError> {
-        rustatio_core::logger::set_instance_context_str(Some(context.summary.name.as_str()));
         self.apply_forwarded_port_to_config(&mut context.config);
         self.resolve_client_version(&mut context.config).await;
 
@@ -875,7 +874,7 @@ impl AppState {
         .with_seed_time(existing.seed_time);
 
         Ok(FakerInstance {
-            faker: Arc::new(rustatio_core::faker::RatioFakerHandle::new(faker)),
+            faker: Arc::new(rustatio_core::faker::RatioFakerHandle::new(&context.id, faker)),
             torrent: context.torrent,
             summary: context.summary,
             config: context.config,

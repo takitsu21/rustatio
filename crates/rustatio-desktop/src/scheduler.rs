@@ -5,7 +5,6 @@ use rustatio_core::faker::{
     RatioFakerHandle,
 };
 use rustatio_core::grid::InstanceSummary;
-use rustatio_core::logger::set_instance_context_str;
 use rustatio_core::retry::{should_log_retry_failure, RetryQueue};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -17,7 +16,6 @@ const TICK: Duration = Duration::from_secs(5);
 struct Task {
     id: u32,
     faker: Arc<RatioFakerHandle>,
-    name: String,
     interval: u64,
     retry: bool,
     info_hash: [u8; 20],
@@ -96,7 +94,7 @@ async fn tick(
             continue;
         }
 
-        let Some((before, after)) = run(id, &task.faker, &task.name).await else {
+        let Some((before, after)) = run(id, &task.faker).await else {
             continue;
         };
 
@@ -191,18 +189,12 @@ async fn snapshot(state: &AppState) -> Vec<Task> {
     fakers
         .iter()
         .map(|(id, instance)| {
-            let name = if instance.summary.name.is_empty() {
-                id.to_string()
-            } else {
-                instance.summary.name.clone()
-            };
             let retry = instance
                 .faker
                 .with_stats(|stats| tracker_retryable(stats.state, stats.tracker_error.as_deref()));
             Task {
                 id: *id,
                 faker: Arc::clone(&instance.faker),
-                name,
                 interval: instance.config.update_interval_seconds,
                 retry,
                 info_hash: instance.summary.info_hash,
@@ -215,7 +207,7 @@ async fn snapshot(state: &AppState) -> Vec<Task> {
         .collect()
 }
 
-async fn run(id: u32, faker: &RatioFakerHandle, name: &str) -> Option<(FakerStats, FakerStats)> {
+async fn run(id: u32, faker: &RatioFakerHandle) -> Option<(FakerStats, FakerStats)> {
     let before = faker.stats_snapshot();
     let retry = retry_due(&before, faker).await;
 
@@ -223,7 +215,6 @@ async fn run(id: u32, faker: &RatioFakerHandle, name: &str) -> Option<(FakerStat
         return None;
     }
 
-    set_instance_context_str(Some(name));
     let result = if retry {
         faker.recover_tracker().await.map(|_| ()).map_err(|error| error.to_string())
     } else {
@@ -232,12 +223,10 @@ async fn run(id: u32, faker: &RatioFakerHandle, name: &str) -> Option<(FakerStat
 
     if let Err(error) = result {
         log::warn!("Scheduler update failed for instance {id}: {error}");
-        set_instance_context_str(None);
         return None;
     }
 
     let after = faker.stats_snapshot();
-    set_instance_context_str(None);
     Some((before, after))
 }
 
@@ -355,7 +344,7 @@ mod tests {
         let config = FakerConfig { workflow: Some(Arc::new(workflow)), ..FakerConfig::default() };
         let faker = RatioFaker::new(Arc::clone(&torrent), config.clone(), None)
             .map_err(|error| error.to_string())?;
-        let faker = Arc::new(RatioFakerHandle::new(faker));
+        let faker = Arc::new(RatioFakerHandle::new(id, faker));
         state.fakers.write().await.insert(
             id,
             FakerInstance {
@@ -373,7 +362,6 @@ mod tests {
         Ok(Task {
             id,
             faker,
-            name: "delete-file".to_string(),
             interval: 5,
             retry: false,
             info_hash: [5u8; 20],

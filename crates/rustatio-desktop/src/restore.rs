@@ -143,7 +143,7 @@ async fn restore_instance(
         }
     };
 
-    let handle = Arc::new(rustatio_core::faker::RatioFakerHandle::new(faker));
+    let handle = Arc::new(rustatio_core::faker::RatioFakerHandle::new(id, faker));
     let stats = restored_stats(handle.stats_snapshot(), persisted);
     handle.restore_snapshot(stats).await;
 

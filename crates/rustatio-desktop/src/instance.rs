@@ -63,9 +63,9 @@ impl AppState {
 
     pub async fn build_instance(
         &self,
+        id: u32,
         torrent: TorrentInfo,
         mut config: FakerConfig,
-        tags: Vec<String>,
         source: InstanceSource,
     ) -> Result<FakerInstance, AppError> {
         self.resolve_client_version(&mut config).await;
@@ -76,13 +76,13 @@ impl AppState {
                 .map_err(AppError::Create)?;
 
         Ok(FakerInstance {
-            faker: Arc::new(RatioFakerHandle::new(faker)),
+            faker: Arc::new(RatioFakerHandle::new(id, faker)),
             torrent,
             summary,
             config,
             cumulative_uploaded: 0,
             cumulative_downloaded: 0,
-            tags,
+            tags: Vec::new(),
             created_at: now_secs(),
             source,
         })
@@ -96,7 +96,8 @@ impl AppState {
         tags: Vec<String>,
     ) -> Result<(), AppError> {
         let source = InstanceSource::Manual;
-        let instance = self.build_instance(torrent, config, tags, source).await?;
+        let mut instance = self.build_instance(id, torrent, config, source).await?;
+        instance.tags = tags;
         self.fakers.write().await.insert(id, instance);
 
         if let Err(error) = self.save_state().await {
@@ -115,7 +116,7 @@ impl AppState {
         config: FakerConfig,
     ) -> Result<(), AppError> {
         let source = InstanceSource::Manual;
-        let built = self.build_instance(torrent, config, Vec::new(), source).await?;
+        let built = self.build_instance(id, torrent, config, source).await?;
         let mut fakers = self.fakers.write().await;
         let instance = fakers.get_mut(&id).ok_or(AppError::NotFound(id))?;
         if instance.torrent.info_hash == built.torrent.info_hash {

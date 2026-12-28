@@ -388,8 +388,8 @@ export async function initWasm() {
     wasm.init();
 
     // Set up log callback for WASM
-    wasm.set_log_callback((level, message) => {
-      emitLog(level, message);
+    wasm.set_log_callback((level, message, instance) => {
+      emitLog(level, message, instance ?? undefined);
     });
 
     initialized = true;
@@ -497,12 +497,13 @@ export function listenToInstanceEvents(callback) {
 }
 
 // Web-version logging wrapper (called when WASM logs to console)
-export function emitLog(level, message) {
+export function emitLog(level, message, instance = message.match(/^\[Instance ([^\]]+)\] /)?.[1]) {
   if (!isTauri || isServerMode) {
     const logEvent = {
       timestamp: Date.now(),
       level,
       message,
+      instance,
     };
 
     // Notify all registered listeners
@@ -550,7 +551,6 @@ async function serverFetch(endpoint, options = {}, logMessage = null) {
     }
 
     if (!data.success) {
-      emitLog('error', `API error: ${data.error || 'Unknown error'}`);
       throw new Error(data.error || 'Unknown error');
     }
 
@@ -560,9 +560,7 @@ async function serverFetch(endpoint, options = {}, logMessage = null) {
 
     return data.data;
   } catch (error) {
-    if (error.message !== 'Unknown error') {
-      emitLog('error', `Request failed: ${error.message}`);
-    }
+    emitLog('error', `Request failed: ${error.message}`);
     throw error;
   }
 }

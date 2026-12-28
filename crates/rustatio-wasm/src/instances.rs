@@ -92,7 +92,7 @@ fn register(id: u32, torrent: TorrentInfo, config: FakerConfig) -> Result<(), Js
         seed_time: state::seed_time_of(id, &torrent.info_hash),
         ..state::InstanceSeed::fresh()
     };
-    let instance = state::build_instance(torrent, config, seed).map_err(state::js_error)?;
+    let instance = state::build_instance(id, torrent, config, seed).map_err(state::js_error)?;
     state::put_instance(id, instance);
     Ok(())
 }
@@ -117,7 +117,7 @@ pub async fn start_faker(
     config.initial_uploaded = seed.cumulative_uploaded;
     config.initial_downloaded = seed.cumulative_downloaded;
 
-    let instance = state::build_instance(torrent, config, seed).map_err(state::js_error)?;
+    let instance = state::build_instance(id, torrent, config, seed).map_err(state::js_error)?;
     let faker = instance.faker.clone();
     state::put_instance(id, instance);
     faker.start().await.map_err(state::js_error)

@@ -4,7 +4,10 @@
 use serde::Serialize;
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::sync::{Mutex, OnceLock};
+use std::fmt::Display;
+use std::future::{poll_fn, Future};
+use std::pin::pin;
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Maximum number of recent log records kept in memory for diagnostics.
 pub const MAX_LOG_RECORDS: usize = 500;
@@ -88,29 +91,69 @@ fn redact_after_marker(message: &str, marker: &str, extra_stop: Option<char>) ->
     result
 }
 
-// Thread-local storage for instance context (string-based for server compatibility)
+/// Instance that log lines belong to.
+#[derive(Debug, PartialEq, Eq)]
+pub struct InstanceContext {
+    /// Stable id sent with log events. Names are not unique, so only the id tells instances apart.
+    id: String,
+    /// Text shown in front of the message.
+    label: String,
+}
+
+impl InstanceContext {
+    /// Label the lines with the torrent name, or with the id when the torrent has none.
+    pub fn new(id: impl Display, name: &str) -> Self {
+        let id = id.to_string();
+        let label = if name.is_empty() { id.clone() } else { name.to_string() };
+        Self { id, label }
+    }
+}
+
 thread_local! {
-    static INSTANCE_CONTEXT: RefCell<Option<String>> = const { RefCell::new(None) };
+    static INSTANCE_CONTEXT: RefCell<Option<Arc<InstanceContext>>> = const { RefCell::new(None) };
 }
 
-/// Set the instance context for the current thread (string version for server/wasm)
-pub fn set_instance_context_str(instance_id: Option<&str>) {
-    INSTANCE_CONTEXT.with(|ctx| {
-        *ctx.borrow_mut() = instance_id.map(std::string::ToString::to_string);
-    });
-}
-
-/// Set the instance context for the current thread (u32 version for desktop/cli compatibility)
+/// Set the instance context for the current thread
 pub fn set_instance_context(instance_id: Option<u32>) {
-    INSTANCE_CONTEXT.with(|ctx| {
-        *ctx.borrow_mut() = instance_id.map(|id| id.to_string());
-    });
+    INSTANCE_CONTEXT
+        .set(instance_id.map(|instance_id| Arc::new(InstanceContext::new(instance_id, ""))));
+}
+
+/// Puts the previous instance context back when dropped, so a panic restores it too.
+struct RestoreContext(Option<Arc<InstanceContext>>);
+
+impl Drop for RestoreContext {
+    fn drop(&mut self) {
+        INSTANCE_CONTEXT.set(self.0.take());
+    }
+}
+
+/// Run a future with its log lines labelled by instance.
+///
+/// The context is set on every poll and restored afterwards, so it follows the future when the
+/// runtime moves it to another thread and never reaches the lines of another instance.
+pub async fn in_instance_context<F: Future>(
+    context: &Arc<InstanceContext>,
+    future: F,
+) -> F::Output {
+    let mut future = pin!(future);
+    poll_fn(|cx| {
+        let _restore = RestoreContext(INSTANCE_CONTEXT.replace(Some(Arc::clone(context))));
+        future.as_mut().poll(cx)
+    })
+    .await
+}
+
+/// Id of the instance whose code is running, if any
+pub fn current_instance_id() -> Option<String> {
+    INSTANCE_CONTEXT.with_borrow(|context| context.as_ref().map(|context| context.id.clone()))
 }
 
 /// Get the current instance context
 fn get_instance_prefix() -> String {
-    INSTANCE_CONTEXT
-        .with(|ctx| ctx.borrow().as_ref().map_or_else(String::new, |label| format!("[{label}] ")))
+    INSTANCE_CONTEXT.with_borrow(|context| {
+        context.as_ref().map_or_else(String::new, |context| format!("[{}] ", context.label))
+    })
 }
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "desktop"))]
@@ -126,6 +169,8 @@ pub mod native {
         timestamp: u64,
         level: String,
         message: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        instance: Option<String>,
     }
 
     // Global app handle storage
@@ -183,7 +228,12 @@ pub mod native {
                 .unwrap_or_else(|_| std::time::Duration::from_secs(0))
                 .as_millis() as u64;
 
-            let log_event = LogEvent { timestamp, level: level.to_string(), message };
+            let log_event = LogEvent {
+                timestamp,
+                level: level.to_string(),
+                message,
+                instance: super::current_instance_id(),
+            };
 
             let _ = wrapper.handle.emit("log-event", log_event);
         }
@@ -304,7 +354,9 @@ pub mod wasm {
                 let this = JsValue::NULL;
                 let level_js = JsValue::from_str(level);
                 let message_js = JsValue::from_str(message);
-                let _ = callback.call2(&this, &level_js, &message_js);
+                let instance_js =
+                    super::current_instance_id().map_or(JsValue::NULL, |id| JsValue::from_str(&id));
+                let _ = callback.call3(&this, &level_js, &message_js, &instance_js);
             }
         });
     }
@@ -393,19 +445,65 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_instance_context_str_prefix() {
-        set_instance_context_str(Some("abc"));
-        assert_eq!(get_instance_prefix(), "[abc] ");
-        set_instance_context_str(None);
-        assert_eq!(get_instance_prefix(), "");
-    }
-
-    #[test]
     fn test_instance_context_prefix() {
         set_instance_context(Some(7));
         assert_eq!(get_instance_prefix(), "[7] ");
         set_instance_context(None);
         assert_eq!(get_instance_prefix(), "");
+    }
+
+    #[test]
+    fn instance_context_only_covers_its_own_polls() {
+        use std::task::{Context, Poll, Waker};
+
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut yielded = false;
+        let context = Arc::new(InstanceContext::new(1, "abc"));
+        let mut future = pin!(in_instance_context(&context, async {
+            let before = get_instance_prefix();
+            poll_fn(|_| {
+                if yielded {
+                    return Poll::Ready(());
+                }
+                yielded = true;
+                Poll::Pending
+            })
+            .await;
+            (before, get_instance_prefix(), current_instance_id())
+        }));
+
+        set_instance_context(None);
+        assert!(future.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(get_instance_prefix(), "");
+        set_instance_context(Some(2));
+        assert_eq!(
+            future.as_mut().poll(&mut cx),
+            Poll::Ready(("[abc] ".to_string(), "[abc] ".to_string(), Some("1".to_string())))
+        );
+        assert_eq!(get_instance_prefix(), "[2] ");
+        assert_eq!(current_instance_id().as_deref(), Some("2"));
+        set_instance_context(None);
+    }
+
+    #[test]
+    fn instance_context_is_restored_after_a_panic() {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+        use std::task::{Context, Waker};
+
+        set_instance_context(None);
+        let context = Arc::new(InstanceContext::new(1, "abc"));
+        let mut future = pin!(in_instance_context(&context, async { panic!("expected") }));
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let _ = future.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        }));
+
+        assert!(result.is_err());
+        assert_eq!(current_instance_id(), None);
+    }
+
+    #[test]
+    fn unnamed_torrents_are_labelled_with_their_id() {
+        assert_eq!(InstanceContext::new(7, "").label, "7");
     }
 
     #[test]

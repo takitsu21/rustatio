@@ -1,4 +1,5 @@
 use rustatio_core::faker::{FakerConfig, FakerStats, RatioFaker, RatioFakerHandle};
+use rustatio_core::logger::{in_instance_context, InstanceContext};
 use rustatio_core::torrent::TorrentInfo;
 use rustatio_core::validation;
 use rustatio_watch::types::InstanceSource;
@@ -31,11 +32,6 @@ fn validate_config(config: &FakerConfig) -> Result<(), String> {
     }
 
     Ok(())
-}
-
-fn set_instance_label(state: &AppState, instance_id: u32, fallback: Option<&str>) {
-    let label = crate::logging::resolve_instance_label(state, instance_id, fallback);
-    rustatio_core::logger::set_instance_context_str(Some(&label));
 }
 
 struct StartSetup {
@@ -110,7 +106,8 @@ async fn build_and_start_faker(
         }
     };
 
-    if let Err(error) = faker.start().await {
+    let context = Arc::new(InstanceContext::new(instance_id, &torrent.name));
+    if let Err(error) = in_instance_context(&context, faker.start()).await {
         let error_msg = format!("Failed to start faker: {error}");
         log_and_emit!(app, instance_id, error, "{}", error_msg);
         return Err(error_msg);
@@ -139,8 +136,6 @@ pub async fn start_faker(
         config.download_rate
     );
 
-    set_instance_label(&state, instance_id, Some(&torrent.name));
-
     // Check if instance already exists (restarting) - preserve cumulative stats
     let setup = prepare_start_setup(&state, &app, instance_id, &torrent, &config).await;
     let cumulative_uploaded = setup.config.initial_uploaded;
@@ -156,7 +151,7 @@ pub async fn start_faker(
     state.fakers.write().await.insert(
         instance_id,
         FakerInstance {
-            faker: Arc::new(RatioFakerHandle::new(faker)),
+            faker: Arc::new(RatioFakerHandle::new(instance_id, faker)),
             torrent: torrent_arc,
             summary: summary_arc,
             config,
@@ -181,8 +176,6 @@ pub async fn stop_faker(
     app: AppHandle,
 ) -> Result<(), String> {
     log_and_emit!(&app, instance_id, info, "Stopping faker");
-    set_instance_label(&state, instance_id, None);
-
     // Clone the Arc under read lock, then drop the HashMap lock
     let faker = state.faker(instance_id).await?;
 
@@ -221,8 +214,6 @@ pub async fn stop_faker(
 
 #[tauri::command]
 pub async fn update_faker(instance_id: u32, state: State<'_, AppState>) -> Result<(), String> {
-    set_instance_label(&state, instance_id, None);
-
     let faker = state.faker(instance_id).await?;
 
     faker.update().await.map_err(|e| format!("Failed to update faker: {e}"))?;
@@ -235,8 +226,6 @@ pub async fn update_stats_only(
     instance_id: u32,
     state: State<'_, AppState>,
 ) -> Result<FakerStats, String> {
-    set_instance_label(&state, instance_id, None);
-
     let faker = state.faker(instance_id).await?;
 
     faker.update_stats_only().await.map_err(|e| format!("Failed to update stats: {e}"))?;
@@ -258,8 +247,6 @@ pub async fn scrape_tracker(
     instance_id: u32,
     state: State<'_, AppState>,
 ) -> Result<(i64, i64, i64), String> {
-    set_instance_label(&state, instance_id, None);
-
     let faker = state.faker(instance_id).await?;
 
     let scrape = faker.scrape().await.map_err(|e| format!("Failed to scrape: {e}"))?;
@@ -274,8 +261,6 @@ pub async fn pause_faker(
     app: AppHandle,
 ) -> Result<(), String> {
     log_and_emit!(&app, instance_id, info, "Pausing faker");
-    set_instance_label(&state, instance_id, None);
-
     let faker = state.faker(instance_id).await?;
 
     faker.pause().await.map_err(|e| format!("Failed to pause faker: {e}"))?;
@@ -293,8 +278,6 @@ pub async fn resume_faker(
     app: AppHandle,
 ) -> Result<(), String> {
     log_and_emit!(&app, instance_id, info, "Resuming faker");
-    set_instance_label(&state, instance_id, None);
-
     let faker = state.faker(instance_id).await?;
 
     faker.resume().await.map_err(|e| format!("Failed to resume faker: {e}"))?;
@@ -312,8 +295,6 @@ pub async fn recover_tracker_faker(
     app: AppHandle,
 ) -> Result<FakerStats, String> {
     log_and_emit!(&app, instance_id, info, "Retrying tracker after temporary failure");
-    set_instance_label(&state, instance_id, None);
-
     let faker = state.faker(instance_id).await?;
 
     let stats =
@@ -383,9 +364,8 @@ mod tests {
     }
 
     #[test]
-    fn instance_label_falls_back_to_name_hint_then_id() {
+    fn instance_label_falls_back_to_id() {
         let state = app_state();
-        assert_eq!(crate::logging::resolve_instance_label(&state, 7, Some("torrent")), "torrent");
-        assert_eq!(crate::logging::resolve_instance_label(&state, 7, None), "7");
+        assert_eq!(crate::logging::resolve_instance_label(&state, 7), "7");
     }
 }
