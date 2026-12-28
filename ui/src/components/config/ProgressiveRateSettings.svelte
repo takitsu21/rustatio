@@ -3,6 +3,7 @@
   import Input from '$lib/components/ui/input.svelte';
   import Label from '$lib/components/ui/label.svelte';
   import { TrendingUp } from '@lucide/svelte';
+  import { PROGRESSIVE_HOURS } from './rateLimits.js';
 
   let {
     enabled = $bindable(false),
@@ -14,6 +15,9 @@
     disabled = false,
     onchange,
   } = $props();
+
+  const { min, max } = PROGRESSIVE_HOURS;
+  let fill = $derived(((durationHours - min) / (max - min)) * 100);
 </script>
 
 <div>
@@ -46,14 +50,10 @@
           type="range"
           bind:value={durationHours}
           {disabled}
-          min="0.5"
-          max="24"
-          step="0.5"
+          {...PROGRESSIVE_HOURS}
           class="h-1.5 min-w-0 flex-1 cursor-pointer appearance-none accent-primary"
-          style="background: linear-gradient(to right, var(--color-primary) {((durationHours -
-            0.5) /
-            23.5) *
-            100}%, var(--color-border) {((durationHours - 0.5) / 23.5) * 100}%);"
+          style:background="linear-gradient(to right, var(--color-primary) {fill}%,
+          var(--color-border) {fill}%)"
           oninput={() => onchange?.({ progressiveDurationHours: durationHours })}
         />
         <div class="flex min-w-[5ch] items-center gap-1">

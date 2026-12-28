@@ -2,6 +2,7 @@
   import Checkbox from '$lib/components/ui/checkbox.svelte';
   import Label from '$lib/components/ui/label.svelte';
   import { Shuffle } from '@lucide/svelte';
+  import { VARIANCE_PERCENT } from './rateLimits.js';
 
   let {
     enabled = $bindable(false),
@@ -11,6 +12,9 @@
     disabled = false,
     onchange,
   } = $props();
+
+  const { min, max } = VARIANCE_PERCENT;
+  let fill = $derived(((rangePercent - min) / (max - min)) * 100);
 </script>
 
 <div>
@@ -40,13 +44,10 @@
           type="range"
           bind:value={rangePercent}
           {disabled}
-          min="1"
-          max="50"
-          step="1"
+          {...VARIANCE_PERCENT}
           class="h-1.5 min-w-0 flex-1 cursor-pointer appearance-none accent-primary"
-          style="background: linear-gradient(to right, var(--color-primary) {((rangePercent - 1) /
-            49) *
-            100}%, var(--color-border) {((rangePercent - 1) / 49) * 100}%);"
+          style:background="linear-gradient(to right, var(--color-primary) {fill}%,
+          var(--color-border) {fill}%)"
           oninput={() => onchange?.({ randomRangePercent: rangePercent })}
         />
         <span class="min-w-[4ch] text-right text-xs font-semibold tabular-nums text-foreground">

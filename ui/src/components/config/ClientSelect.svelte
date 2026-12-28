@@ -10,6 +10,8 @@
     disabled = false,
     onchange,
     class: className = '',
+    label = undefined,
+    describedBy = undefined,
   } = $props();
 
   const selectedClient = $derived(clients.find(c => c.id === value));
@@ -28,6 +30,8 @@
   <button
     {id}
     aria-expanded={state.open}
+    aria-label={label && `${label}: ${selectedClient?.name ?? 'none'}`}
+    aria-describedby={describedBy}
     type="button"
     {disabled}
     onclick={toggle}
