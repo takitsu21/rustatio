@@ -1,6 +1,7 @@
 <script>
   import { onMount, tick } from 'svelte';
   import { RefreshCw, Minus, X } from '@lucide/svelte';
+  import { Channel, invoke } from '@tauri-apps/api/core';
   import { check } from '@tauri-apps/plugin-updater';
   import { relaunch } from '@tauri-apps/plugin-process';
   import { open } from '@tauri-apps/plugin-shell';
@@ -10,6 +11,7 @@
   import { formatBytes } from '$lib/core/format.js';
 
   let { server = false } = $props();
+  const portable = $derived(!server && !!window.__RUSTATIO_PORTABLE__);
   const stages = {
     downloading: 'Downloading server update…',
     verifying: 'Verifying server update…',
@@ -148,7 +150,7 @@
       visible = true;
       error = installed
         ? 'Update installed. Close and reopen Rustatio to finish.'
-        : 'Update failed. Try again or download the release manually.';
+        : `Update failed${portable && typeof reason === 'string' ? `: ${reason}` : ''}. Try again or download the release manually.`;
       report('');
     });
   }
@@ -164,7 +166,13 @@
       visible = !!next;
       return;
     }
-    await installUpdate(next, relaunch, report);
+    await installUpdate(next, relaunch, report, portable ? installPortable : undefined);
+  }
+
+  function installPortable(onEvent) {
+    const channel = new Channel();
+    channel.onmessage = onEvent;
+    return invoke('install_portable_update', { rid: update.rid, onEvent: channel });
   }
 
   function download() {
@@ -236,7 +244,7 @@
       </div>
 
       {#if error}
-        <p role="alert" class="text-sm text-destructive">{error}</p>
+        <p role="alert" class="text-sm break-words text-destructive">{error}</p>
       {/if}
       {#if phase}
         <div class="flex flex-col gap-2 text-sm tabular-nums">
@@ -295,7 +303,7 @@
         {/if}
         {#if !server && error}
           <Button variant="link" onclick={download}>Download manually</Button>
-        {:else if !server}
+        {:else if !server && !portable}
           <p class="text-xs text-muted-foreground">Administrator permission may be needed.</p>
         {/if}
       {/if}

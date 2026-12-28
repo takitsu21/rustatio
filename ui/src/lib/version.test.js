@@ -67,6 +67,23 @@ test('install reports cumulative progress and restarts only after installation',
   ]);
 });
 
+test('portable updates use their own installer', async () => {
+  const steps = [];
+  const update = {
+    downloadAndInstall: () => assert.fail('the plugin would run the app as an installer'),
+  };
+  await installUpdate(
+    update,
+    () => steps.push('restart'),
+    phase => steps.push(phase),
+    async send => {
+      send({ event: 'Finished' });
+      steps.push('replaced');
+    }
+  );
+  assert.deepEqual(steps, ['Downloading', 'Installing', 'replaced', 'Restarting', 'restart']);
+});
+
 test('unknown download size stays indeterminate and failed installs never restart', async () => {
   const steps = [];
   const update = {

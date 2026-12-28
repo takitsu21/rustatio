@@ -5,6 +5,7 @@ pub mod instances;
 pub mod mcp;
 pub mod presets;
 pub mod system;
+pub mod update;
 pub mod watch;
 
 pub use config::*;
@@ -14,4 +15,5 @@ pub use instances::*;
 pub use mcp::*;
 pub use presets::*;
 pub use system::*;
+pub use update::*;
 pub use watch::*;
