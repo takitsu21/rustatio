@@ -3,6 +3,7 @@ use std::sync::Arc;
 use tokio::sync::broadcast;
 use tracing::field::{Field, Visit};
 use tracing::{Event, Level, Subscriber};
+use tracing_log::NormalizeEvent;
 use tracing_subscriber::layer::Context;
 use tracing_subscriber::Layer;
 
@@ -46,17 +47,13 @@ impl Visit for MessageVisitor {
 
 impl<S: Subscriber> Layer<S> for BroadcastLayer {
     fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
-        let target = event.metadata().target();
+        // Everything logged through the log crate has the target "log", dependencies included.
+        // The normalized metadata holds the crate that really logged it.
+        let normalized = event.normalized_metadata();
+        let target = normalized.as_ref().map_or_else(|| event.metadata().target(), |m| m.target());
 
-        // Forward logs from:
-        // - "log" target (log crate events bridged via tracing-log, which includes rustatio_core)
-        // - "rustatio_core" target (direct tracing events from rustatio_core)
-        // - "rustatio_server" target (server lifecycle and service events)
-        // Exclude noisy dependencies such as tower_http, hyper, and reqwest.
-        if target != "log"
-            && !target.starts_with("rustatio_core")
-            && !target.starts_with("rustatio_server")
-        {
+        // Exclude noisy dependencies such as mio, notify, hyper, and reqwest.
+        if !target.starts_with("rustatio_") {
             return;
         }
 
@@ -82,5 +79,38 @@ impl<S: Subscriber> Layer<S> for BroadcastLayer {
         // Events are dispatched on the thread that logs them, where the instance is still set
         let instance = rustatio_core::logger::current_instance_id();
         let _ = self.sender.send(LogEvent::new(level, visitor.message, instance));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tracing_log::log::{Level as LogLevel, Record};
+    use tracing_subscriber::layer::SubscriberExt;
+
+    #[test]
+    fn only_forwards_rustatio_logs() {
+        let (sender, mut receiver) = broadcast::channel(8);
+        let subscriber = tracing_subscriber::registry().with(BroadcastLayer::new(sender));
+
+        tracing::subscriber::with_default(subscriber, || {
+            for (target, message) in [
+                ("mio::poll", "registering event source with poller"),
+                ("reqwest::retry", "shouldn't retry!"),
+                ("rustatio_core::logger::native", "Starting ratio faker"),
+            ] {
+                let mut record = Record::builder();
+                record.target(target).level(LogLevel::Trace);
+                let sent =
+                    tracing_log::format_trace(&record.args(format_args!("{message}")).build());
+                assert!(sent.is_ok());
+            }
+            tracing::info!(target: "hyper::client", "connected");
+            tracing::info!(target: "rustatio_server::app", "listening");
+        });
+
+        let messages: Vec<_> =
+            std::iter::from_fn(|| receiver.try_recv().ok()).map(|event| event.message).collect();
+        assert_eq!(messages, ["Starting ratio faker", "listening"]);
     }
 }
