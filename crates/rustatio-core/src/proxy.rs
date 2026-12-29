@@ -21,6 +21,12 @@ impl ProxySettings {
         self.enabled && !self.url.trim().is_empty()
     }
 
+    /// Whether a usable HTTP proxy, as opposed to a SOCKS one, is configured.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn is_http(&self) -> bool {
+        self.is_configured() && self.url.trim().to_ascii_lowercase().starts_with("http://")
+    }
+
     /// Validate the configured URL. Disabled settings are always valid.
     pub fn validate(&self) -> Result<(), String> {
         if !self.enabled {
@@ -33,16 +39,113 @@ impl ProxySettings {
         }
 
         let lower = url.to_ascii_lowercase();
-        let supported = ["socks4://", "socks4a://", "socks5://", "socks5h://"];
+        let supported = ["http://", "socks4://", "socks4a://", "socks5://", "socks5h://"];
         if !supported.iter().any(|scheme| lower.starts_with(scheme)) {
             return Err(
-                "Proxy URL must start with socks4://, socks4a://, socks5:// or socks5h:// (HTTP proxies are not supported yet)"
+                "Proxy URL must start with http://, socks4://, socks4a://, socks5:// or socks5h://"
                     .to_string(),
             );
         }
 
         Ok(())
     }
+}
+
+/// HTTP client for tracker traffic.
+///
+/// Catalog and IP lookups use the default redirect policy. For HTTP proxies, tracker
+/// requests share a separate client so each redirect can be sent as a fresh request.
+#[derive(Debug, Clone, Default)]
+pub struct TrackerHttpClient {
+    client: reqwest::Client,
+    #[cfg(not(target_arch = "wasm32"))]
+    http_proxy: Option<reqwest::Client>,
+}
+
+impl From<reqwest::Client> for TrackerHttpClient {
+    fn from(client: reqwest::Client) -> Self {
+        Self {
+            client,
+            #[cfg(not(target_arch = "wasm32"))]
+            http_proxy: None,
+        }
+    }
+}
+
+impl std::ops::Deref for TrackerHttpClient {
+    type Target = reqwest::Client;
+
+    fn deref(&self) -> &Self::Target {
+        &self.client
+    }
+}
+
+impl TrackerHttpClient {
+    /// Send one tracker GET. With an HTTP proxy, reqwest's automatic redirects lose
+    /// proxy auth across origins and report connect errors against the initial URL.
+    pub(crate) async fn tracker_get(
+        &self,
+        url: &str,
+        agent: &str,
+    ) -> reqwest::Result<reqwest::Response> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(client) = &self.http_proxy {
+            return native::proxied_get(client, url, agent).await;
+        }
+
+        self.client.get(url).header(reqwest::header::USER_AGENT, agent).send().await
+    }
+
+    /// Whether the request failed because of the proxy rather than the tracker.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn is_proxy_failure(&self, error: &reqwest::Error) -> bool {
+        // HTTPS and SOCKS go through a tunnel, whose errors say which side failed
+        let plain_http = error.url().is_some_and(|url| url.scheme() == "http");
+        (self.http_proxy.is_some() && plain_http && error.is_connect())
+            || is_proxy_error_text(&describe(error))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    #[allow(clippy::unused_self)]
+    pub(crate) const fn is_proxy_failure(&self, _error: &reqwest::Error) -> bool {
+        false
+    }
+}
+
+/// Whether an error message from the HTTP library blames the proxy itself. Its error types are
+/// private. Refusals that can also come from the tracker being down are left out.
+#[cfg(not(target_arch = "wasm32"))]
+fn is_proxy_error_text(text: &str) -> bool {
+    [
+        "tunnel error: failed to create underlying connection",
+        "tunnel error: io error",
+        "tunnel error: unexpected end of file",
+        "tunnel error: proxy authorization required",
+        "tunnel error: proxy response headers too long",
+        "SOCKS error: failed to create underlying connection",
+        "SOCKS error: io error",
+        "SOCKS error: failed parsing server response",
+        "SOCKS error: server does not support user/pass authentication",
+        "SOCKS error: server implements authentication incorrectly",
+        "SOCKS error: credentials not accepted",
+        "SOCKS error: connection not allowed",
+        "SOCKS error: server ident service",
+    ]
+    .iter()
+    .any(|cause| text.contains(cause))
+}
+
+/// Whether a proxy failure is about the username and password.
+pub(crate) fn is_login_failure(text: &str) -> bool {
+    [
+        "407 Proxy Authentication Required",
+        "proxy authorization required",
+        "server does not support user/pass authentication",
+        "server implements authentication incorrectly",
+        "credentials not accepted",
+    ]
+    .iter()
+    .any(|cause| text.contains(cause))
 }
 
 /// Flatten an error and its source chain into a single readable message.
@@ -67,7 +170,7 @@ pub(crate) fn describe(error: &dyn std::error::Error) -> String {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use super::{ProxySettings, describe};
+    use super::{ProxySettings, TrackerHttpClient, describe};
 
     /// Total timeout applied to tracker requests.
     const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -111,8 +214,60 @@ mod native {
     }
 
     /// Build an HTTP client for tracker traffic.
-    pub fn build_client(settings: Option<&ProxySettings>) -> Result<reqwest::Client, String> {
-        builder(settings)?.build().map_err(|e| format!("Failed to build HTTP client: {e}"))
+    ///
+    /// Only a proxy from `settings` gets the redirect and error handling for HTTP proxies.
+    /// One from the environment is applied inside reqwest, so when it is down, plain HTTP
+    /// requests report the tracker as unavailable.
+    pub fn build_client(settings: Option<&ProxySettings>) -> Result<TrackerHttpClient, String> {
+        let build = |builder: reqwest::ClientBuilder| {
+            builder.build().map_err(|e| format!("Failed to build HTTP client: {e}"))
+        };
+        let client = build(builder(settings)?)?;
+        let http_proxy = if settings.is_some_and(ProxySettings::is_http) {
+            Some(build(builder(settings)?.redirect(reqwest::redirect::Policy::none()))?)
+        } else {
+            None
+        };
+        Ok(TrackerHttpClient { client, http_proxy })
+    }
+
+    pub(super) async fn proxied_get(
+        client: &reqwest::Client,
+        url: &str,
+        agent: &str,
+    ) -> reqwest::Result<reqwest::Response> {
+        use reqwest::header::{LOCATION, USER_AGENT};
+
+        let started = std::time::Instant::now();
+        let mut response = client.get(url).header(USER_AGENT, agent).send().await?;
+        // Match reqwest's ten-redirect limit. The tracker rejects any remaining 3xx.
+        for _ in 0..10 {
+            if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+                break;
+            }
+            let Some(next) = response
+                .headers()
+                .get(LOCATION)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|location| response.url().join(location).ok())
+            else {
+                break;
+            };
+            if !matches!(next.scheme(), "http" | "https") {
+                break;
+            }
+            // Only reuse the user agent. reqwest supplies auth to the proxy on GET
+            // or CONNECT and keeps it out of the tunneled HTTPS request. Credentials
+            // in the redirect address only go to the host it names.
+            drop(response);
+            response = client
+                .get(next)
+                .header(USER_AGENT, agent)
+                .timeout(REQUEST_TIMEOUT.saturating_sub(started.elapsed()))
+                .send()
+                .await?;
+        }
+        Ok(response)
     }
 
     /// Fetch the public egress IP, optionally through the configured proxy.
@@ -202,8 +357,11 @@ mod tests {
         };
         assert!(settings.validate().is_err());
 
-        settings.url = "http://proxy.local:8080".to_string();
+        settings.url = "https://proxy.local:8443".to_string();
         assert!(settings.validate().is_err());
+
+        settings.url = "http://proxy.local:8080".to_string();
+        assert!(settings.validate().is_ok());
 
         settings.url = "socks5h://127.0.0.1:1080".to_string();
         assert!(settings.validate().is_ok());

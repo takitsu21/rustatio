@@ -4,6 +4,7 @@ use super::engine::RatioFaker;
 use super::stats::{FakerState, FakerStats};
 use crate::logger::{InstanceContext, in_instance_context};
 use crate::protocol::tracker::ScrapeResponse;
+use crate::proxy::TrackerHttpClient;
 use instant::Instant;
 use std::fmt::Display;
 use std::sync::Arc;
@@ -214,7 +215,7 @@ impl RatioFakerHandle {
     pub async fn update_config(
         &self,
         config: FakerConfig,
-        http_client: Option<reqwest::Client>,
+        http_client: Option<TrackerHttpClient>,
     ) -> Result<()> {
         in_instance_context(&self.context, async {
             let mut guard = self.inner.lock().await;
@@ -226,7 +227,7 @@ impl RatioFakerHandle {
     }
 
     /// Replace the HTTP client used for tracker traffic.
-    pub async fn set_http_client(&self, http_client: Option<reqwest::Client>) -> Result<()> {
+    pub async fn set_http_client(&self, http_client: Option<TrackerHttpClient>) -> Result<()> {
         let mut guard = self.inner.lock().await;
         guard.set_http_client(http_client)
     }

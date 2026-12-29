@@ -127,6 +127,30 @@ test('explains why the tracker failed and what happens next', () => {
   assert.doesNotMatch(failed('odd (https://t.example/key/announce)').detail, /key/);
 });
 
+test('blames the proxy, not the tracker, when the proxy fails', () => {
+  const failed = error =>
+    describe(
+      `Initial announce failed, stopping faker: Tracker error: Proxy error: ${error}`,
+      'error'
+    );
+
+  assert.equal(
+    failed('error sending request: client error (Connect): tcp connect error').text,
+    'Could not connect to the proxy'
+  );
+  assert.equal(
+    failed('client error (Connect): SOCKS error: connection not allowed').text,
+    'The proxy refused to connect to the tracker'
+  );
+  for (const error of [
+    'HTTP status: 407 Proxy Authentication Required',
+    'client error (Connect): tunnel error: proxy authorization required',
+    'client error (Connect): SOCKS error: credentials not accepted',
+  ]) {
+    assert.equal(failed(error).text, 'The proxy refused the login', error);
+  }
+});
+
 test('does not mistake words in the tracker address for the cause', () => {
   const refused = describe(
     'Periodic announce failed, will retry next cycle: Tracker error: HTTP error: error sending request for url (https://ssl.t.example/tls/announce): client error (Connect): tcp connect error: Connection refused',

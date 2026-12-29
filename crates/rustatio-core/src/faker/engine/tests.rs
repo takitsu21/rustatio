@@ -715,7 +715,7 @@ async fn start_with_warning(
         }
     });
 
-    let client = reqwest::Client::builder().no_proxy().build()?;
+    let client = reqwest::Client::builder().no_proxy().build()?.into();
     let mut faker = RatioFaker::new(torrent, FakerConfig::default(), Some(client))?;
     faker.start().await?;
     Ok(faker)
@@ -785,7 +785,7 @@ async fn unreadable_tracker_response_is_retried()
         }
     });
 
-    let client = reqwest::Client::builder().no_proxy().build()?;
+    let client = reqwest::Client::builder().no_proxy().build()?.into();
     let mut faker = RatioFaker::new(torrent, FakerConfig::default(), Some(client))?;
     faker.start().await?;
 
@@ -818,6 +818,22 @@ fn tracker_unreachable_stops_faker_and_sets_warning_message() {
     assert_eq!(faker.stats.current_upload_rate, 0.0);
     assert_eq!(faker.stats.current_download_rate, 0.0);
     assert!(faker.stats.next_announce.is_none());
+}
+
+#[test]
+fn proxy_failures_are_named_and_retried() {
+    for (reason, message) in [
+        ("tcp connect error", "Proxy unavailable"),
+        ("HTTP status: 407 Proxy Authentication Required", "Proxy login refused"),
+    ] {
+        let faker = RatioFaker::new(torrent([29u8; 20]), FakerConfig::default(), None);
+        let mut faker = faker.unwrap_or_else(|_| panic!("failed to create faker"));
+        faker.apply_tracker_error(&TrackerError::ProxyError(reason.to_string()).into());
+
+        assert_eq!(faker.stats.tracker_error.as_deref(), Some(message));
+        assert!(faker.stats.tracker_retry_at_ms.is_some());
+        assert!(faker.can_retry_tracker());
+    }
 }
 
 #[test]
@@ -1219,7 +1235,7 @@ async fn tracker_recovery_announces_and_returns_to_running()
     });
 
     let torrent = torrent_with_announce([28u8; 20], announce);
-    let client = reqwest::Client::builder().no_proxy().build()?;
+    let client = reqwest::Client::builder().no_proxy().build()?.into();
     let mut faker = RatioFaker::new(torrent, FakerConfig::default(), Some(client))?;
     faker.mark_tracker_invalid(TRACKER_UNAVAILABLE);
 

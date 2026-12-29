@@ -3,10 +3,10 @@
   import { api } from '$lib/api.js';
   import {
     PROXY_TYPES,
-    defaultPortFor,
     emptyProxyForm,
     errorText,
     formFromSettings,
+    portAfterTypeChange,
     settingsFromForm,
     validateProxyForm,
   } from '$lib/proxy.js';
@@ -44,8 +44,8 @@
   }
 
   function changeType(type) {
+    form.port = portAfterTypeChange(form.port, form.type, type);
     form.type = type;
-    if (!form.port) form.port = String(defaultPortFor(type));
   }
 
   function validate() {
@@ -133,14 +133,23 @@
       </SettingRow>
 
       {#if form.enabled}
-        <SettingRow id="proxyType" label="Type">
-          <Select
-            id="proxyType"
-            label="Proxy type"
-            value={form.type}
-            options={PROXY_TYPE_OPTIONS}
-            onchange={changeType}
-          />
+        <SettingRow
+          id="proxyType"
+          label="Type"
+          description={form.type === 'http'
+            ? 'With http:// trackers, the proxy can read your passkey and may reveal your real IP to the tracker.'
+            : ''}
+        >
+          {#snippet children(helpId)}
+            <Select
+              id="proxyType"
+              describedBy={helpId}
+              label="Proxy type"
+              value={form.type}
+              options={PROXY_TYPE_OPTIONS}
+              onchange={changeType}
+            />
+          {/snippet}
         </SettingRow>
         <SettingRow
           id="proxyHost"
@@ -171,24 +180,28 @@
             />
           {/snippet}
         </SettingRow>
-        <SettingRow
-          id="proxyResolve"
-          label="Look up hostnames via the proxy"
-          description="Recommended. Tracker names are resolved by the proxy, not by your own DNS."
-          inline
-        >
-          {#snippet children(helpId)}
-            <Switch
-              id="proxyResolve"
-              aria-describedby={helpId}
-              bind:checked={form.resolveHostnameViaProxy}
-            />
-          {/snippet}
-        </SettingRow>
+        {#if form.type !== 'http'}
+          <SettingRow
+            id="proxyResolve"
+            label="Look up hostnames via the proxy"
+            description="Recommended. Tracker names are resolved by the proxy, not by your own DNS."
+            inline
+          >
+            {#snippet children(helpId)}
+              <Switch
+                id="proxyResolve"
+                aria-describedby={helpId}
+                bind:checked={form.resolveHostnameViaProxy}
+              />
+            {/snippet}
+          </SettingRow>
+        {/if}
         <SettingRow
           id="proxyAuth"
           label="Authentication"
-          description="Turn on if the proxy asks for a username and password."
+          description={form.type === 'http' && form.authentication
+            ? 'Your username and password travel unencrypted to the HTTP proxy, even for HTTPS trackers.'
+            : 'Turn on if the proxy asks for a username and password.'}
           inline
         >
           {#snippet children(helpId)}

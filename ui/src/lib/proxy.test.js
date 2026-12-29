@@ -7,6 +7,7 @@ import {
   formFromSettings,
   formatProxyUrl,
   parseProxyUrl,
+  portAfterTypeChange,
   settingsFromForm,
   validateProxyForm,
 } from './proxy.js';
@@ -226,6 +227,23 @@ test('form and settings round trip preserves fields', () => {
     password: 'pass',
   };
   assert.deepEqual(formFromSettings(settingsFromForm(form)), form);
+});
+
+test('HTTP proxy round trip keeps the port, including port 80', () => {
+  for (const port of ['80', '3128', '8080']) {
+    const form = { ...emptyProxyForm(), enabled: true, type: 'http', host: 'proxy.local', port };
+    const settings = settingsFromForm(form);
+    assert.equal(settings.url, `http://proxy.local:${port}`);
+    assert.deepEqual(formFromSettings(settings), form);
+  }
+  assert.equal(parseProxyUrl('http://proxy.local').port, '80');
+});
+
+test('changing the type replaces a default port but keeps a custom one', () => {
+  assert.equal(portAfterTypeChange('1080', 'socks5', 'http'), '8080');
+  assert.equal(portAfterTypeChange('8080', 'http', 'socks4'), '1080');
+  assert.equal(portAfterTypeChange('', 'socks5', 'http'), '8080');
+  assert.equal(portAfterTypeChange('3128', 'socks5', 'http'), '3128');
 });
 
 test('errorText passes through string errors from Tauri', () => {

@@ -5,7 +5,7 @@ use super::persistence::{CustomPreset, DefaultPreset, PersistedState, WatchSetti
 use super::state::AppState;
 use rustatio_core::faker::{FakerConfig, RatioFakerHandle};
 use rustatio_core::proxy;
-use rustatio_core::proxy::ProxySettings;
+use rustatio_core::proxy::{ProxySettings, TrackerHttpClient};
 use rustatio_core::workflow::Library;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -84,7 +84,7 @@ impl AppState {
     }
 
     /// Shared HTTP client used for tracker traffic (proxy-aware).
-    pub async fn http_client(&self) -> reqwest::Client {
+    pub async fn http_client(&self) -> TrackerHttpClient {
         self.http_client.read().await.clone()
     }
 
@@ -115,7 +115,7 @@ impl AppState {
         Ok(())
     }
 
-    async fn apply_http_client(&self, client: reqwest::Client) {
+    async fn apply_http_client(&self, client: TrackerHttpClient) {
         let fakers: Vec<Arc<RatioFakerHandle>> = {
             let instances = self.instances.read().await;
             instances.values().map(|instance| Arc::clone(&instance.faker)).collect()

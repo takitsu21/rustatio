@@ -43,6 +43,13 @@ export function formatRetrySeconds(retryAtMs, nowMs = Date.now()) {
   return Math.ceil(remainingMs / 1000);
 }
 
+// Set by the backend, which tries these again on its own
+const RETRYABLE_ERRORS = ['Tracker unavailable', 'Proxy unavailable', 'Proxy login refused'];
+
+export function isRetryableTrackerError(message) {
+  return RETRYABLE_ERRORS.includes(message);
+}
+
 export function getTrackerIssue(stats) {
   const message = stats?.tracker_error || stats?.trackerError;
   if (!message) {
@@ -52,17 +59,16 @@ export function getTrackerIssue(stats) {
   const retryAtMs = stats?.tracker_retry_at_ms ?? stats?.trackerRetryAtMs;
   const retrySecs = formatRetrySeconds(retryAtMs);
   const statusMessage =
-    message === 'Tracker unavailable' && retrySecs != null
+    isRetryableTrackerError(message) && retrySecs != null
       ? retrySecs > 0
-        ? `Tracker unavailable, retrying in ${retrySecs}s`
-        : 'Tracker unavailable, retrying now'
+        ? `${message}, retrying in ${retrySecs}s`
+        : `${message}, retrying now`
       : message;
 
   return {
     statusMessage,
     statusType: 'warning',
     statusIcon: null,
-    issueLabel: 'Tracker issue',
   };
 }
 

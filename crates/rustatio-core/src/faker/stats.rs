@@ -6,6 +6,13 @@ use std::time::Duration;
 /// Error message used when a tracker cannot be reached and may be retried.
 pub const TRACKER_UNAVAILABLE: &str = "Tracker unavailable";
 
+/// Error message used when the proxy cannot be used and may be retried.
+pub const PROXY_UNAVAILABLE: &str = "Proxy unavailable";
+
+/// Error message used when the proxy refuses the username and password. Retried, since the
+/// settings can be corrected at any time.
+pub const PROXY_LOGIN_REFUSED: &str = "Proxy login refused";
+
 /// Error message used when the tracker permanently rejects the torrent.
 pub const TRACKER_NOT_FOUND: &str = "Torrent not found on tracker";
 
@@ -221,7 +228,7 @@ pub(super) fn completion_from_left(total_size: u64, left: u64) -> f64 {
 
 /// True when a tracker failure message is retryable.
 pub fn tracker_error_is_retryable(message: &str) -> bool {
-    message == TRACKER_UNAVAILABLE
+    matches!(message, TRACKER_UNAVAILABLE | PROXY_UNAVAILABLE | PROXY_LOGIN_REFUSED)
 }
 
 /// True when a stopped faker should retry a transient tracker failure.

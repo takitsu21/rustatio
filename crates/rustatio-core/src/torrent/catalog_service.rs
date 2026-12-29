@@ -1,3 +1,4 @@
+use crate::proxy::TrackerHttpClient;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -57,7 +58,7 @@ impl CatalogState {
 pub struct CatalogService {
     state: RwLock<CatalogState>,
     cache: CatalogCache,
-    client: Arc<RwLock<reqwest::Client>>,
+    client: Arc<RwLock<TrackerHttpClient>>,
     url: Option<String>,
     refresh_lock: Mutex<()>,
 }
@@ -67,7 +68,7 @@ impl CatalogService {
     pub fn new_with_client(
         cache_path: impl Into<PathBuf>,
         url: Option<String>,
-        client: Arc<RwLock<reqwest::Client>>,
+        client: Arc<RwLock<TrackerHttpClient>>,
     ) -> Self {
         let cache = CatalogCache::new(cache_path);
         let bundled = ClientCatalog::bundled();
@@ -104,7 +105,7 @@ impl CatalogService {
         Self {
             state: RwLock::new(CatalogState::bundled()),
             cache: CatalogCache::new(std::env::temp_dir().join("rustatio-client-versions.json")),
-            client: Arc::new(RwLock::new(build_client())),
+            client: Arc::new(RwLock::new(build_client().into())),
             url: None,
             refresh_lock: Mutex::new(()),
         }
@@ -343,7 +344,7 @@ mod tests {
         let cached = CachedCatalog { fetched_at: 1, etag: None, catalog };
         assert!(cache.save(&cached).is_ok(), "cache should be written");
 
-        let client = Arc::new(RwLock::new(build_client()));
+        let client = Arc::new(RwLock::new(build_client().into()));
         let service =
             CatalogService::new_with_client(dir.path().join("client-versions.json"), None, client);
         let status = service.status().await;

@@ -56,14 +56,12 @@ test('getTrackerIssue supports tracker errors from stats and summaries', () => {
     statusMessage: 'Tracker unavailable',
     statusType: 'warning',
     statusIcon: null,
-    issueLabel: 'Tracker issue',
   });
 
   assert.deepEqual(getTrackerIssue({ trackerError: 'Torrent not found on tracker' }), {
     statusMessage: 'Torrent not found on tracker',
     statusType: 'warning',
     statusIcon: null,
-    issueLabel: 'Tracker issue',
   });
 });
 
@@ -76,9 +74,16 @@ test('getTrackerIssue formats visible retry countdown for temporary tracker fail
       statusMessage: 'Tracker unavailable, retrying in 12s',
       statusType: 'warning',
       statusIcon: null,
-      issueLabel: 'Tracker issue',
     }
   );
+});
+
+test('getTrackerIssue names the proxy and counts down its retry', () => {
+  const issue = getTrackerIssue({
+    tracker_error: 'Proxy login refused',
+    tracker_retry_at_ms: Date.now() + 12_000,
+  });
+  assert.equal(issue.statusMessage, 'Proxy login refused, retrying in 12s');
 });
 
 test('formatRetrySeconds rounds up remaining retry countdown', () => {

@@ -11,6 +11,7 @@ use futures::{StreamExt, stream};
 use rustatio_core::faker::FakerStats;
 use rustatio_core::grid::InstanceSummary;
 use rustatio_core::logger::{InstanceContext, with_instance_context};
+use rustatio_core::proxy::TrackerHttpClient;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,7 +25,7 @@ pub struct AppState {
     pub instances: Arc<RwLock<HashMap<String, FakerInstance>>>,
     pub settings: Arc<Settings>,
     pub(super) peer_port: Arc<PeerPort>,
-    pub(super) http_client: Arc<RwLock<reqwest::Client>>,
+    pub(super) http_client: Arc<RwLock<TrackerHttpClient>>,
     pub catalog: Arc<rustatio_core::torrent::CatalogService>,
     pub log_sender: broadcast::Sender<LogEvent>,
     pub instance_sender: broadcast::Sender<InstanceEvent>,

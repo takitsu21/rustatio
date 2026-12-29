@@ -62,6 +62,21 @@ const RETRY = 'Rustatio will try again on its own.';
 // The first match wins, so the precise causes come before the general ones.
 const TRACKER_PROBLEMS = [
   [
+    /Proxy error: .*(?:407|proxy authorization|user\/pass|authentication|credentials)/i,
+    'The proxy refused the login',
+    'Check the username and password in the connection settings, or in HTTP_PROXY and HTTPS_PROXY if you use them.',
+  ],
+  [
+    /Proxy error: .*connection not allowed/,
+    'The proxy refused to connect to the tracker',
+    'Its rules do not allow this address or port.',
+  ],
+  [
+    /Proxy error/,
+    'Could not connect to the proxy',
+    'Check that it is running, and its address in the connection settings, or in HTTP_PROXY and HTTPS_PROXY if you use them.',
+  ],
+  [
     /dns error|failed to lookup|name or service not known/i,
     'Could not reach the tracker',
     'Its address was not found. Check your internet connection, VPN or proxy.',
