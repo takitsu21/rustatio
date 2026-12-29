@@ -113,6 +113,9 @@ pub struct InstanceSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tracker_retry_at_ms: Option<u64>,
     pub tags: Vec<String>,
+    /// Extra proxy given to this torrent, or none for the default one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy_id: Option<String>,
     pub total_size: u64,
     pub uploaded: u64,
     pub downloaded: u64,
@@ -141,7 +144,7 @@ pub struct InstanceSummary {
 
 impl InstanceSummary {
     /// Fill everything known from the torrent and its stats. The host sets
-    /// `tags`, `source` and `created_at`, which are left empty here.
+    /// `tags`, `proxy_id`, `source` and `created_at`, which are left empty here.
     pub fn from_stats(id: String, torrent: &TorrentSummary, stats: &FakerStats) -> Self {
         Self {
             id,
@@ -154,6 +157,7 @@ impl InstanceSummary {
             tracker_retry_attempt: stats.tracker_retry_attempt,
             tracker_retry_at_ms: stats.tracker_retry_at_ms,
             tags: Vec::new(),
+            proxy_id: None,
             total_size: torrent.total_size,
             uploaded: stats.uploaded,
             downloaded: stats.downloaded,
@@ -300,6 +304,7 @@ mod tests {
             tracker_retry_attempt: 0,
             tracker_retry_at_ms: None,
             tags: Vec::new(),
+            proxy_id: None,
             total_size: 0,
             uploaded: 0,
             downloaded: 0,

@@ -10,6 +10,8 @@ pub mod persistence;
 pub mod protocol;
 pub mod proxy;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod proxy_pool;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod retry;
 pub mod torrent;
 pub mod validation;

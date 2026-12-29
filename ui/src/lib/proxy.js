@@ -138,6 +138,54 @@ export function settingsFromForm(form) {
   };
 }
 
+/** Short label such as `SOCKS5 10.0.0.2:1080`, without any credentials. */
+export function describeProxy(url) {
+  const { type, host, port } = parseProxyUrl(url);
+  return host ? `${PROXY_TYPES.find(entry => entry.id === type).label} ${host}:${port}` : url;
+}
+
+/** A named proxy to save. Without a name, its address is used. */
+export function proxyFromForm(id, name, form) {
+  const { url, username, password } = settingsFromForm(form);
+  return {
+    id: id ?? `proxy-${Date.now()}`,
+    name: name.trim() || `${form.host.trim()}:${String(form.port).trim()}`,
+    url,
+    username,
+    password,
+  };
+}
+
+/** The pool with this proxy added, or replaced when it is already listed. */
+export function withProxy(pool, proxy) {
+  const listed = pool.proxies.some(item => item.id === proxy.id);
+  const proxies = listed
+    ? pool.proxies.map(item => (item.id === proxy.id ? proxy : item))
+    : [...pool.proxies, proxy];
+  return { ...pool, proxies };
+}
+
+/** Spreading stops with the last proxy, so adding one later does not turn it back on. */
+export function withoutProxy(pool, id) {
+  const proxies = pool.proxies.filter(item => item.id !== id);
+  return { proxies, spread_new: pool.spread_new && proxies.length > 0 };
+}
+
+/** How many torrents use each proxy, by proxy id. */
+export function proxyUsage(instances) {
+  const usage = new Map();
+  for (const { proxyId } of instances) {
+    if (proxyId) usage.set(proxyId, (usage.get(proxyId) ?? 0) + 1);
+  }
+  return usage;
+}
+
+/** The proxy id all instances share, null for the default proxy, undefined when they differ. */
+export function sharedProxy(instances) {
+  const ids = new Set(instances.map(({ proxyId }) => proxyId ?? null));
+  return ids.size === 1 ? [...ids][0] : undefined;
+}
+
 // Tauri rejects commands with plain string errors, while server/browser code
 // throws Error objects. Normalize both so dialogs never show "undefined".
 export function errorText(error) {

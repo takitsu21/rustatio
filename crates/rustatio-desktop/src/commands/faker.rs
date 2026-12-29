@@ -40,6 +40,7 @@ struct StartSetup {
     created_at: u64,
     source: InstanceSource,
     seed_time: Duration,
+    proxy_id: Option<String>,
 }
 
 async fn prepare_start_setup(
@@ -50,7 +51,9 @@ async fn prepare_start_setup(
     config: &FakerConfig,
 ) -> StartSetup {
     let mut config_with_cumulative = config.clone();
+    let picked = state.pick_proxy(&[]).await;
     let fakers = state.fakers.read().await;
+    let proxy_id = fakers.get(&instance_id).map_or(picked, |existing| existing.proxy_id.clone());
 
     let mut seed_time = Duration::ZERO;
     let (tags, created_at, source) = match fakers.get(&instance_id) {
@@ -83,7 +86,7 @@ async fn prepare_start_setup(
         None => (vec![], crate::state::now_secs(), InstanceSource::Manual),
     };
 
-    StartSetup { config: config_with_cumulative, tags, created_at, source, seed_time }
+    StartSetup { config: config_with_cumulative, tags, created_at, source, seed_time, proxy_id }
 }
 
 async fn build_and_start_faker(
@@ -93,7 +96,7 @@ async fn build_and_start_faker(
     torrent: &Arc<TorrentInfo>,
     setup: &StartSetup,
 ) -> Result<RatioFaker, String> {
-    let http_client = state.http_client().await;
+    let http_client = state.client_for(setup.proxy_id.as_deref()).await?;
     let context = Arc::new(InstanceContext::new(instance_id, &torrent.name));
     let built = with_instance_context(&context, || {
         RatioFaker::new(Arc::clone(torrent), setup.config.clone(), Some(http_client))
@@ -160,6 +163,7 @@ pub async fn start_faker(
             tags: setup.tags,
             created_at: setup.created_at,
             source: setup.source,
+            proxy_id: setup.proxy_id,
         },
     );
 

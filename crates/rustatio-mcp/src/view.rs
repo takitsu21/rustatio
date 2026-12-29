@@ -222,6 +222,7 @@ mod tests {
             tracker_retry_attempt: 0,
             tracker_retry_at_ms: None,
             tags: vec![tag.to_string()],
+            proxy_id: None,
             total_size: 1,
             uploaded: 0,
             downloaded: 0,

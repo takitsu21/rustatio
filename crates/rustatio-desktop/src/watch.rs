@@ -41,10 +41,10 @@ impl WatchEngine for DesktopWatchEngine {
 
     async fn create_instance(&self, instance: NewInstance) -> Result<(), String> {
         let id = instance.id.parse::<u32>().map_err(|_| "Invalid instance id")?;
-        let created = self
-            .state
-            .build_instance(id, instance.info, instance.config, InstanceSource::WatchFolder)
-            .await?;
+        let proxy_id = self.state.pick_proxy(&[]).await;
+        let mut created =
+            self.state.build_instance(id, instance.info, instance.config, proxy_id).await?;
+        created.source = InstanceSource::WatchFolder;
         self.state.fakers.write().await.insert(id, created);
         Ok(())
     }

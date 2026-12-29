@@ -15,6 +15,8 @@ pub struct FakerInstance {
     pub created_at: u64,
     pub source: InstanceSource,
     pub tags: Vec<String>,
+    /// Extra proxy given to this torrent, or none for the default one.
+    pub proxy_id: Option<String>,
 }
 
 #[derive(Clone)]

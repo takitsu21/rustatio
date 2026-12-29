@@ -1,14 +1,17 @@
 //! Settings shared by every instance: defaults, presets, workflows, watch folder, proxy and MCP.
 
 use crate::error::AppError;
+use crate::instance::FakerInstance;
 use crate::persistence::{CustomPreset, DefaultPreset, McpSettings, PersistedState, WatchSettings};
 use crate::state::AppState;
-use rustatio_core::faker::{FakerConfig, RatioFakerHandle};
+use rustatio_core::faker::FakerConfig;
 use rustatio_core::proxy;
 use rustatio_core::proxy::{ProxySettings, TrackerHttpClient};
+use rustatio_core::proxy_pool::{ProxyPool, ProxyRoutes, ProxyTarget};
 use rustatio_core::workflow::Library;
+use std::collections::HashSet;
 use std::sync::Arc;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
 #[derive(Clone, Default)]
 pub struct Settings {
@@ -18,6 +21,9 @@ pub struct Settings {
     pub workflows: Arc<RwLock<Library>>,
     pub watch: Arc<RwLock<Option<WatchSettings>>>,
     pub proxy: Arc<RwLock<Option<ProxySettings>>>,
+    pub proxies: Arc<RwLock<ProxyRoutes>>,
+    /// Held while proxies or their assignments change, so that changes apply one by one.
+    pub proxy_changes: Arc<Mutex<()>>,
     pub mcp: Arc<RwLock<McpSettings>>,
 }
 
@@ -30,6 +36,8 @@ impl Settings {
             workflows: Arc::new(RwLock::new(saved.workflows.clone())),
             watch: Arc::new(RwLock::new(saved.watch_settings.clone())),
             proxy: Arc::new(RwLock::new(saved.proxy_settings.clone())),
+            proxies: Arc::new(RwLock::new(ProxyRoutes::restore(saved.proxy_pool.clone()))),
+            proxy_changes: Arc::default(),
             mcp: Arc::new(RwLock::new(saved.mcp.clone())),
         }
     }
@@ -42,6 +50,7 @@ impl Settings {
         let workflows = self.workflows.read().await.clone();
         let watch_settings = self.watch.read().await.clone();
         let proxy_settings = self.proxy.read().await.clone();
+        let proxy_pool = self.proxies.read().await.pool().clone();
         let mcp = self.mcp.read().await.clone();
 
         PersistedState {
@@ -51,6 +60,7 @@ impl Settings {
             workflows,
             watch_settings,
             proxy_settings,
+            proxy_pool,
             mcp,
             ..PersistedState::new()
         }
@@ -63,6 +73,7 @@ impl Settings {
         let workflows = self.workflows.blocking_read().clone();
         let watch_settings = self.watch.blocking_read().clone();
         let proxy_settings = self.proxy.blocking_read().clone();
+        let proxy_pool = self.proxies.blocking_read().pool().clone();
         let mcp = self.mcp.blocking_read().clone();
 
         PersistedState {
@@ -72,6 +83,7 @@ impl Settings {
             workflows,
             watch_settings,
             proxy_settings,
+            proxy_pool,
             mcp,
             ..PersistedState::new()
         }
@@ -158,6 +170,7 @@ impl AppState {
     /// Validate, persist and apply new proxy settings to the shared client and
     /// all instances.
     pub async fn set_proxy_settings(&self, settings: ProxySettings) -> Result<(), AppError> {
+        let _change = self.settings.proxy_changes.lock().await;
         settings.validate().map_err(AppError::Invalid)?;
 
         let proxy = settings.is_configured().then_some(&settings);
@@ -171,20 +184,109 @@ impl AppState {
             return Err(err);
         }
 
-        *self.http_client.write().await = client.clone();
-        self.apply_http_client(client).await;
+        *self.http_client.write().await = client;
+        self.refresh_clients(|_, instance| instance.proxy_id.is_none()).await;
 
         Ok(())
     }
 
-    async fn apply_http_client(&self, client: TrackerHttpClient) {
-        let fakers: Vec<Arc<RatioFakerHandle>> = {
+    /// Proxy for a new torrent, or `None` for the default one. `pending` holds the
+    /// instances of the same batch that are not listed yet.
+    pub async fn pick_proxy(&self, pending: &[(u32, FakerInstance)]) -> Option<String> {
+        let fakers = self.fakers.read().await;
+        let instances = fakers.values().chain(pending.iter().map(|(_, instance)| instance));
+        let used = instances.map(|instance| instance.proxy_id.as_deref());
+        self.settings.proxies.read().await.pick_new(used)
+    }
+
+    /// Client for a torrent: its own proxy, or the default one.
+    pub async fn client_for(&self, proxy_id: Option<&str>) -> Result<TrackerHttpClient, AppError> {
+        match proxy_id {
+            Some(id) => self.settings.proxies.read().await.client(id).map_err(AppError::Invalid),
+            None => Ok(self.http_client().await),
+        }
+    }
+
+    pub async fn proxy_pool(&self) -> ProxyPool {
+        self.settings.proxies.read().await.pool().clone()
+    }
+
+    /// Validate, persist and apply the extra proxies, then reconnect the torrents using them.
+    pub async fn set_proxy_pool(&self, pool: ProxyPool) -> Result<(), AppError> {
+        let _change = self.settings.proxy_changes.lock().await;
+        let routes = ProxyRoutes::new(pool).map_err(AppError::Invalid)?;
+        {
             let instances = self.fakers.read().await;
-            instances.values().map(|instance| Arc::clone(&instance.faker)).collect()
+            let used = instances.values().map(|instance| instance.proxy_id.as_deref());
+            let current = self.settings.proxies.read().await;
+            current.pool().check_removals(routes.pool(), used).map_err(AppError::Invalid)?;
+        }
+
+        let previous = std::mem::replace(&mut *self.settings.proxies.write().await, routes);
+        if let Err(err) = self.save_state().await {
+            *self.settings.proxies.write().await = previous;
+            return Err(err);
+        }
+
+        self.refresh_clients(|_, instance| instance.proxy_id.is_some()).await;
+        Ok(())
+    }
+
+    /// Give the selected torrents a proxy. Running ones use it from their next request.
+    /// Returns how many were found.
+    pub async fn assign_proxy(&self, ids: &[u32], target: &ProxyTarget) -> Result<usize, AppError> {
+        let _change = self.settings.proxy_changes.lock().await;
+        let selected: HashSet<&u32> = ids.iter().collect();
+        let updated = {
+            let mut instances = self.fakers.write().await;
+            let routes = self.settings.proxies.read().await;
+            routes.check(target).map_err(AppError::Invalid)?;
+
+            // Clear the selection first, so that spreading it again starts even.
+            for id in &selected {
+                if let Some(instance) = instances.get_mut(*id) {
+                    instance.proxy_id = None;
+                }
+            }
+            let mut updated = 0;
+            for id in &selected {
+                let used = instances.values().map(|instance| instance.proxy_id.as_deref());
+                let proxy_id = routes.resolve(target, used);
+                if let Some(instance) = instances.get_mut(*id) {
+                    instance.proxy_id = proxy_id;
+                    updated += 1;
+                }
+            }
+            drop(routes);
+            updated
         };
 
-        for faker in fakers {
-            if let Err(err) = faker.set_http_client(Some(client.clone())).await {
+        self.refresh_clients(|id, _| selected.contains(id)).await;
+        if updated > 0 {
+            self.save_applied_change().await;
+        }
+        Ok(updated)
+    }
+
+    /// Give matching instances the client of their current proxy.
+    async fn refresh_clients(&self, matches: impl Fn(&u32, &FakerInstance) -> bool + Send + Sync) {
+        let targets: Vec<_> = self
+            .fakers
+            .read()
+            .await
+            .iter()
+            .filter(|(id, instance)| matches(id, instance))
+            .map(|(_, instance)| (Arc::clone(&instance.faker), instance.proxy_id.clone()))
+            .collect();
+
+        for (faker, proxy_id) in targets {
+            let applied = match self.client_for(proxy_id.as_deref()).await {
+                Ok(client) => {
+                    faker.set_http_client(Some(client)).await.map_err(|err| err.to_string())
+                }
+                Err(err) => Err(err.to_string()),
+            };
+            if let Err(err) = applied {
                 log::warn!("Failed to apply proxy settings to an instance: {err}");
             }
         }

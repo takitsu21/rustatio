@@ -16,6 +16,7 @@ use crate::api::{
 };
 use crate::services::gluetun::GluetunClient;
 use rustatio_core::proxy::ProxySettings;
+use rustatio_core::proxy_pool::ProxyPool;
 use std::time::Duration;
 
 #[derive(Serialize, ToSchema)]
@@ -128,6 +129,7 @@ pub fn router() -> Router<ServerState> {
         .route("/network/status", get(get_network_status))
         .route("/network/proxy", get(get_proxy).put(set_proxy))
         .route("/network/proxy/test", post(test_proxy))
+        .route("/network/proxies", get(get_proxies).put(set_proxies))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -193,6 +195,46 @@ pub async fn test_proxy(Json(settings): Json<ProxySettings>) -> Response {
     let proxy = settings.is_configured().then_some(&settings);
     match rustatio_core::proxy::fetch_public_ip(proxy).await {
         Ok(ip) => ApiSuccess::response(ProxyTestResponse { ip }),
+        Err(e) => ApiError::response(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/network/proxies",
+    tag = "network",
+    summary = "Get the extra proxies",
+    description = "Returns the named proxies that torrents can use instead of the default one, and whether new torrents are spread over them.",
+    security(("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "Proxies retrieved", body = ApiSuccess<Object>),
+        (status = 401, description = "Unauthorized", body = ApiError)
+    )
+)]
+pub async fn get_proxies(State(state): State<ServerState>) -> Response {
+    ApiSuccess::response(state.app.proxy_pool().await)
+}
+
+#[utoipa::path(
+    put,
+    path = "/network/proxies",
+    tag = "network",
+    summary = "Update the extra proxies",
+    description = "Replaces the list of named proxies and applies it to the torrents using them. A proxy that torrents still use cannot be removed.",
+    security(("bearer_auth" = [])),
+    request_body(content = Object, description = "Proxies, and whether new torrents are spread over them"),
+    responses(
+        (status = 200, description = "Proxies saved", body = ApiSuccess<EmptyData>),
+        (status = 400, description = "Invalid proxy, or removal of a proxy in use", body = ApiError),
+        (status = 401, description = "Unauthorized", body = ApiError)
+    )
+)]
+pub async fn set_proxies(
+    State(state): State<ServerState>,
+    Json(pool): Json<ProxyPool>,
+) -> Response {
+    match state.app.set_proxy_pool(pool).await {
+        Ok(()) => ApiSuccess::response(EmptyData {}),
         Err(e) => ApiError::response(StatusCode::BAD_REQUEST, e),
     }
 }

@@ -748,6 +748,16 @@ const serverApi = {
       body: JSON.stringify(settings),
     });
   },
+  // Named proxies that torrents can use instead of the default one
+  getProxies: async () => {
+    return serverFetch('/network/proxies', { method: 'GET' });
+  },
+  setProxies: async pool => {
+    await serverFetch('/network/proxies', { method: 'PUT', body: JSON.stringify(pool) });
+  },
+  gridProxy: async (ids, proxy) => {
+    return serverFetch('/grid/proxy', { method: 'POST', body: JSON.stringify({ ids, proxy }) });
+  },
   testProxy: async settings => {
     return serverFetch('/network/proxy/test', {
       method: 'POST',
@@ -1040,6 +1050,18 @@ const tauriApi = {
   setProxySettings: async settings => {
     const { invoke } = await import('@tauri-apps/api/core');
     return invoke('set_proxy_settings', { settings });
+  },
+  getProxies: async () => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke('get_proxies');
+  },
+  setProxies: async pool => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke('set_proxies', { pool });
+  },
+  gridProxy: async (ids, proxy) => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke('grid_proxy', { ids: ids.map(Number), proxy });
   },
   testProxy: async settings => {
     const { invoke } = await import('@tauri-apps/api/core');

@@ -67,6 +67,7 @@ struct ExistingInstanceState {
     created_at: u64,
     source: InstanceSource,
     tags: Vec<String>,
+    proxy_id: Option<String>,
     completion_percent: Option<f64>,
     seed_time: Duration,
 }
@@ -75,6 +76,7 @@ fn build_summary(id: &str, instance: &FakerInstance, stats: &FakerStats) -> Inst
     let watch_folder = matches!(instance.source, InstanceSource::WatchFolder);
     InstanceSummary {
         tags: instance.tags.clone(),
+        proxy_id: instance.proxy_id.clone(),
         source: rustatio_core::faker::source_label(watch_folder).to_string(),
         created_at: instance.created_at,
         ..InstanceSummary::from_stats(id.to_string(), &instance.summary, stats)
@@ -150,7 +152,13 @@ impl AppState {
             let summary = Arc::new(persisted.torrent.clone());
             let torrent = Arc::new(persisted.torrent.to_info());
 
-            let http_client = self.http_client().await;
+            let http_client = match self.client_for(persisted.proxy_id.as_deref()).await {
+                Ok(client) => client,
+                Err(e) => {
+                    tracing::error!("Failed to restore instance {}: {}", id, e);
+                    continue;
+                }
+            };
             let log_context = Arc::new(InstanceContext::new(id, &torrent.name));
             let built = with_instance_context(&log_context, || {
                 rustatio_core::faker::RatioFaker::new(
@@ -191,6 +199,7 @@ impl AppState {
                         created_at: persisted.created_at,
                         source: persisted.source,
                         tags: persisted.tags.clone(),
+                        proxy_id: persisted.proxy_id.clone(),
                     };
 
                     instance.faker.restore_snapshot(restored_stats).await;
@@ -280,6 +289,7 @@ impl AppState {
                     updated_at: 0,
                     source: instance.source,
                     tags: instance.tags.clone(),
+                    proxy_id: instance.proxy_id.clone(),
                     runtime: Some(runtime_from_stats(&stats)),
                 },
             );
@@ -325,7 +335,8 @@ impl AppState {
         config: rustatio_core::faker::FakerConfig,
     ) -> Result<(), ServiceError> {
         let faker_config = Self::faker_config_for_instance(instance, &config);
-        instance.faker.update_config(faker_config, Some(self.http_client().await)).await?;
+        let client = self.client_for(instance.proxy_id.as_deref()).await?;
+        instance.faker.update_config(faker_config, Some(client)).await?;
         instance.config = config;
         Ok(())
     }
@@ -832,10 +843,17 @@ impl AppState {
                 created_at: existing.created_at,
                 source: existing.source,
                 tags: existing.tags.clone(),
+                proxy_id: existing.proxy_id.clone(),
                 completion_percent: Some(stats.torrent_completion),
                 seed_time: stats.total_seed_time,
             };
         }
+
+        // Loading another torrent into an instance keeps the proxy it was given.
+        let proxy_id = match instances.get(&context.id) {
+            Some(existing) => existing.proxy_id.clone(),
+            None => self.pick_proxy(&instances).await,
+        };
 
         ExistingInstanceState {
             cumulative_uploaded: 0,
@@ -843,6 +861,7 @@ impl AppState {
             created_at: now_timestamp(),
             source: context.source,
             tags: Vec::new(),
+            proxy_id,
             completion_percent: None,
             seed_time: Duration::ZERO,
         }
@@ -871,7 +890,7 @@ impl AppState {
         existing: ExistingInstanceState,
     ) -> Result<FakerInstance, ServiceError> {
         let torrent_info_hash = context.torrent.info_hash;
-        let http_client = self.http_client().await;
+        let http_client = self.client_for(existing.proxy_id.as_deref()).await?;
         let log_context = Arc::new(InstanceContext::new(&context.id, &context.torrent.name));
         let faker = with_instance_context(&log_context, || {
             rustatio_core::faker::RatioFaker::new(
@@ -893,6 +912,7 @@ impl AppState {
             created_at: existing.created_at,
             source: existing.source,
             tags: existing.tags,
+            proxy_id: existing.proxy_id,
         })
     }
 
@@ -965,6 +985,7 @@ mod tests {
     use crate::services::persistence::{CustomPreset, DefaultPreset};
     use rustatio_core::faker::{FakerConfig, PostStopAction, PresetSettings};
     use rustatio_core::proxy::ProxySettings;
+    use rustatio_core::proxy_pool::{NamedProxy, ProxyPool, ProxyTarget};
     use rustatio_core::torrent::ClientType;
     use std::collections::BTreeSet;
     use std::time::Duration;
@@ -1024,6 +1045,7 @@ mod tests {
             created_at: 0,
             source,
             tags: Vec::new(),
+            proxy_id: None,
             completion_percent: None,
             seed_time: Duration::ZERO,
         };
@@ -1671,6 +1693,53 @@ mod tests {
         let restored = AppState::new(&dir);
         restored.restore().await;
         assert_eq!(restored.proxy_settings().await, settings);
+    }
+
+    #[tokio::test]
+    async fn torrents_keep_their_proxy_across_restarts() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path().to_string_lossy().to_string();
+        let proxy = |id: &str| NamedProxy {
+            id: id.to_string(),
+            name: id.to_string(),
+            url: "socks5h://127.0.0.1:1080".to_string(),
+            ..NamedProxy::default()
+        };
+        let pool = ProxyPool { spread_new: true, proxies: vec![proxy("a"), proxy("b")] };
+
+        let state = AppState::new(&dir);
+        state.set_proxy_pool(pool.clone()).await?;
+        for (id, hash) in [("one", 1), ("two", 2), ("three", 3)] {
+            state.create_instance(id, torrent_with_hash(hash), FakerConfig::default()).await?;
+        }
+        let target = ProxyTarget::Default;
+        assert_eq!(state.assign_proxy(&["three".to_string()], &target).await?, 1);
+        // Loading another torrent into an instance keeps its proxy.
+        state.create_instance("two", torrent_with_hash(9), FakerConfig::default()).await?;
+
+        let restored = AppState::new(&dir);
+        restored.restore().await;
+        assert_eq!(restored.proxy_pool().await, pool);
+        let mut assigned: Vec<_> = restored
+            .list_instance_summaries()
+            .await
+            .into_iter()
+            .map(|item| (item.id, item.proxy_id))
+            .collect();
+        assigned.sort();
+        assert_eq!(
+            assigned,
+            [
+                ("one".to_string(), Some("a".to_string())),
+                ("three".to_string(), None),
+                ("two".to_string(), Some("b".to_string())),
+            ]
+        );
+
+        let without_a = ProxyPool { proxies: vec![proxy("b")], ..pool.clone() };
+        assert!(restored.set_proxy_pool(without_a).await.is_err());
+        assert_eq!(restored.proxy_pool().await, pool);
+        Ok(())
     }
 
     #[tokio::test]

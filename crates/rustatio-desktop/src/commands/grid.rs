@@ -11,6 +11,7 @@ use crate::logging::{format_instance_message, log_and_emit};
 use crate::state::AppState;
 use rustatio_core::faker::RatioFakerHandle;
 use rustatio_core::grid::GridImportSettings;
+use rustatio_core::proxy_pool::ProxyTarget;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -420,6 +421,15 @@ pub async fn grid_tag(
 }
 
 #[tauri::command]
+pub async fn grid_proxy(
+    ids: Vec<u32>,
+    proxy: ProxyTarget,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    Ok(state.assign_proxy(&ids, &proxy).await?)
+}
+
+#[tauri::command]
 pub async fn set_instance_tags(
     instance_id: u32,
     tags: Vec<String>,
@@ -500,6 +510,7 @@ mod tests {
                 cumulative_uploaded: 50,
                 cumulative_downloaded: 25,
                 tags: vec![],
+                proxy_id: None,
                 created_at: 1,
                 source: InstanceSource::Manual,
             },
@@ -586,7 +597,7 @@ mod tests {
             rustatio_core::reqwest::Client::builder().no_proxy().build()?.into();
         let info = TorrentInfo { announce, ..torrent() };
         let config = FakerConfig { port, ..FakerConfig::default() };
-        let instance = state.build_instance(5, info, config, InstanceSource::Manual).await?;
+        let instance = state.build_instance(5, info, config, None).await?;
         let faker = Arc::clone(&instance.faker);
         state.fakers.write().await.insert(5, instance);
 

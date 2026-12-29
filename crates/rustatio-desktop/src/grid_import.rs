@@ -4,7 +4,6 @@ use crate::instance::FakerInstance;
 use crate::state::AppState;
 use rustatio_core::grid::GridImportSettings;
 use rustatio_core::torrent::{TorrentInfo, hex_info_hash};
-use rustatio_watch::types::InstanceSource;
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -130,7 +129,8 @@ async fn build_instances(
     for (id, torrent) in (first_id..=u32::MAX).zip(torrents) {
         let name = torrent.name.clone();
         let config = settings.faker_config(&*state.settings.workflows.read().await);
-        match state.build_instance(id, torrent, config, InstanceSource::Manual).await {
+        let proxy_id = state.pick_proxy(&instances).await;
+        match state.build_instance(id, torrent, config, proxy_id).await {
             Ok(mut instance) => {
                 instance.tags.clone_from(&settings.tags);
                 instances.push((id, instance));
@@ -168,6 +168,42 @@ mod tests {
     use super::*;
     use crate::persistence;
     use crate::state::{StateFile, test_app_state};
+    use rustatio_core::proxy_pool::{NamedProxy, ProxyPool, ProxyTarget};
+
+    #[tokio::test]
+    async fn one_import_is_spread_over_the_proxies() -> Result<(), Box<dyn std::error::Error>> {
+        let _file = StateFile::new().await?;
+        let state = test_app_state();
+        let proxy = |id: &str| NamedProxy {
+            id: id.to_string(),
+            name: id.to_string(),
+            url: "socks5h://127.0.0.1:1080".to_string(),
+            ..NamedProxy::default()
+        };
+        let pool = ProxyPool { spread_new: true, proxies: vec![proxy("a"), proxy("b")] };
+        state.set_proxy_pool(pool.clone()).await?;
+
+        let folder = tempfile::tempdir()?;
+        for name in ["one", "two", "three", "four"] {
+            std::fs::write(folder.path().join(format!("{name}.torrent")), torrent_bytes(name))?;
+        }
+        let paths = torrent_files(folder.path())?;
+        let report = import_files(&state, paths, &GridImportSettings::default()).await;
+        assert_eq!(report.imported.len(), 4);
+
+        let saved = persistence::load_state();
+        assert_eq!(saved.proxy_pool, pool);
+        let count = |id: &str| {
+            saved.instances.values().filter(|item| item.proxy_id.as_deref() == Some(id)).count()
+        };
+        assert_eq!((count("a"), count("b")), (2, 2));
+
+        let ids: Vec<u32> = report.imported.iter().map(|item| item.id).collect();
+        assert!(state.set_proxy_pool(ProxyPool::default()).await.is_err());
+        assert_eq!(state.assign_proxy(&ids, &ProxyTarget::Default).await?, 4);
+        state.set_proxy_pool(ProxyPool::default()).await?;
+        Ok(())
+    }
 
     fn torrent_bytes(name: &str) -> Vec<u8> {
         format!(

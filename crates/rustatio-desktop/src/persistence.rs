@@ -1,5 +1,6 @@
 use rustatio_core::faker::{FakerConfig, FakerState};
 use rustatio_core::proxy::ProxySettings;
+use rustatio_core::proxy_pool::ProxyPool;
 use rustatio_core::torrent::TorrentSummary;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -27,6 +28,8 @@ pub struct PersistedInstance {
     pub tags: Vec<String>,
     #[serde(default)]
     pub from_watch_folder: bool,
+    #[serde(default)]
+    pub proxy_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -54,6 +57,8 @@ pub struct PersistedState {
     #[serde(default)]
     pub proxy_settings: Option<ProxySettings>,
     #[serde(default)]
+    pub proxy_pool: ProxyPool,
+    #[serde(default)]
     pub mcp: McpSettings,
     pub version: u32,
 }
@@ -69,6 +74,7 @@ impl PersistedState {
             workflows: rustatio_core::workflow::Library::default(),
             watch_settings: None,
             proxy_settings: None,
+            proxy_pool: ProxyPool::default(),
             mcp: McpSettings::default(),
             version: 1,
         }

@@ -353,6 +353,7 @@ mod tests {
                 cumulative_uploaded: 0,
                 cumulative_downloaded: 0,
                 tags: Vec::new(),
+                proxy_id: None,
                 created_at: 0,
                 source,
             },
