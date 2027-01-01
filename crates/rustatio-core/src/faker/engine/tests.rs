@@ -1,5 +1,6 @@
 use super::*;
 use crate::faker::*;
+use crate::test_util::{ANNOUNCE, fake_tracker, fixed_tracker};
 use crate::torrent::ClientType;
 
 fn torrent_with_announce(hash: [u8; 20], announce: impl Into<String>) -> Arc<TorrentInfo> {
@@ -37,17 +38,22 @@ fn test_faker_config_default() {
 #[tokio::test]
 async fn cancelled_stop_announce_leaves_a_stopped_snapshot()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let torrent =
-        torrent_with_announce([16; 20], format!("http://{}/announce", listener.local_addr()?));
+    let requested = Arc::new(tokio::sync::Notify::new());
+    let client = fake_tracker({
+        let requested = Arc::clone(&requested);
+        move |_| {
+            requested.notify_one();
+            std::future::pending()
+        }
+    });
     let config =
         FakerConfig { post_stop_action: PostStopAction::StopSeeding, ..FakerConfig::default() };
-    let mut faker = RatioFaker::new(torrent, config, None)?;
+    let mut faker = RatioFaker::new(torrent([16; 20]), config, Some(client))?;
     faker.stats.state = FakerState::Running;
     let handle = RatioFakerHandle::new(1, faker);
     tokio::select! {
         result = handle.apply_post_stop_action(0) => return Err(format!("unexpected completion: {result:?}").into()),
-        connection = tokio::time::timeout(Duration::from_secs(3), listener.accept()) => { connection??; }
+        () = requested.notified() => {}
     }
     assert!(matches!(handle.stats_snapshot().state, FakerState::Stopped));
     assert!(handle.stats_snapshot().stop_condition_met);
@@ -694,26 +700,12 @@ fn removed_torrents_are_not_retried() {
 async fn start_with_warning(
     warning: &str,
 ) -> std::result::Result<RatioFaker, Box<dyn std::error::Error>> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let torrent =
-        torrent_with_announce([18; 20], format!("http://{}/announce", listener.local_addr()?));
     let body = format!(
         "d8:completei0e10:incompletei0e8:intervali1800e15:warning message{}:{warning}e",
         warning.len()
     );
-    tokio::spawn(async move {
-        if let Ok((mut stream, _)) = listener.accept().await {
-            let _ = stream.read(&mut [0u8; 2048]).await;
-            let head = "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length:";
-            let _ =
-                stream.write_all(format!("{head} {}\r\n\r\n{body}", body.len()).as_bytes()).await;
-        }
-    });
-
-    let client = reqwest::Client::builder().no_proxy().build()?.into();
-    let mut faker = RatioFaker::new(torrent, FakerConfig::default(), Some(client))?;
+    let client = fixed_tracker(body);
+    let mut faker = RatioFaker::new(torrent([18; 20]), FakerConfig::default(), Some(client))?;
     faker.start().await?;
     Ok(faker)
 }
@@ -767,23 +759,8 @@ fn tracker_invalid_stops_faker_and_clears_runtime_rates() {
 #[tokio::test]
 async fn unreadable_tracker_response_is_retried()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let torrent =
-        torrent_with_announce([17; 20], format!("http://{}/announce", listener.local_addr()?));
-    tokio::spawn(async move {
-        if let Ok((mut stream, _)) = listener.accept().await {
-            let _ = stream.read(&mut [0u8; 2048]).await;
-            let body = "<html>Bad gateway</html>";
-            let head = "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length:";
-            let _ =
-                stream.write_all(format!("{head} {}\r\n\r\n{body}", body.len()).as_bytes()).await;
-        }
-    });
-
-    let client = reqwest::Client::builder().no_proxy().build()?.into();
-    let mut faker = RatioFaker::new(torrent, FakerConfig::default(), Some(client))?;
+    let client = fixed_tracker("<html>Bad gateway</html>");
+    let mut faker = RatioFaker::new(torrent([17; 20]), FakerConfig::default(), Some(client))?;
     faker.start().await?;
 
     assert_eq!(faker.stats.tracker_error.as_deref(), Some(TRACKER_UNAVAILABLE));
@@ -1217,29 +1194,11 @@ fn successful_scrape_does_not_cancel_a_pending_announce_retry() -> Result<()> {
 #[tokio::test]
 async fn tracker_recovery_announces_and_returns_to_running()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let announce = format!("http://{}/announce", listener.local_addr()?);
-    let server = tokio::spawn(async move {
-        let (mut stream, _) = listener.accept().await?;
-        let mut request = [0u8; 2048];
-        let _ = stream.read(&mut request).await?;
-        let body = "d8:completei5e10:incompletei3e8:intervali1800ee";
-        let head = format!(
-            "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
-            body.len()
-        );
-        stream.write_all(format!("{head}{body}").as_bytes()).await
-    });
-
-    let torrent = torrent_with_announce([28u8; 20], announce);
-    let client = reqwest::Client::builder().no_proxy().build()?.into();
-    let mut faker = RatioFaker::new(torrent, FakerConfig::default(), Some(client))?;
+    let client = fixed_tracker(ANNOUNCE);
+    let mut faker = RatioFaker::new(torrent([28u8; 20]), FakerConfig::default(), Some(client))?;
     faker.mark_tracker_invalid(TRACKER_UNAVAILABLE);
 
     let stats = faker.recover_tracker().await?;
-    server.await??;
 
     assert_eq!(stats.state, FakerState::Running);
     assert_eq!(stats.announce_count, 1);

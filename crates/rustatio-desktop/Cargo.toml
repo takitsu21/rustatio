@@ -45,6 +45,7 @@ env_logger = "0.11"
 tauri-build = { version = "2.0", features = [] }
 
 [dev-dependencies]
+rustatio-core = { path = "../rustatio-core", features = ["test-util"] }
 tempfile = "=3.27.0"
 
 [lints]

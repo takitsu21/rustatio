@@ -61,5 +61,7 @@ mime_guess = "2"
 
 [dev-dependencies]
 base64 = "=0.23.1"
+rustatio-core = { path = "../rustatio-core", features = ["test-util"] }
+
 [lints]
 workspace = true

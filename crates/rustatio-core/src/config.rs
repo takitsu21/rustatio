@@ -286,12 +286,6 @@ impl AppConfig {
 mod tests {
     use super::*;
 
-    fn temp_path(name: &str) -> PathBuf {
-        let mut path = std::env::temp_dir();
-        path.push(name);
-        path
-    }
-
     #[test]
     fn test_default_config() {
         let config = AppConfig::default();
@@ -320,25 +314,25 @@ mod tests {
     #[test]
     fn test_save_and_load_roundtrip() -> Result<()> {
         let config = AppConfig::default();
-        let path = temp_path("rustatio_config_test.toml");
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("rustatio_config_test.toml");
         config.save(&path)?;
 
         let loaded = AppConfig::load(&path)?;
         assert_eq!(loaded.client.default_port, 6881);
         assert_eq!(loaded.faker.default_upload_rate, 50.0);
 
-        std::fs::remove_file(&path)?;
         Ok(())
     }
 
     #[test]
     fn test_load_invalid_toml() -> Result<()> {
-        let path = temp_path("rustatio_bad_config.toml");
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("rustatio_bad_config.toml");
         std::fs::write(&path, "[not toml")?;
         let result = AppConfig::load(&path);
 
         assert!(matches!(result, Err(ConfigError::TomlError(_))));
-        std::fs::remove_file(&path)?;
         Ok(())
     }
 

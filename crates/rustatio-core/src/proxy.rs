@@ -84,6 +84,8 @@ pub struct TrackerHttpClient {
     /// Whether a proxy from the settings, of any type, is used.
     #[cfg(not(target_arch = "wasm32"))]
     proxied: bool,
+    #[cfg(any(test, feature = "test-util"))]
+    fake: Option<crate::test_util::FakeTracker>,
 }
 
 impl From<reqwest::Client> for TrackerHttpClient {
@@ -94,6 +96,8 @@ impl From<reqwest::Client> for TrackerHttpClient {
             http_proxy: None,
             #[cfg(not(target_arch = "wasm32"))]
             proxied: false,
+            #[cfg(any(test, feature = "test-util"))]
+            fake: None,
         }
     }
 }
@@ -107,6 +111,16 @@ impl std::ops::Deref for TrackerHttpClient {
 }
 
 impl TrackerHttpClient {
+    #[cfg(any(test, feature = "test-util"))]
+    pub(crate) fn fake(tracker: crate::test_util::FakeTracker) -> Self {
+        Self { fake: Some(tracker), ..Self::default() }
+    }
+
+    #[cfg(any(test, feature = "test-util"))]
+    pub(crate) const fn fake_tracker(&self) -> Option<&crate::test_util::FakeTracker> {
+        self.fake.as_ref()
+    }
+
     /// Send one tracker GET. With an HTTP proxy, reqwest's automatic redirects lose
     /// proxy auth across origins and report connect errors against the initial URL.
     pub(crate) async fn tracker_get(
@@ -235,15 +249,8 @@ mod native {
     /// still honored by reqwest. Requests always carry a timeout so a stalled
     /// proxy or tracker cannot leave a faker stuck starting or stopping.
     pub fn builder(settings: Option<&ProxySettings>) -> Result<reqwest::ClientBuilder, String> {
-        builder_with(settings, REQUEST_TIMEOUT)
-    }
-
-    pub(super) fn builder_with(
-        settings: Option<&ProxySettings>,
-        timeout: std::time::Duration,
-    ) -> Result<reqwest::ClientBuilder, String> {
         let mut builder =
-            reqwest::Client::builder().timeout(timeout).connect_timeout(CONNECT_TIMEOUT);
+            reqwest::Client::builder().timeout(REQUEST_TIMEOUT).connect_timeout(CONNECT_TIMEOUT);
 
         if let Some(settings) = settings.filter(|settings| settings.is_configured()) {
             settings.validate()?;
@@ -278,7 +285,7 @@ mod native {
             None
         };
         let proxied = settings.is_some_and(ProxySettings::is_configured);
-        Ok(TrackerHttpClient { client, http_proxy, proxied })
+        Ok(TrackerHttpClient { http_proxy, proxied, ..client.into() })
     }
 
     /// Client for the saved default proxy. One that cannot be used blocks the traffic until it
@@ -376,8 +383,19 @@ mod native {
         client: &reqwest::Client,
         urls: &[&str],
     ) -> Result<serde_json::Value, String> {
-        for url in urls {
-            match fetch_ip_details(client, url).await {
+        first_ip(urls, |url| fetch_ip_details(client, url)).await
+    }
+
+    pub(super) async fn first_ip<'a, F, Fut>(
+        urls: &[&'a str],
+        fetch: F,
+    ) -> Result<serde_json::Value, String>
+    where
+        F: Fn(&'a str) -> Fut,
+        Fut: Future<Output = Result<serde_json::Value, String>>,
+    {
+        for &url in urls {
+            match fetch(url).await {
                 Ok(details) => return Ok(details),
                 Err(error) => log::warn!("IP lookup with {url} failed: {error}"),
             }
@@ -397,8 +415,12 @@ mod native {
             .and_then(reqwest::Response::error_for_status)
             .map_err(|error| describe(&error))?;
         let body = response.bytes().await.map_err(|error| describe(&error))?;
+        ip_details(&body)
+    }
+
+    pub(super) fn ip_details(body: &[u8]) -> Result<serde_json::Value, String> {
         let details: serde_json::Value =
-            serde_json::from_slice(&body).map_err(|error| error.to_string())?;
+            serde_json::from_slice(body).map_err(|error| error.to_string())?;
         if details["query"].is_string() || details["ip"].is_string() {
             Ok(details)
         } else {
@@ -556,65 +578,30 @@ mod tests {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    #[tokio::test]
-    async fn client_times_out_on_stalled_server() {
-        let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:0").await else {
-            return;
-        };
-        let Ok(addr) = listener.local_addr() else {
-            return;
-        };
-        tokio::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
-                tokio::spawn(async move {
-                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                    drop(stream);
-                });
-            }
-        });
-
-        let Ok(client) = super::native::builder_with(None, std::time::Duration::from_millis(150))
-            .and_then(|builder| builder.build().map_err(|error| error.to_string()))
-        else {
-            return;
-        };
-
-        let result = client.get(format!("http://{addr}")).send().await;
-        assert!(result.is_err());
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    async fn serve_once(
-        status: &'static str,
-        body: &'static str,
-    ) -> std::io::Result<std::net::SocketAddr> {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-        let addr = listener.local_addr()?;
-        tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await?;
-            let mut request = [0; 1024];
-            let _ = stream.read(&mut request).await?;
-            let length = body.len();
-            let reply = format!("HTTP/1.1 {status}\r\nContent-Length: {length}\r\n\r\n{body}");
-            stream.write_all(reply.as_bytes()).await
-        });
-        Ok(addr)
+    #[test]
+    fn clients_carry_timeouts() -> Result<(), String> {
+        let text = format!("{:?}", builder(None)?);
+        assert!(text.contains(" timeout: 30s"), "{text}");
+        assert!(text.contains("connect_timeout: 10s"), "{text}");
+        Ok(())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
-    async fn ip_lookup_tries_services_until_one_sends_an_ip()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let client = reqwest::Client::builder().no_proxy().build()?;
-        let limited = format!("http://{}", serve_once("429 Too Many Requests", "{}").await?);
-        let empty = format!("http://{}", serve_once("200 OK", r#"{"status":"fail"}"#).await?);
-        let good = format!("http://{}", serve_once("200 OK", r#"{"ip":"203.0.113.7"}"#).await?);
+    async fn ip_lookup_tries_services_until_one_sends_an_ip() -> Result<(), String> {
+        use super::native::{first_ip, ip_details};
 
-        let details = super::lookup_public_ip(&client, &[&limited, &empty, &good]).await?;
+        let fetch = |url: &str| {
+            std::future::ready(match url {
+                "limited" => Err("429 Too Many Requests".to_string()),
+                "empty" => ip_details(br#"{"status":"fail"}"#),
+                "good" => ip_details(br#"{"ip":"203.0.113.7"}"#),
+                _ => Err(format!("{url} should not be asked")),
+            })
+        };
+        let details = first_ip(&["limited", "empty", "good", "later"], fetch).await?;
         assert_eq!(details["ip"], "203.0.113.7");
-        assert!(super::lookup_public_ip(&client, &[]).await.is_err());
+        assert!(first_ip(&["limited", "empty"], fetch).await.is_err());
         Ok(())
     }
 

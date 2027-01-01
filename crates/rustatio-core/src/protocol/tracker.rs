@@ -49,6 +49,13 @@ pub struct HttpResponse {
     body: Vec<u8>,
 }
 
+#[cfg(any(test, feature = "test-util"))]
+impl HttpResponse {
+    pub(crate) const fn new(status: StatusCode, body: Vec<u8>) -> Self {
+        Self { status, body }
+    }
+}
+
 /// The client is read for each request, so a proxy change also applies to requests that
 /// were planned before it.
 pub struct ReqwestHttpClient {
@@ -71,6 +78,10 @@ fn request_error(client: &proxy::TrackerHttpClient, error: &reqwest::Error) -> T
 impl HttpClient for ReqwestHttpClient {
     async fn get(&self, url: String, agent: String) -> HttpResult {
         let client = self.client.read().unwrap_or_else(PoisonError::into_inner).clone();
+        #[cfg(any(test, feature = "test-util"))]
+        if let Some(fake) = client.fake_tracker() {
+            return fake.get(url, agent).await;
+        }
         let res =
             client.tracker_get(&url, &agent).await.map_err(|err| request_error(&client, &err))?;
         let status = res.status();

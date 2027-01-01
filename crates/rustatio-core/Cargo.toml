@@ -54,6 +54,8 @@ tempfile = "=3.27.0"
 default = ["native"]
 native = ["dep:tokio", "dep:reqwest"]
 mcp = ["dep:schemars"]
+# In-memory network for the tests of the other crates
+test-util = []
 desktop = ["native", "dep:tauri"]
 wasm = ["dep:wasm-bindgen", "dep:js-sys", "dep:web-sys", "dep:reqwest", "dep:tokio"]
 

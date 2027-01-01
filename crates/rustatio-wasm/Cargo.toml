@@ -21,7 +21,8 @@ serde-wasm-bindgen = "0.6"
 console_error_panic_hook = "0.1"
 
 [dev-dependencies]
-tokio = { version = "=1.55.1", features = ["io-util", "macros", "net", "rt", "time"] }
+rustatio-core = { path = "../rustatio-core", default-features = false, features = ["test-util"] }
+tokio = { version = "=1.55.1", features = ["macros", "rt", "time"] }
 
 [lints]
 workspace = true

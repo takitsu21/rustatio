@@ -4,10 +4,11 @@ use crate::{log_debug, log_info, log_warn};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpListener;
 use tokio::sync::{mpsc, watch};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -54,7 +55,41 @@ pub trait PeerLookup: Send + Sync {
 
 pub type PeerCatalog = HashMap<[u8; 20], Result<Arc<RatioFakerHandle>, String>>;
 
+/// Opens the ports to listen on. Tests use one that stays in memory.
+#[async_trait]
+pub trait PeerNetwork: Send + Sync {
+    async fn bind(&self, port: u16) -> std::io::Result<Box<dyn PeerSocket>>;
+}
+
+#[async_trait]
+pub trait PeerSocket: Send {
+    /// Must be cancel safe.
+    async fn accept(&mut self) -> std::io::Result<(Box<dyn PeerStream>, SocketAddr)>;
+}
+
+pub trait PeerStream: AsyncRead + AsyncWrite + Send + Unpin {}
+
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> PeerStream for T {}
+
+struct TcpNetwork;
+
+#[async_trait]
+impl PeerNetwork for TcpNetwork {
+    async fn bind(&self, port: u16) -> std::io::Result<Box<dyn PeerSocket>> {
+        Ok(Box::new(TcpListener::bind(("0.0.0.0", port)).await?))
+    }
+}
+
+#[async_trait]
+impl PeerSocket for TcpListener {
+    async fn accept(&mut self) -> std::io::Result<(Box<dyn PeerStream>, SocketAddr)> {
+        let (stream, address) = Self::accept(self).await?;
+        Ok((Box::new(stream), address))
+    }
+}
+
 pub struct PeerListenerService {
+    network: Arc<dyn PeerNetwork>,
     desired_port_tx: watch::Sender<Option<u16>>,
     status_tx: watch::Sender<PeerListenerStatus>,
     shutdown_tx: Option<mpsc::Sender<()>>,
@@ -63,9 +98,13 @@ pub struct PeerListenerService {
 
 impl PeerListenerService {
     pub fn new() -> Self {
+        Self::with_network(Arc::new(TcpNetwork))
+    }
+
+    pub fn with_network(network: Arc<dyn PeerNetwork>) -> Self {
         let (desired_port_tx, _) = watch::channel(None);
         let (status_tx, _) = watch::channel(PeerListenerStatus::default());
-        Self { desired_port_tx, status_tx, shutdown_tx: None, task_handle: None }
+        Self { network, desired_port_tx, status_tx, shutdown_tx: None, task_handle: None }
     }
 
     pub fn subscribe(&self) -> watch::Receiver<PeerListenerStatus> {
@@ -80,8 +119,9 @@ impl PeerListenerService {
         let (shutdown_tx, shutdown_rx) = mpsc::channel(1);
         let desired_port_rx = self.desired_port_tx.subscribe();
         let status_tx = self.status_tx.clone();
+        let network = Arc::clone(&self.network);
         let task = tokio::spawn(async move {
-            run_listener_loop(desired_port_rx, status_tx, lookup, shutdown_rx).await;
+            run_listener_loop(network, desired_port_rx, status_tx, lookup, shutdown_rx).await;
         });
 
         self.shutdown_tx = Some(shutdown_tx);
@@ -129,13 +169,14 @@ fn publish_status(tx: &watch::Sender<PeerListenerStatus>, status: PeerListenerSt
 }
 
 async fn run_listener_loop(
+    network: Arc<dyn PeerNetwork>,
     mut desired_port_rx: watch::Receiver<Option<u16>>,
     status_tx: watch::Sender<PeerListenerStatus>,
     lookup: Arc<dyn PeerLookup>,
     mut shutdown_rx: mpsc::Receiver<()>,
 ) {
     let mut bound_port: Option<u16> = None;
-    let mut listener: Option<TcpListener> = None;
+    let mut listener: Option<Box<dyn PeerSocket>> = None;
     let mut retry_delay = BIND_RETRY_DELAY;
     let mut retry_attempt: u32 = 0;
     let mut failed_port: Option<u16> = None;
@@ -163,7 +204,7 @@ async fn run_listener_loop(
             }
 
             if let Some(port) = desired {
-                match TcpListener::bind(("0.0.0.0", port)).await {
+                match network.bind(port).await {
                     Ok(sock) => {
                         bound_port = Some(port);
                         listener = Some(sock);
@@ -240,7 +281,7 @@ async fn run_listener_loop(
     }
 }
 
-async fn handle_peer(mut stream: TcpStream, catalog: PeerCatalog) -> Result<(), String> {
+async fn handle_peer(mut stream: impl PeerStream, catalog: PeerCatalog) -> Result<(), String> {
     let mut buf = [0u8; 68];
     tokio::time::timeout(HANDSHAKE_TIMEOUT, stream.read_exact(&mut buf))
         .await
@@ -276,6 +317,7 @@ mod tests {
     use super::*;
     use crate::faker::{FakerConfig, RatioFaker};
     use crate::protocol::peer::peer_id_to_array;
+    use crate::test_util::FakeNetwork;
     use crate::torrent::{TorrentFile, TorrentInfo};
 
     struct StaticLookup {
@@ -329,13 +371,32 @@ mod tests {
         Arc::new(RatioFakerHandle::new(1, faker.unwrap_or_else(|_| unreachable!())))
     }
 
-    fn free_port() -> u16 {
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0));
-        assert!(listener.is_ok());
-        let listener = listener.unwrap_or_else(|_| unreachable!());
-        let addr = listener.local_addr();
-        assert!(addr.is_ok());
-        addr.unwrap_or_else(|_| unreachable!()).port()
+    fn service(catalog: PeerCatalog) -> (PeerListenerService, Arc<FakeNetwork>) {
+        let network = Arc::new(FakeNetwork::default());
+        let mut svc = PeerListenerService::with_network(Arc::clone(&network) as _);
+        svc.start(Arc::new(StaticLookup { catalog }));
+        (svc, network)
+    }
+
+    /// Send a handshake to the listener and check that it hangs up without replying.
+    async fn assert_hangs_up(
+        catalog: PeerCatalog,
+        info_hash: [u8; 20],
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (mut svc, network) = service(catalog);
+        let mut status_rx = svc.subscribe();
+        svc.set_desired_port(Some(6881));
+        wait_for_status(&mut status_rx, |status| status.bound_port == Some(6881)).await;
+
+        let mut stream = network.connect(6881)?;
+        let handshake = PeerHandshake::new([0u8; 8], info_hash, *b"-UT0001-123456789012");
+        stream.write_all(&handshake.to_bytes()).await?;
+        let mut reply = [0u8; 68];
+        let read = stream.read(&mut reply);
+        assert_eq!(tokio::time::timeout(Duration::from_secs(1), read).await??, 0);
+
+        svc.shutdown().await;
+        Ok(())
     }
 
     async fn wait_for_status(
@@ -389,11 +450,9 @@ mod tests {
 
     #[tokio::test]
     async fn listener_binds_and_reports_status() {
-        let mut svc = PeerListenerService::new();
-        let lookup = Arc::new(StaticLookup { catalog: HashMap::new() });
-        svc.start(lookup);
+        let (mut svc, _) = service(HashMap::new());
         let mut status_rx = svc.subscribe();
-        let port = free_port();
+        let port = 6881;
         svc.set_desired_port(Some(port));
         let status =
             wait_for_status(&mut status_rx, |status| status.bound_port == Some(port)).await;
@@ -404,39 +463,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn listener_handles_unknown_info_hash() {
-        let mut catalog = HashMap::new();
-        catalog.insert([9u8; 20], Ok(faker_handle()));
-        let lookup = Arc::new(StaticLookup { catalog });
-        let mut svc = PeerListenerService::new();
-        svc.start(lookup);
-        let port = free_port();
-        svc.set_desired_port(Some(port));
-        tokio::time::sleep(Duration::from_millis(300)).await;
-
-        let stream = TcpStream::connect(("127.0.0.1", port)).await;
-        assert!(stream.is_ok());
-        let mut stream = stream.unwrap_or_else(|_| unreachable!());
-        let hs = PeerHandshake::new([0u8; 8], [1u8; 20], *b"-UT0001-123456789012").to_bytes();
-        let sent = stream.write_all(&hs).await;
-        assert!(sent.is_ok());
-
-        let mut buf = [0u8; 68];
-        let read = tokio::time::timeout(Duration::from_secs(1), stream.read(&mut buf)).await;
-        assert!(read.is_ok());
-        assert_eq!(read.unwrap_or_else(|_| unreachable!()).unwrap_or(1), 0);
-
-        svc.shutdown().await;
+    async fn listener_handles_unknown_info_hash() -> Result<(), Box<dyn std::error::Error>> {
+        assert_hangs_up(HashMap::from([([9u8; 20], Ok(faker_handle()))]), [1u8; 20]).await
     }
 
     #[tokio::test]
     async fn listener_rebinds_when_desired_port_changes() {
-        let mut svc = PeerListenerService::new();
-        let lookup = Arc::new(StaticLookup { catalog: HashMap::new() });
-        svc.start(lookup);
+        let (mut svc, network) = service(HashMap::new());
         let mut status_rx = svc.subscribe();
-        let port_a = free_port();
-        let port_b = free_port();
+        let (port_a, port_b) = (6881, 6882);
 
         svc.set_desired_port(Some(port_a));
         let first =
@@ -447,6 +482,7 @@ mod tests {
         let second =
             wait_for_status(&mut status_rx, |status| status.bound_port == Some(port_b)).await;
         assert_eq!(second.bound_port, Some(port_b));
+        assert!(network.connect(port_a).is_err());
 
         svc.shutdown().await;
     }
@@ -465,16 +501,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn listener_retries_bind_after_port_becomes_available() {
-        let hold = std::net::TcpListener::bind(("127.0.0.1", 0));
-        assert!(hold.is_ok());
-        let hold = hold.unwrap_or_else(|_| unreachable!());
-        let port = hold.local_addr().unwrap_or_else(|_| unreachable!()).port();
-
-        let mut svc = PeerListenerService::new();
-        let lookup = Arc::new(StaticLookup { catalog: HashMap::new() });
-        svc.start(lookup);
+    async fn listener_retries_bind_after_port_becomes_available() -> std::io::Result<()> {
+        let (mut svc, network) = service(HashMap::new());
         let mut status_rx = svc.subscribe();
+        let port = 6881;
+        let hold = network.bind(port).await?;
 
         svc.set_desired_port(Some(port));
         let failed = wait_for_status(&mut status_rx, |status| {
@@ -493,31 +524,13 @@ mod tests {
         assert_eq!(recovered.last_error, None);
 
         svc.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]
-    async fn duplicate_info_hash_is_reported_as_conflict() {
-        let mut catalog = HashMap::new();
-        catalog.insert([7u8; 20], Err("duplicate active instances for info_hash".to_string()));
-        let mut svc = PeerListenerService::new();
-        let lookup = Arc::new(StaticLookup { catalog });
-        svc.start(lookup);
-        let port = free_port();
-        svc.set_desired_port(Some(port));
-        tokio::time::sleep(Duration::from_millis(300)).await;
-
-        let stream = TcpStream::connect(("127.0.0.1", port)).await;
-        assert!(stream.is_ok());
-        let mut stream = stream.unwrap_or_else(|_| unreachable!());
-        let hs = PeerHandshake::new([0u8; 8], [7u8; 20], *b"-UT0001-123456789012").to_bytes();
-        let sent = stream.write_all(&hs).await;
-        assert!(sent.is_ok());
-
-        let mut buf = [0u8; 68];
-        let read = tokio::time::timeout(Duration::from_secs(1), stream.read(&mut buf)).await;
-        assert!(read.is_ok());
-        assert_eq!(read.unwrap_or_else(|_| unreachable!()).unwrap_or(1), 0);
-
-        svc.shutdown().await;
+    async fn duplicate_info_hash_is_reported_as_conflict() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let conflict = Err("duplicate active instances for info_hash".to_string());
+        assert_hangs_up(HashMap::from([([7u8; 20], conflict)]), [7u8; 20]).await
     }
 }
