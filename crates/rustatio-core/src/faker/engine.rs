@@ -1,12 +1,13 @@
 use super::config::{FakerConfig, PostStopAction};
 use super::stats::{
-    FakerState, FakerStats, TRACKER_NOT_FOUND, TRACKER_UNAVAILABLE, completion_from_left,
-    should_retry_tracker, tracker_error_is_retryable,
+    FakerState, FakerStats, PROXY_LOGIN_REFUSED, PROXY_UNAVAILABLE, TRACKER_NOT_FOUND,
+    TRACKER_UNAVAILABLE, completion_from_left, should_retry_tracker, tracker_error_is_retryable,
 };
 use super::{FakerError, Result};
 use crate::protocol::tracker::{
     AnnounceRequest, AnnounceResponse, ScrapeResponse, TrackerClient, TrackerError, TrackerEvent,
 };
+use crate::proxy::TrackerHttpClient;
 use crate::torrent::{ClientConfig, TorrentInfo};
 use crate::{log_debug, log_error, log_info, log_trace, log_warn};
 use instant::Instant;
@@ -204,6 +205,13 @@ impl RatioFaker {
                     TRACKER_UNAVAILABLE
                 }
             }
+            TrackerError::ProxyError(reason) => {
+                if crate::proxy::is_login_failure(reason) {
+                    PROXY_LOGIN_REFUSED
+                } else {
+                    PROXY_UNAVAILABLE
+                }
+            }
             TrackerError::HttpError(_)
             | TrackerError::BencodeError(_)
             | TrackerError::UrlError(_) => TRACKER_UNAVAILABLE,
@@ -293,11 +301,11 @@ impl RatioFaker {
     ///
     /// * `torrent` — shared torrent metadata (`Arc` avoids duplicating large data per instance).
     /// * `config` — faker configuration (rates, stop conditions, etc.).
-    /// * `http_client` — if `Some`, reuses the provided `reqwest::Client`.
+    /// * `http_client` — if `Some`, reuses the provided client.
     pub fn new(
         torrent: Arc<TorrentInfo>,
         config: FakerConfig,
-        http_client: Option<reqwest::Client>,
+        http_client: Option<TrackerHttpClient>,
     ) -> Result<Self> {
         log_debug!(
             "Creating RatioFaker for '{}' (size: {} bytes)",
@@ -1061,7 +1069,7 @@ impl RatioFaker {
     pub fn update_config(
         &mut self,
         config: FakerConfig,
-        http_client: Option<reqwest::Client>,
+        http_client: Option<TrackerHttpClient>,
     ) -> Result<()> {
         let mut config = config;
         let client_type_changed = config.client_type != self.config.client_type
@@ -1102,7 +1110,7 @@ impl RatioFaker {
     ///
     /// Used when the global proxy settings change so running instances pick up
     /// the new client without losing their peer id or session state.
-    pub fn set_http_client(&mut self, http_client: Option<reqwest::Client>) -> Result<()> {
+    pub fn set_http_client(&mut self, http_client: Option<TrackerHttpClient>) -> Result<()> {
         let client_config =
             ClientConfig::get(self.config.client_type, self.config.client_version.clone());
         self.tracker_client = Arc::new(

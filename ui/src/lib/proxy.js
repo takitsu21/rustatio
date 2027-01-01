@@ -4,11 +4,18 @@
 export const PROXY_TYPES = [
   { id: 'socks5', label: 'SOCKS5', scheme: 'socks5', defaultPort: 1080 },
   { id: 'socks4', label: 'SOCKS4', scheme: 'socks4', defaultPort: 1080 },
+  { id: 'http', label: 'HTTP', scheme: 'http', defaultPort: 8080 },
 ];
 
 export function defaultPortFor(type) {
   const found = PROXY_TYPES.find(entry => entry.id === type);
   return found ? found.defaultPort : 1080;
+}
+
+/** The port to show after a type change: a custom port stays, a default one follows the type. */
+export function portAfterTypeChange(port, from, to) {
+  const current = String(port ?? '').trim();
+  return !current || current === String(defaultPortFor(from)) ? String(defaultPortFor(to)) : port;
 }
 
 export function emptyProxyForm() {
@@ -41,6 +48,8 @@ export function parseProxyUrl(url) {
   } else if (lower.startsWith('socks4://')) {
     type = 'socks4';
     resolve = false;
+  } else if (lower.startsWith('http://')) {
+    type = 'http';
   }
 
   let host = '';
@@ -58,7 +67,8 @@ export function parseProxyUrl(url) {
   return {
     type,
     host,
-    port: port || String(defaultPortFor(type)),
+    // URL leaves out port 80 for http, which is also what a missing port means there
+    port: port || (type === 'http' ? '80' : String(defaultPortFor(type))),
     resolveHostnameViaProxy: resolve,
     ...(username ? { username } : {}),
     ...(password ? { password } : {}),

@@ -11,6 +11,8 @@ use thiserror::Error;
 pub enum TrackerError {
     #[error("HTTP error: {0}")]
     HttpError(String),
+    #[error("Proxy error: {0}")]
+    ProxyError(String),
     #[error("Bencode error: {0}")]
     BencodeError(#[from] crate::protocol::bencode::BencodeError),
     #[error("Tracker returned error: {0}")]
@@ -29,7 +31,7 @@ impl From<reqwest::Error> for TrackerError {
 
 pub type Result<T> = std::result::Result<T, TrackerError>;
 
-pub type HttpResult = std::result::Result<HttpResponse, String>;
+pub type HttpResult = Result<HttpResponse>;
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
@@ -45,17 +47,28 @@ pub struct HttpResponse {
 }
 
 pub struct ReqwestHttpClient {
-    client: reqwest::Client,
+    client: proxy::TrackerHttpClient,
+}
+
+impl ReqwestHttpClient {
+    fn request_error(&self, error: &reqwest::Error) -> TrackerError {
+        let message = proxy::describe(error);
+        if self.client.is_proxy_failure(error) {
+            TrackerError::ProxyError(message)
+        } else {
+            TrackerError::HttpError(message)
+        }
+    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
 impl HttpClient for ReqwestHttpClient {
     async fn get(&self, url: String, agent: String) -> HttpResult {
-        let req = self.client.get(url).header(reqwest::header::USER_AGENT, agent);
-        let res = req.send().await.map_err(|err| proxy::describe(&err))?;
+        let res =
+            self.client.tracker_get(&url, &agent).await.map_err(|err| self.request_error(&err))?;
         let status = res.status();
-        let body = res.bytes().await.map_err(|err| proxy::describe(&err))?;
+        let body = res.bytes().await.map_err(|err| self.request_error(&err))?;
         Ok(HttpResponse { status, body: body.to_vec() })
     }
 }
@@ -171,11 +184,7 @@ impl<C: HttpClient> TrackerClient<C> {
         log_info!("Announcing to tracker: {}", tracker_url);
         log_debug!("Full announce URL: {}", final_url);
 
-        let response = self
-            .http
-            .get(final_url, self.client_config.user_agent.clone())
-            .await
-            .map_err(TrackerError::HttpError)?;
+        let response = self.http.get(final_url, self.client_config.user_agent.clone()).await?;
 
         let status = response.status;
         log_trace!("Tracker response status: {}", status);
@@ -199,11 +208,7 @@ impl<C: HttpClient> TrackerClient<C> {
 
         log_info!("Scraping tracker: {}", scrape_url);
 
-        let response = self
-            .http
-            .get(scrape_url, self.client_config.user_agent.clone())
-            .await
-            .map_err(TrackerError::HttpError)?;
+        let response = self.http.get(scrape_url, self.client_config.user_agent.clone()).await?;
 
         Self::check_status(response.status)?;
 
@@ -221,6 +226,8 @@ impl<C: HttpClient> TrackerClient<C> {
     fn check_status(status: StatusCode) -> Result<()> {
         if status.is_success() {
             Ok(())
+        } else if status == StatusCode::PROXY_AUTHENTICATION_REQUIRED {
+            Err(TrackerError::ProxyError(format!("HTTP status: {status}")))
         } else {
             Err(TrackerError::HttpError(format!("HTTP status: {status}")))
         }
@@ -448,7 +455,7 @@ impl TrackerClient<ReqwestHttpClient> {
     /// User-Agent is set per-request so different instances can emulate different BT clients.
     pub fn new(
         client_config: ClientConfig,
-        shared_client: Option<reqwest::Client>,
+        shared_client: Option<proxy::TrackerHttpClient>,
     ) -> Result<Self> {
         log_debug!("Creating TrackerClient with User-Agent: {}", client_config.user_agent);
 
@@ -461,11 +468,12 @@ impl TrackerClient<ReqwestHttpClient> {
                     .timeout(std::time::Duration::from_secs(30))
                     .gzip(true)
                     .build()?
+                    .into()
             }
 
             #[cfg(target_arch = "wasm32")]
             {
-                reqwest::Client::builder().build()?
+                reqwest::Client::builder().build()?.into()
             }
         };
 
@@ -827,6 +835,212 @@ mod tests {
         let res = client.scrape("https://tracker.test/announce", &hash()).await;
 
         assert!(matches!(res, Err(TrackerError::InvalidResponse(_))));
+        Ok(())
+    }
+
+    /// One connection per reply, so a redirect can switch from GET to CONNECT.
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn http_proxy(
+        replies: Vec<&'static str>,
+    ) -> std::io::Result<(String, tokio::task::JoinHandle<std::io::Result<Vec<String>>>)> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        let requests = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for reply in replies {
+                let (mut stream, _) =
+                    tokio::time::timeout(std::time::Duration::from_secs(5), listener.accept())
+                        .await??;
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    if stream.read_buf(&mut request).await? == 0 {
+                        break;
+                    }
+                }
+                requests.push(String::from_utf8_lossy(&request).into_owned());
+                stream.write_all(reply.as_bytes()).await?;
+            }
+            Ok(requests)
+        });
+        Ok((url, requests))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn header<'a>(request: &'a str, name: &str) -> Option<&'a str> {
+        request.lines().skip(1).find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.eq_ignore_ascii_case(name).then(|| value.trim())
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn http_proxy_auth_survives_cross_host_and_relative_redirects()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let (url, requests) = http_proxy(vec![
+            "HTTP/1.1 302 Found\r\nLocation: http://me:key@second.invalid/a\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+            "HTTP/1.1 307 Temporary Redirect\r\nLocation: /announce\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Length: 18\r\n\r\nd8:intervali1800ee",
+        ]).await?;
+        let settings = crate::proxy::ProxySettings {
+            enabled: true,
+            url,
+            username: Some("user".to_string()),
+            password: Some("pass".to_string()),
+        };
+        let config = ClientConfig::get(ClientType::QBittorrent, None);
+        let agent = config.user_agent.clone();
+        let http = crate::proxy::build_client(Some(&settings))?;
+        let client = TrackerClient::new(config, Some(http))?;
+        // The name cannot resolve, so only the proxy can answer
+        let response = client.announce("http://tracker.invalid/announce", &req(hash())).await?;
+        assert_eq!(response.interval, 1800);
+
+        let requests = requests.await??;
+        assert!(requests[0].starts_with("GET http://tracker.invalid/announce?info_hash="));
+        assert!(requests[1].starts_with("GET http://second.invalid/a HTTP/"));
+        assert!(requests[2].starts_with("GET http://second.invalid/announce HTTP/"));
+        // Credentials in a redirect address are used for that request only
+        assert_eq!(header(&requests[0], "Authorization"), None);
+        assert_eq!(header(&requests[1], "Authorization"), Some("Basic bWU6a2V5"));
+        assert_eq!(header(&requests[2], "Authorization"), None);
+        for request in requests {
+            assert_eq!(header(&request, "Proxy-Authorization"), Some("Basic dXNlcjpwYXNz"));
+            assert_eq!(header(&request, "User-Agent"), Some(agent.as_str()));
+            assert_eq!(header(&request, "Referer"), None);
+        }
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn https_redirect_classifies_the_connect_failure_at_the_destination()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let (url, requests) = http_proxy(vec![
+            "HTTP/1.1 301 Moved Permanently\r\nLocation: https://tracker.invalid/a\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+            "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n",
+        ]).await?;
+        let error = announce_error(Some(url), "http://tracker.invalid/a").await?;
+        assert!(matches!(error, TrackerError::HttpError(_)), "{error}");
+        let requests = requests.await??;
+        assert!(requests[1].starts_with("CONNECT tracker.invalid:443 HTTP/"));
+        assert_eq!(header(&requests[1], "Proxy-Authorization"), Some("Basic dXNlcjp3cm9uZw=="));
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn http_proxy_stops_after_ten_redirects()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let redirect = "HTTP/1.1 308 Permanent Redirect\r\nLocation: /a\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
+        let (url, requests) = http_proxy(vec![redirect; 11]).await?;
+        let error = announce_error(Some(url), "http://tracker.invalid/a").await?;
+        assert!(matches!(&error, TrackerError::HttpError(msg) if msg.contains("308")), "{error}");
+        assert_eq!(requests.await??.len(), 11);
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn announce_error(proxy: Option<String>, tracker: &str) -> Result<TrackerError> {
+        let settings = proxy.map(|url| crate::proxy::ProxySettings {
+            enabled: true,
+            url,
+            username: Some("user".to_string()),
+            password: Some("wrong".to_string()),
+        });
+        let http = match settings {
+            Some(settings) => {
+                crate::proxy::build_client(Some(&settings)).map_err(TrackerError::HttpError)?
+            }
+            None => reqwest::Client::builder().no_proxy().build()?.into(),
+        };
+        let config = ClientConfig::get(ClientType::QBittorrent, None);
+        let client = TrackerClient::new(config, Some(http))?;
+        match client.announce(tracker, &req(hash())).await {
+            Ok(_) => Err(TrackerError::InvalidResponse("announce should fail".to_string())),
+            Err(error) => Ok(error),
+        }
+    }
+
+    /// Address of a server that sends each reply after reading something, then closes.
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn scripted(replies: Vec<&'static [u8]>) -> std::io::Result<std::net::SocketAddr> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await?;
+            for reply in replies {
+                let _ = stream.read(&mut [0; 4096]).await?;
+                stream.write_all(reply).await?;
+            }
+            Ok::<_, std::io::Error>(())
+        });
+        Ok(address)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn an_unreachable_proxy_is_not_blamed_on_the_tracker()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        // Bound but not accepting would hang, so take a free port and release it
+        let closed = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
+        for scheme in ["http", "socks4a", "socks5h"] {
+            for tracker in ["http://tracker.invalid/a", "https://tracker.invalid/a"] {
+                let error = announce_error(Some(format!("{scheme}://{closed}")), tracker).await?;
+                assert!(
+                    matches!(error, TrackerError::ProxyError(_)),
+                    "{scheme} {tracker}: {error}"
+                );
+            }
+        }
+
+        let error = announce_error(None, &format!("http://{closed}/announce")).await?;
+        assert!(matches!(error, TrackerError::HttpError(_)), "{error}");
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn a_refused_proxy_login_is_recognized()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        const REFUSED: &[u8] =
+            b"HTTP/1.1 407 Proxy Authentication Required\r\ncontent-length: 0\r\n\r\n";
+        for (scheme, tracker, replies) in [
+            ("http", "http://tracker.invalid/a", vec![REFUSED]),
+            ("http", "https://tracker.invalid/a", vec![REFUSED]),
+            ("socks5h", "http://tracker.invalid/a", vec![b"\x05\x02".as_slice(), b"\x01\x01"]),
+        ] {
+            let proxy = format!("{scheme}://{}", scripted(replies).await?);
+            let error = announce_error(Some(proxy), tracker).await?;
+            assert!(
+                matches!(&error, TrackerError::ProxyError(text) if crate::proxy::is_login_failure(text)),
+                "{scheme} {tracker}: {error}"
+            );
+        }
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn a_tracker_the_proxy_cannot_reach_is_not_blamed_on_the_proxy()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        const BAD_GATEWAY: &[u8] = b"HTTP/1.1 502 Bad Gateway\r\ncontent-length: 0\r\n\r\n";
+        // Login accepted, then "host unreachable"
+        let unreachable =
+            vec![b"\x05\x02".as_slice(), b"\x01\x00", b"\x05\x04\x00\x01\0\0\0\0\0\0"];
+        for (scheme, tracker, replies) in [
+            ("http", "http://tracker.invalid/a", vec![BAD_GATEWAY]),
+            ("http", "https://tracker.invalid/a", vec![BAD_GATEWAY]),
+            ("socks5h", "http://tracker.invalid/a", unreachable),
+        ] {
+            let proxy = format!("{scheme}://{}", scripted(replies).await?);
+            let error = announce_error(Some(proxy), tracker).await?;
+            assert!(matches!(error, TrackerError::HttpError(_)), "{scheme} {tracker}: {error}");
+        }
         Ok(())
     }
 }

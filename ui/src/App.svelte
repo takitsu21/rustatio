@@ -24,7 +24,12 @@
     instanceActions,
     saveSession,
   } from './lib/core/instanceStore.js';
-  import { getPausedStatus, getRunningStatus, getStatusFromStats } from './lib/core/status.js';
+  import {
+    getPausedStatus,
+    getRunningStatus,
+    getStatusFromStats,
+    isRetryableTrackerError,
+  } from './lib/core/status.js';
   import { sameId } from './lib/core/utils.js';
   import { createVisibilityCheck, statsMode } from './lib/core/viewMode.js';
   import { devLog } from './lib/core/devLog.js';
@@ -1045,7 +1050,7 @@
   }
 
   function shouldRetryTracker(stats) {
-    return stats?.state === 'Stopped' && stats?.tracker_error === 'Tracker unavailable';
+    return stats?.state === 'Stopped' && isRetryableTrackerError(stats?.tracker_error);
   }
 
   async function refreshTrackerRetryStatuses() {
