@@ -3,7 +3,7 @@
 use super::error::ServiceError;
 use super::lifecycle::InstanceLifecycle;
 use super::persistence::InstanceSource;
-use super::state::{AppState, InstanceBuildContext};
+use super::state::{AppState, InitialProxy, InstanceBuildContext};
 use rustatio_core::grid::GridImportSettings;
 use rustatio_core::torrent::TorrentSummary;
 use serde::Serialize;
@@ -83,6 +83,11 @@ impl GridImport {
 
     pub async fn run(mut self, app: &AppState, config: &GridImportSettings) -> GridImportReport {
         let imported = self.create_instances(app, config).await;
+        if !imported.is_empty()
+            && let Err(error) = app.save_state().await
+        {
+            self.errors.push(format!("Imported torrents could not be saved: {error}"));
+        }
         if config.auto_start {
             self.start_instances(app, config, &imported).await;
         }
@@ -95,23 +100,32 @@ impl GridImport {
         config: &GridImportSettings,
     ) -> Vec<GridImportedInstance> {
         let mut imported = Vec::new();
+        let _change = app.settings.proxy_changes.lock().await;
+        let mut spread = {
+            let instances = app.instances.read().await;
+            let used = instances.values().map(|instance| instance.proxy_id.as_deref());
+            app.settings.proxies.read().await.new_batch(used)
+        };
         for summary in std::mem::take(&mut self.torrents) {
             let id = app.next_instance_id();
             let faker_config = config.faker_config(&*app.settings.workflows.read().await);
-            let context = InstanceBuildContext::new(
+            let mut context = InstanceBuildContext::new(
                 &id,
                 summary.to_info(),
                 faker_config,
                 InstanceSource::Manual,
             );
-            let created =
-                app.create_instance_with_tags(context, config.tags.clone(), config.auto_start);
+            context.proxy = InitialProxy::Assigned(spread.current());
+            let created = app.insert_instance(context, config.tags.clone(), config.auto_start);
             match created.await {
-                Ok(()) => imported.push(GridImportedInstance {
-                    id,
-                    info_hash: hex::encode(summary.info_hash),
-                    name: summary.name,
-                }),
+                Ok(()) => {
+                    spread.advance();
+                    imported.push(GridImportedInstance {
+                        id,
+                        info_hash: hex::encode(summary.info_hash),
+                        name: summary.name,
+                    });
+                }
                 Err(e @ ServiceError::Duplicate { .. }) => {
                     self.duplicates.push(format!("{}: {e}", summary.name));
                 }
@@ -196,6 +210,44 @@ mod tests {
             again.duplicates.iter().filter(|line| line.ends_with(": already imported")).count(),
             2
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn batch_spread_counts_existing_torrents_and_skips_failed_imports() -> anyhow::Result<()>
+    {
+        use rustatio_core::proxy_pool::{NamedProxy, ProxyPool};
+
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path().to_string_lossy();
+        let app = AppState::new(&dir);
+        let proxies = ["a", "b"].map(|id| NamedProxy {
+            id: id.into(),
+            name: id.into(),
+            url: "http://127.0.0.1:8080".into(),
+            ..NamedProxy::default()
+        });
+        app.set_proxy_pool(ProxyPool {
+            spread_new: true,
+            proxies: proxies.into(),
+            ..ProxyPool::default()
+        })
+        .await?;
+        let mut batch = GridImport::default();
+        for name in ["one", "two", "three"] {
+            batch.add(&app, name, TorrentSummary::from_bytes(&torrent_bytes(name))?).await;
+        }
+        let first = TorrentSummary::from_bytes(&torrent_bytes("one"))?;
+        app.create_idle_instance("existing", first.to_info()).await?;
+        let report = batch.run(&app, &GridImportSettings::default()).await;
+        assert_eq!(report.duplicates.len(), 1);
+        assert_eq!(report.imported.len(), 2);
+        let restored = AppState::new(&dir);
+        restored.restore().await;
+        let instances = restored.instances.read().await;
+        assert_eq!(instances["existing"].proxy_id.as_deref(), Some("a"));
+        assert_eq!(instances[&report.imported[0].id].proxy_id.as_deref(), Some("b"));
+        assert_eq!(instances[&report.imported[1].id].proxy_id.as_deref(), Some("a"));
         Ok(())
     }
 

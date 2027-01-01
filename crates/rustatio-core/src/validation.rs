@@ -200,7 +200,8 @@ mod tests {
     #[test]
     fn test_validate_torrent_path_wrong_extension() {
         // Create a temporary file with wrong extension
-        let temp_path = std::env::temp_dir().join("test_file.txt");
+        let temp = tempfile::tempdir().expect("Failed to create temp dir");
+        let temp_path = temp.path().join("test_file.txt");
         File::create(&temp_path).expect("Failed to create temp file");
 
         let result = validate_torrent_path(temp_path.to_str().unwrap());
@@ -209,15 +210,13 @@ mod tests {
         if let Err(ValidationError::InvalidFileExtension(ext)) = result {
             assert_eq!(ext, "txt");
         }
-
-        // Clean up
-        let _ = std::fs::remove_file(temp_path);
     }
 
     #[test]
     fn test_validate_torrent_path_no_extension() {
         // Create a temporary file with no extension
-        let temp_path = std::env::temp_dir().join("test_file");
+        let temp = tempfile::tempdir().expect("Failed to create temp dir");
+        let temp_path = temp.path().join("test_file");
         File::create(&temp_path).expect("Failed to create temp file");
 
         let result = validate_torrent_path(temp_path.to_str().unwrap());
@@ -226,24 +225,19 @@ mod tests {
         if let Err(ValidationError::InvalidFileExtension(ext)) = result {
             assert_eq!(ext, "no extension");
         }
-
-        // Clean up
-        let _ = std::fs::remove_file(temp_path);
     }
 
     #[test]
     fn test_validate_torrent_path_valid() {
         // Create a temporary .torrent file
-        let temp_path = std::env::temp_dir().join("test.torrent");
+        let temp = tempfile::tempdir().expect("Failed to create temp dir");
+        let temp_path = temp.path().join("test.torrent");
         let mut file = File::create(&temp_path).expect("Failed to create temp file");
         file.write_all(b"dummy content").expect("Failed to write temp file");
 
         let result = validate_torrent_path(temp_path.to_str().unwrap());
         assert!(result.is_ok());
         assert_eq!(result.unwrap(), temp_path);
-
-        // Clean up
-        let _ = std::fs::remove_file(temp_path);
     }
 
     #[test]

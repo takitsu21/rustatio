@@ -44,7 +44,12 @@ export function formatRetrySeconds(retryAtMs, nowMs = Date.now()) {
 }
 
 // Set by the backend, which tries these again on its own
-const RETRYABLE_ERRORS = ['Tracker unavailable', 'Proxy unavailable', 'Proxy login refused'];
+const RETRYABLE_ERRORS = [
+  'Tracker unavailable',
+  'Proxy unavailable',
+  'Proxy login refused',
+  'Proxy or tracker timed out',
+];
 
 export function isRetryableTrackerError(message) {
   return RETRYABLE_ERRORS.includes(message);

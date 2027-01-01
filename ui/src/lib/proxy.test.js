@@ -1,15 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  customName,
   defaultPortFor,
+  describeProxy,
   emptyProxyForm,
   errorText,
   formFromSettings,
   formatProxyUrl,
   parseProxyUrl,
   portAfterTypeChange,
+  proxyFromForm,
+  proxyUsage,
   settingsFromForm,
+  sharedProxy,
   validateProxyForm,
+  withProxy,
+  withoutProxy,
 } from './proxy.js';
 
 test('empty form defaults to a disabled SOCKS5 proxy with hostname lookup', () => {
@@ -262,4 +269,87 @@ test('errorText falls back for empty or unknown errors', () => {
   assert.equal(errorText(null), 'Unknown error');
   assert.equal(errorText(undefined), 'Unknown error');
   assert.equal(errorText({}), 'Unknown error');
+});
+
+test('proxies are described without their credentials', () => {
+  assert.equal(describeProxy('socks5h://10.0.0.2:1080'), 'SOCKS5 10.0.0.2:1080');
+  assert.equal(describeProxy('http://user:secret@proxy.test:8080'), 'HTTP proxy.test:8080');
+  assert.equal(describeProxy('nonsense'), 'Invalid proxy');
+  assert.equal(describeProxy('http://alice:secret@'), 'Invalid proxy');
+});
+
+test('credentials pasted into the host never become a proxy name', () => {
+  const form = { ...emptyProxyForm(), enabled: true, host: 'alice:secret@proxy.local' };
+  assert.equal(validateProxyForm(form)?.field, 'host');
+  assert.equal(proxyFromForm('a', '', form).name, 'proxy.local:1080');
+  assert.equal(validateProxyForm({ ...form, host: '[::1]' }), null);
+});
+
+test('a proxy without a name is called by its address', () => {
+  const form = { ...emptyProxyForm(), enabled: true, host: ' 10.0.0.2 ' };
+  const proxy = proxyFromForm('a', ' ', form);
+  assert.deepEqual(proxy, {
+    id: 'a',
+    name: '10.0.0.2:1080',
+    url: 'socks5h://10.0.0.2:1080',
+    username: null,
+    password: null,
+  });
+  assert.equal(proxyFromForm('a', ' Home ', form).name, 'Home');
+  assert.match(proxyFromForm(undefined, '', form).id, /^proxy-\d+$/);
+});
+
+test('an address used as the name follows the proxy when it is edited', () => {
+  const form = { ...emptyProxyForm(), enabled: true, host: '10.0.0.2' };
+  const unnamed = proxyFromForm('a', '', form);
+  assert.equal(customName(unnamed), '');
+  const moved = proxyFromForm('a', customName(unnamed), { ...form, host: '10.0.0.3' });
+  assert.equal(moved.name, '10.0.0.3:1080');
+  assert.equal(customName(proxyFromForm('a', 'Home', form)), 'Home');
+  assert.equal(customName({}), '');
+});
+
+test('IPv6 addresses work with or without brackets', () => {
+  const form = { ...emptyProxyForm(), enabled: true };
+  for (const host of ['::1', '[::1]']) {
+    assert.equal(validateProxyForm({ ...form, host }), null);
+    assert.equal(formatProxyUrl({ ...form, host }), 'socks5h://[::1]:1080');
+  }
+  for (const host of ['1:2:3', 'proxy.local:8080', 'alice:secret:extra']) {
+    assert.equal(validateProxyForm({ ...form, host })?.field, 'host', host);
+  }
+});
+
+test('international hosts are saved in their ASCII form', () => {
+  const form = { ...emptyProxyForm(), enabled: true, host: 'münchen.example' };
+  assert.equal(validateProxyForm(form), null);
+  assert.equal(formatProxyUrl(form), 'socks5h://xn--mnchen-3ya.example:1080');
+  assert.equal(describeProxy(formatProxyUrl(form)), 'SOCKS5 xn--mnchen-3ya.example:1080');
+  for (const host of ['münchen.example/a', 'ü@proxy.local', 'münchen.example:8080']) {
+    assert.equal(validateProxyForm({ ...form, host })?.field, 'host', host);
+  }
+});
+
+test('proxies are added, replaced and removed in the pool', () => {
+  const pool = { revision: 3, spread_new: true, proxies: [{ id: 'a', name: 'A' }] };
+  const added = withProxy(pool, { id: 'b', name: 'B' });
+  assert.deepEqual(
+    added.proxies.map(item => item.name),
+    ['A', 'B']
+  );
+  assert.deepEqual(
+    withProxy(added, { id: 'a', name: 'A2' }).proxies.map(item => item.name),
+    ['A2', 'B']
+  );
+  assert.deepEqual(withoutProxy(added, 'b'), pool);
+  assert.deepEqual(withoutProxy(pool, 'a'), { revision: 3, spread_new: false, proxies: [] });
+});
+
+test('usage and shared proxy follow the instances', () => {
+  const instances = [{ proxyId: 'a' }, { proxyId: 'a' }, {}];
+  assert.deepEqual([...proxyUsage(instances)], [['a', 2]]);
+  assert.equal(sharedProxy(instances), undefined);
+  assert.equal(sharedProxy(instances.slice(0, 2)), 'a');
+  assert.equal(sharedProxy([{}]), null);
+  assert.equal(sharedProxy([]), undefined);
 });

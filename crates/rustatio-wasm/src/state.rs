@@ -105,7 +105,7 @@ pub async fn update_config(
     config: FakerConfig,
 ) -> Result<(), String> {
     faker(id)?
-        .update_config(faker_config, None)
+        .update_config(faker_config)
         .await
         .map_err(|error| format!("Failed to update faker config: {error}"))?;
     edit_instance(id, |instance| instance.config = config)
@@ -225,9 +225,11 @@ mod tests {
         seed_time_of, stop,
     };
     use rustatio_core::faker::{FakerConfig, FakerState};
+    use rustatio_core::proxy::TrackerHttpClient;
+    use rustatio_core::test_util::{ANNOUNCE, fake_tracker, ok};
     use rustatio_core::torrent::TorrentInfo;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU32, Ordering};
     use tokio::sync::oneshot;
 
     #[test]
@@ -286,37 +288,26 @@ mod tests {
     }
 
     /// Tracker that answers the first announce and holds the second until released.
-    async fn tracker(release: oneshot::Receiver<()>) -> std::io::Result<String> {
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let announce = format!("http://{}/announce", listener.local_addr()?);
-        tokio::spawn(async move {
-            let mut release = Some(release);
-            let mut requests = 0;
-            while let Ok((mut stream, _)) = listener.accept().await {
-                let mut request = [0u8; 2048];
-                let _ = stream.read(&mut request).await;
-                requests += 1;
-                if requests == 2
-                    && let Some(release) = release.take()
-                {
+    fn tracker(release: oneshot::Receiver<()>) -> TrackerHttpClient {
+        let requests = AtomicU32::new(0);
+        let release = Mutex::new(Some(release));
+        fake_tracker(move |_| {
+            let second = requests.fetch_add(1, Ordering::Relaxed) == 1;
+            let held = release.lock().ok().filter(|_| second).and_then(|mut wait| wait.take());
+            async move {
+                if let Some(release) = held {
                     let _ = release.await;
                 }
-                let body = "d8:completei5e10:incompletei3e8:intervali1800ee";
-                let head = "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length:";
-                let _ = stream
-                    .write_all(format!("{head} {}\r\n\r\n{body}", body.len()).as_bytes())
-                    .await;
+                ok(ANNOUNCE)
             }
-        });
-        Ok(announce)
+        })
     }
 
     #[tokio::test]
     async fn instance_stays_usable_and_deletable_while_the_tracker_answers()
     -> Result<(), Box<dyn std::error::Error>> {
         let (release, wait) = oneshot::channel();
-        let torrent =
-            TorrentInfo { announce: tracker(wait).await?, total_size: 1024, ..Default::default() };
+        let torrent = TorrentInfo { total_size: 1024, ..Default::default() };
         let seed = InstanceSeed {
             cumulative_uploaded: 0,
             cumulative_downloaded: 0,
@@ -325,6 +316,7 @@ mod tests {
             created_at: 1,
         };
         put_instance(7, build_instance(7, torrent, FakerConfig::default(), seed)?);
+        faker(7)?.set_http_client(tracker(wait)).await;
         faker(7)?.start().await?;
         assert_eq!(faker(7)?.stats_snapshot().state, FakerState::Running);
 
@@ -352,8 +344,7 @@ mod tests {
     async fn stop_keeps_transfers_of_a_tick_waiting_for_the_tracker()
     -> Result<(), Box<dyn std::error::Error>> {
         let (release, wait) = oneshot::channel();
-        let torrent =
-            TorrentInfo { announce: tracker(wait).await?, total_size: 1024, ..Default::default() };
+        let torrent = TorrentInfo { total_size: 1024, ..Default::default() };
         let config =
             FakerConfig { upload_rate: 1000.0, scrape_interval: 0, ..FakerConfig::default() };
         let seed = InstanceSeed {
@@ -364,6 +355,7 @@ mod tests {
             created_at: 1,
         };
         put_instance(8, build_instance(8, torrent, config, seed)?);
+        faker(8)?.set_http_client(tracker(wait)).await;
         faker(8)?.start().await?;
         tokio::time::sleep(Duration::from_millis(50)).await;
 

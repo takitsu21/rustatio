@@ -528,7 +528,6 @@ fn calculate_info_hash(torrent_data: &[u8]) -> Result<[u8; 20]> {
 mod tests {
     use super::*;
     use std::collections::HashMap;
-    use std::path::PathBuf;
 
     fn info_hash(data: &[u8]) -> Result<[u8; 20]> {
         calculate_info_hash(data)
@@ -651,12 +650,6 @@ mod tests {
 
     fn encode(value: &Value) -> Result<Vec<u8>> {
         bencode::encode(value).map_err(TorrentError::from)
-    }
-
-    fn temp_path(name: &str) -> PathBuf {
-        let mut path = std::env::temp_dir();
-        path.push(name);
-        path
     }
 
     #[test]
@@ -869,14 +862,14 @@ mod tests {
     #[test]
     fn test_from_file_and_summary() -> Result<()> {
         let data = encode(&sample_single_file())?;
-        let path = temp_path("rustatio_test.torrent");
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("rustatio_test.torrent");
         std::fs::write(&path, &data)?;
 
         let torrent = TorrentInfo::from_file(&path)?;
         let summary = TorrentInfo::from_file_summary(&path)?;
 
         assert_eq!(torrent.announce, summary.announce);
-        std::fs::remove_file(&path)?;
         Ok(())
     }
 

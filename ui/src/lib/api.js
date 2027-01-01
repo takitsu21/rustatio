@@ -538,14 +538,19 @@ async function serverFetch(endpoint, options = {}, logMessage = null) {
     });
 
     const type = response.headers.get('content-type') ?? '';
-    const data =
-      response.ok || type.includes('json')
-        ? await response.json()
-        : {
-            error:
-              (type.startsWith('text/plain') && (await response.text()).trim()) ||
-              `HTTP ${response.status}`,
-          };
+    // A server that does not know the endpoint redirects to its web page
+    if (response.ok && !type.includes('json')) {
+      throw new Error(
+        'The server does not support this. It may be an older version: update it, then try again.'
+      );
+    }
+    const data = type.includes('json')
+      ? await response.json()
+      : {
+          error:
+            (type.startsWith('text/plain') && (await response.text()).trim()) ||
+            `HTTP ${response.status}`,
+        };
 
     // Handle authentication errors
     if (response.status === 401 || response.status === 403) {
@@ -747,6 +752,16 @@ const serverApi = {
       method: 'PUT',
       body: JSON.stringify(settings),
     });
+  },
+  // Named proxies that torrents can use instead of the default one
+  getProxies: async () => {
+    return serverFetch('/network/proxies', { method: 'GET' });
+  },
+  setProxies: async pool => {
+    return serverFetch('/network/proxies', { method: 'PUT', body: JSON.stringify(pool) });
+  },
+  gridProxy: async (ids, proxy) => {
+    return serverFetch('/grid/proxy', { method: 'POST', body: JSON.stringify({ ids, proxy }) });
   },
   testProxy: async settings => {
     return serverFetch('/network/proxy/test', {
@@ -1040,6 +1055,18 @@ const tauriApi = {
   setProxySettings: async settings => {
     const { invoke } = await import('@tauri-apps/api/core');
     return invoke('set_proxy_settings', { settings });
+  },
+  getProxies: async () => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke('get_proxies');
+  },
+  setProxies: async pool => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke('set_proxies', { pool });
+  },
+  gridProxy: async (ids, proxy) => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke('grid_proxy', { ids: ids.map(Number), proxy });
   },
   testProxy: async settings => {
     const { invoke } = await import('@tauri-apps/api/core');

@@ -83,6 +83,8 @@ impl Modify for SecurityAddon {
         routes::network::get_proxy,
         routes::network::set_proxy,
         routes::network::test_proxy,
+        routes::network::get_proxies,
+        routes::network::set_proxies,
         // Watch
         routes::watch::get_watch_status,
         routes::watch::list_watch_files,

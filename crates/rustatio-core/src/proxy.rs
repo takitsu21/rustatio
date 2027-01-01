@@ -47,8 +47,29 @@ impl ProxySettings {
             );
         }
 
-        Ok(())
+        proxy_address(url).map(drop)
     }
+}
+
+/// The address to give to the HTTP library.
+///
+/// The library silently connects directly when it cannot read a proxy address, for example
+/// with `ü` in the host. So the host is converted to ASCII, and refused if that is not enough.
+fn proxy_address(address: &str) -> Result<url::Url, String> {
+    let mut url = url::Url::parse(address).map_err(|e| format!("Invalid proxy URL: {e}"))?;
+    // The URL parser only converts the hosts of web addresses
+    let web = url::Url::parse(&format!("http://{}", url.host_str().unwrap_or_default()))
+        .map_err(|e| format!("Invalid proxy host: {e}"))?;
+    let host = web.host_str().unwrap_or_default();
+    let is_ip = !matches!(web.host(), Some(url::Host::Domain(_)));
+    if !is_ip && !host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_')) {
+        return Err("Proxy host contains invalid characters".to_string());
+    }
+    url.set_host(Some(host)).map_err(|e| format!("Invalid proxy host: {e}"))?;
+    url.set_path("");
+    url.set_query(None);
+    url.set_fragment(None);
+    Ok(url)
 }
 
 /// HTTP client for tracker traffic.
@@ -60,6 +81,11 @@ pub struct TrackerHttpClient {
     client: reqwest::Client,
     #[cfg(not(target_arch = "wasm32"))]
     http_proxy: Option<reqwest::Client>,
+    /// Whether a proxy from the settings, of any type, is used.
+    #[cfg(not(target_arch = "wasm32"))]
+    proxied: bool,
+    #[cfg(any(test, feature = "test-util"))]
+    fake: Option<crate::test_util::FakeTracker>,
 }
 
 impl From<reqwest::Client> for TrackerHttpClient {
@@ -68,6 +94,10 @@ impl From<reqwest::Client> for TrackerHttpClient {
             client,
             #[cfg(not(target_arch = "wasm32"))]
             http_proxy: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            proxied: false,
+            #[cfg(any(test, feature = "test-util"))]
+            fake: None,
         }
     }
 }
@@ -81,6 +111,16 @@ impl std::ops::Deref for TrackerHttpClient {
 }
 
 impl TrackerHttpClient {
+    #[cfg(any(test, feature = "test-util"))]
+    pub(crate) fn fake(tracker: crate::test_util::FakeTracker) -> Self {
+        Self { fake: Some(tracker), ..Self::default() }
+    }
+
+    #[cfg(any(test, feature = "test-util"))]
+    pub(crate) const fn fake_tracker(&self) -> Option<&crate::test_util::FakeTracker> {
+        self.fake.as_ref()
+    }
+
     /// Send one tracker GET. With an HTTP proxy, reqwest's automatic redirects lose
     /// proxy auth across origins and report connect errors against the initial URL.
     pub(crate) async fn tracker_get(
@@ -97,17 +137,40 @@ impl TrackerHttpClient {
     }
 
     /// Whether the request failed because of the proxy rather than the tracker.
+    /// `description` is the error as returned by `describe`.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn is_proxy_failure(&self, error: &reqwest::Error) -> bool {
+    pub(crate) fn is_proxy_failure(&self, error: &reqwest::Error, description: &str) -> bool {
         // HTTPS and SOCKS go through a tunnel, whose errors say which side failed
         let plain_http = error.url().is_some_and(|url| url.scheme() == "http");
         (self.http_proxy.is_some() && plain_http && error.is_connect())
-            || is_proxy_error_text(&describe(error))
+            || is_proxy_error_text(description)
+    }
+
+    /// Whether requests go through a proxy from the settings.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub const fn uses_proxy(&self) -> bool {
+        self.proxied
+    }
+
+    /// Whether the request timed out behind a proxy, which does not say which side stalled.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn is_proxied_timeout(&self, error: &reqwest::Error) -> bool {
+        self.proxied && error.is_timeout()
     }
 
     #[cfg(target_arch = "wasm32")]
     #[allow(clippy::unused_self)]
-    pub(crate) const fn is_proxy_failure(&self, _error: &reqwest::Error) -> bool {
+    pub(crate) const fn is_proxied_timeout(&self, _error: &reqwest::Error) -> bool {
+        false
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    #[allow(clippy::unused_self)]
+    pub(crate) const fn is_proxy_failure(
+        &self,
+        _error: &reqwest::Error,
+        _description: &str,
+    ) -> bool {
         false
     }
 }
@@ -170,7 +233,7 @@ pub(crate) fn describe(error: &dyn std::error::Error) -> String {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use super::{ProxySettings, TrackerHttpClient, describe};
+    use super::{ProxySettings, TrackerHttpClient, describe, proxy_address};
 
     /// Total timeout applied to tracker requests.
     const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -186,20 +249,13 @@ mod native {
     /// still honored by reqwest. Requests always carry a timeout so a stalled
     /// proxy or tracker cannot leave a faker stuck starting or stopping.
     pub fn builder(settings: Option<&ProxySettings>) -> Result<reqwest::ClientBuilder, String> {
-        builder_with(settings, REQUEST_TIMEOUT)
-    }
-
-    pub(super) fn builder_with(
-        settings: Option<&ProxySettings>,
-        timeout: std::time::Duration,
-    ) -> Result<reqwest::ClientBuilder, String> {
         let mut builder =
-            reqwest::Client::builder().timeout(timeout).connect_timeout(CONNECT_TIMEOUT);
+            reqwest::Client::builder().timeout(REQUEST_TIMEOUT).connect_timeout(CONNECT_TIMEOUT);
 
         if let Some(settings) = settings.filter(|settings| settings.is_configured()) {
             settings.validate()?;
 
-            let mut proxy = reqwest::Proxy::all(settings.url.trim())
+            let mut proxy = reqwest::Proxy::all(proxy_address(settings.url.trim())?)
                 .map_err(|e| format!("Invalid proxy URL: {e}"))?;
 
             let username = settings.username.as_deref().map(str::trim).filter(|v| !v.is_empty());
@@ -228,7 +284,28 @@ mod native {
         } else {
             None
         };
-        Ok(TrackerHttpClient { client, http_proxy })
+        let proxied = settings.is_some_and(ProxySettings::is_configured);
+        Ok(TrackerHttpClient { http_proxy, proxied, ..client.into() })
+    }
+
+    /// Client for the saved default proxy. One that cannot be used blocks the traffic until it
+    /// is fixed, like a named one.
+    pub fn restore_client(settings: &ProxySettings) -> TrackerHttpClient {
+        settings.validate().and_then(|()| build_client(Some(settings))).unwrap_or_else(|err| {
+            log::warn!("The saved default proxy cannot be used: {err}");
+            // Panics rather than connecting directly if no client can be built at all
+            blocked_client().unwrap_or_default()
+        })
+    }
+
+    /// A client that always fails, for when a direct connection would reveal the real IP.
+    /// Nothing can listen on port 0, so every request fails as an unavailable proxy.
+    pub fn blocked_client() -> Result<TrackerHttpClient, String> {
+        build_client(Some(&ProxySettings {
+            enabled: true,
+            url: "http://127.0.0.1:0".to_string(),
+            ..ProxySettings::default()
+        }))
     }
 
     pub(super) async fn proxied_get(
@@ -242,20 +319,10 @@ mod native {
         let mut response = client.get(url).header(USER_AGENT, agent).send().await?;
         // Match reqwest's ten-redirect limit. The tracker rejects any remaining 3xx.
         for _ in 0..10 {
-            if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
-                break;
-            }
-            let Some(next) = response
-                .headers()
-                .get(LOCATION)
-                .and_then(|value| value.to_str().ok())
-                .and_then(|location| response.url().join(location).ok())
-            else {
+            let location = response.headers().get(LOCATION).and_then(|value| value.to_str().ok());
+            let Some(next) = redirect_target(response.status(), response.url(), location) else {
                 break;
             };
-            if !matches!(next.scheme(), "http" | "https") {
-                break;
-            }
             // Only reuse the user agent. reqwest supplies auth to the proxy on GET
             // or CONNECT and keeps it out of the tunneled HTTPS request. Credentials
             // in the redirect address only go to the host it names.
@@ -268,6 +335,19 @@ mod native {
                 .await?;
         }
         Ok(response)
+    }
+
+    /// Address a reply redirects to, if it is a redirect that can be followed.
+    pub(super) fn redirect_target(
+        status: reqwest::StatusCode,
+        from: &url::Url,
+        location: Option<&str>,
+    ) -> Option<url::Url> {
+        if !matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308) {
+            return None;
+        }
+        let next = from.join(location?).ok()?;
+        matches!(next.scheme(), "http" | "https").then_some(next)
     }
 
     /// Fetch the public egress IP, optionally through the configured proxy.
@@ -303,8 +383,19 @@ mod native {
         client: &reqwest::Client,
         urls: &[&str],
     ) -> Result<serde_json::Value, String> {
-        for url in urls {
-            match fetch_ip_details(client, url).await {
+        first_ip(urls, |url| fetch_ip_details(client, url)).await
+    }
+
+    pub(super) async fn first_ip<'a, F, Fut>(
+        urls: &[&'a str],
+        fetch: F,
+    ) -> Result<serde_json::Value, String>
+    where
+        F: Fn(&'a str) -> Fut,
+        Fut: Future<Output = Result<serde_json::Value, String>>,
+    {
+        for &url in urls {
+            match fetch(url).await {
                 Ok(details) => return Ok(details),
                 Err(error) => log::warn!("IP lookup with {url} failed: {error}"),
             }
@@ -324,8 +415,12 @@ mod native {
             .and_then(reqwest::Response::error_for_status)
             .map_err(|error| describe(&error))?;
         let body = response.bytes().await.map_err(|error| describe(&error))?;
+        ip_details(&body)
+    }
+
+    pub(super) fn ip_details(body: &[u8]) -> Result<serde_json::Value, String> {
         let details: serde_json::Value =
-            serde_json::from_slice(&body).map_err(|error| error.to_string())?;
+            serde_json::from_slice(body).map_err(|error| error.to_string())?;
         if details["query"].is_string() || details["ip"].is_string() {
             Ok(details)
         } else {
@@ -335,7 +430,11 @@ mod native {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::{IP_LOOKUP_URLS, build_client, builder, fetch_public_ip, lookup_public_ip};
+pub(crate) use native::blocked_client;
+#[cfg(not(target_arch = "wasm32"))]
+pub use native::{
+    IP_LOOKUP_URLS, build_client, builder, fetch_public_ip, lookup_public_ip, restore_client,
+};
 
 #[cfg(test)]
 mod tests {
@@ -366,6 +465,74 @@ mod tests {
         settings.url = "socks5h://127.0.0.1:1080".to_string();
         assert!(settings.validate().is_ok());
         assert!(settings.is_configured());
+
+        for url in ["socks5h://", "socks5h://a{b}:1080", "http://a\"b:80", "socks5://a%20b:1080"] {
+            settings.url = url.to_string();
+            assert!(settings.validate().is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn proxy_hosts_are_converted_to_ascii() -> Result<(), String> {
+        for (address, expected) in [
+            ("socks5h://münchen.example:1080", "socks5h://xn--mnchen-3ya.example:1080"),
+            ("socks5h://m%C3%BCnchen.example:80", "socks5h://xn--mnchen-3ya.example:80"),
+            ("http://münchen.example:8080", "http://xn--mnchen-3ya.example:8080/"),
+            // Full-width digits
+            ("socks5h://１２７.0.0.1:1080", "socks5h://127.0.0.1:1080"),
+            ("socks4a://my_proxy/päth?a#b", "socks4a://my_proxy"),
+            ("socks5://us%40er:p%3Aw@[::1]:1080", "socks5://us%40er:p%3Aw@[::1]:1080"),
+        ] {
+            assert_eq!(proxy_address(address)?.as_str(), expected);
+        }
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn only_web_redirects_are_followed() -> Result<(), Box<dyn std::error::Error>> {
+        let from = url::Url::parse("http://tracker.test/old/announce?a=1")?;
+        let target = |status: u16, location| {
+            let status = reqwest::StatusCode::from_u16(status).ok()?;
+            super::native::redirect_target(status, &from, location).map(String::from)
+        };
+        for (location, expected) in [
+            ("https://other.test/a", Some("https://other.test/a")),
+            ("/announce", Some("http://tracker.test/announce")),
+            ("new", Some("http://tracker.test/old/new")),
+            ("ftp://other.test/a", None),
+            ("http://", None),
+        ] {
+            for status in [301, 302, 303, 307, 308] {
+                assert_eq!(target(status, Some(location)).as_deref(), expected, "{location}");
+            }
+        }
+        assert_eq!(target(302, None), None);
+        assert_eq!(target(200, Some("/announce")), None);
+        assert_eq!(target(304, Some("/announce")), None);
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn error_texts_say_whether_the_proxy_failed() {
+        // (error text, blames the proxy, is about the login)
+        for (text, proxy, login) in [
+            ("tunnel error: failed to create underlying connection: tcp error", true, false),
+            ("tunnel error: proxy authorization required", true, true),
+            ("SOCKS error: failed to create underlying connection: tcp error", true, false),
+            ("SOCKS error: credentials not accepted", true, true),
+            ("SOCKS error: server does not support user/pass authentication", true, true),
+            // The proxy works, but the tracker may be down
+            ("tunnel error: unsuccessful", false, false),
+            ("SOCKS error: host unreachable", false, false),
+            ("tcp connect error: Connection refused", false, false),
+        ] {
+            let text = format!("error sending request: client error (Connect): {text}");
+            assert_eq!(is_proxy_error_text(&text), proxy, "{text}");
+            assert_eq!(is_login_failure(&text), login, "{text}");
+        }
+        assert!(is_login_failure("HTTP status: 407 Proxy Authentication Required"));
     }
 
     #[test]
@@ -411,65 +578,30 @@ mod tests {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    #[tokio::test]
-    async fn client_times_out_on_stalled_server() {
-        let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:0").await else {
-            return;
-        };
-        let Ok(addr) = listener.local_addr() else {
-            return;
-        };
-        tokio::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
-                tokio::spawn(async move {
-                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                    drop(stream);
-                });
-            }
-        });
-
-        let Ok(client) = super::native::builder_with(None, std::time::Duration::from_millis(150))
-            .and_then(|builder| builder.build().map_err(|error| error.to_string()))
-        else {
-            return;
-        };
-
-        let result = client.get(format!("http://{addr}")).send().await;
-        assert!(result.is_err());
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    async fn serve_once(
-        status: &'static str,
-        body: &'static str,
-    ) -> std::io::Result<std::net::SocketAddr> {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-        let addr = listener.local_addr()?;
-        tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await?;
-            let mut request = [0; 1024];
-            let _ = stream.read(&mut request).await?;
-            let length = body.len();
-            let reply = format!("HTTP/1.1 {status}\r\nContent-Length: {length}\r\n\r\n{body}");
-            stream.write_all(reply.as_bytes()).await
-        });
-        Ok(addr)
+    #[test]
+    fn clients_carry_timeouts() -> Result<(), String> {
+        let text = format!("{:?}", builder(None)?);
+        assert!(text.contains(" timeout: 30s"), "{text}");
+        assert!(text.contains("connect_timeout: 10s"), "{text}");
+        Ok(())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
-    async fn ip_lookup_tries_services_until_one_sends_an_ip()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let client = reqwest::Client::builder().no_proxy().build()?;
-        let limited = format!("http://{}", serve_once("429 Too Many Requests", "{}").await?);
-        let empty = format!("http://{}", serve_once("200 OK", r#"{"status":"fail"}"#).await?);
-        let good = format!("http://{}", serve_once("200 OK", r#"{"ip":"203.0.113.7"}"#).await?);
+    async fn ip_lookup_tries_services_until_one_sends_an_ip() -> Result<(), String> {
+        use super::native::{first_ip, ip_details};
 
-        let details = super::lookup_public_ip(&client, &[&limited, &empty, &good]).await?;
+        let fetch = |url: &str| {
+            std::future::ready(match url {
+                "limited" => Err("429 Too Many Requests".to_string()),
+                "empty" => ip_details(br#"{"status":"fail"}"#),
+                "good" => ip_details(br#"{"ip":"203.0.113.7"}"#),
+                _ => Err(format!("{url} should not be asked")),
+            })
+        };
+        let details = first_ip(&["limited", "empty", "good", "later"], fetch).await?;
         assert_eq!(details["ip"], "203.0.113.7");
-        assert!(super::lookup_public_ip(&client, &[]).await.is_err());
+        assert!(first_ip(&["limited", "empty"], fetch).await.is_err());
         Ok(())
     }
 

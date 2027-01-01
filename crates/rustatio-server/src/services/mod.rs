@@ -12,3 +12,5 @@ pub mod settings;
 pub mod state;
 pub mod vpn_port_sync;
 pub mod watch;
+#[cfg(test)]
+mod workflow_watch_tests;

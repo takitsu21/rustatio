@@ -44,7 +44,7 @@ pub fn run() {
     let config = AppConfig::load_or_default_at(&portable::config_path());
     let mut saved = persistence::load_state();
     let saved_instances = std::mem::take(&mut saved.instances);
-    let state = initial_state(config, saved);
+    let state = initial_state(config, &saved);
 
     let mut context = tauri::generate_context!();
     let mut updater = tauri_plugin_updater::Builder::new();
@@ -94,19 +94,11 @@ fn show_startup_error(error: &str) {
         .status();
 }
 
-fn initial_state(config: AppConfig, mut saved: PersistedState) -> AppState {
-    // Only keep the saved proxy settings when the client builds: invalid
-    // settings must not be reported as active while traffic bypasses them.
-    let mut client = proxy::build_client(None).unwrap_or_default();
-    if let Some(settings) = &saved.proxy_settings {
-        match proxy::build_client(Some(settings)) {
-            Ok(proxied) => client = proxied,
-            Err(err) => {
-                log::warn!("Ignoring invalid saved proxy settings: {err}");
-                saved.proxy_settings = None;
-            }
-        }
-    }
+fn initial_state(config: AppConfig, saved: &PersistedState) -> AppState {
+    let client = saved
+        .proxy_settings
+        .as_ref()
+        .map_or_else(|| proxy::build_client(None).unwrap_or_default(), proxy::restore_client);
 
     let http_client = Arc::new(RwLock::new(client));
     let versions_path = portable::data_dir()
@@ -122,7 +114,7 @@ fn initial_state(config: AppConfig, mut saved: PersistedState) -> AppState {
         next_instance_id: Arc::new(RwLock::new(saved.next_instance_id.max(1))),
         config: Arc::new(RwLock::new(config)),
         http_client,
-        settings: Settings::from_saved(&saved),
+        settings: Settings::from_saved(saved),
         watch: Arc::default(),
         should_exit: Arc::default(),
         close_prompt_open: Arc::default(),
@@ -160,6 +152,8 @@ fn command_handler() -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
         commands::get_proxy_settings,
         commands::set_proxy_settings,
         commands::test_proxy,
+        commands::get_proxies,
+        commands::set_proxies,
         commands::write_file,
         commands::set_log_level,
         commands::detect_linux_package_type,
@@ -174,6 +168,7 @@ fn command_handler() -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
         commands::grid_update_config,
         commands::bulk_update_configs,
         commands::grid_tag,
+        commands::grid_proxy,
         commands::set_instance_tags,
         commands::list_summaries,
         commands::get_watch_status,
@@ -294,4 +289,27 @@ fn ask_before_closing(window: &Window, event: &WindowEvent) {
 
     api.prevent_close();
     tray::show_exit_prompt(window.app_handle(), &state.close_prompt_open);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustatio_core::proxy::ProxySettings;
+
+    #[tokio::test]
+    async fn an_unusable_saved_default_proxy_is_kept_and_blocks_traffic()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let settings = ProxySettings {
+            enabled: true,
+            url: "ftp://proxy:21".to_string(),
+            ..ProxySettings::default()
+        };
+        let saved =
+            PersistedState { proxy_settings: Some(settings.clone()), ..PersistedState::new() };
+        let state = initial_state(AppConfig::default(), &saved);
+
+        assert_eq!(state.proxy_settings().await, settings);
+        assert!(state.client_for(None).await?.uses_proxy(), "it would connect directly");
+        Ok(())
+    }
 }

@@ -1,34 +1,31 @@
+//! Workflows on watched torrents, with the real API routes, scheduler and watcher in one process.
+
+use super::scheduler::Scheduler;
+use super::state::AppState;
+use super::watch::{WatchConfig, WatchService, new_watch_service};
+use crate::api::{self, ServerState};
 use anyhow::{Context, Result, bail};
-use reqwest::{Client, Method};
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Method, Request, header::CONTENT_TYPE};
+use rustatio_core::test_util::{ANNOUNCE, fixed_tracker};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::task::JoinHandle;
+use tokio::sync::RwLock;
 use tokio::time::sleep;
+use tower::ServiceExt;
 
-const TOKEN: &str = "workflow-watch-test";
 const WAIT: Duration = Duration::from_secs(15);
 
 struct TestServer {
-    child: Child,
-    base: String,
+    routes: Router,
     watch_dir: PathBuf,
-    tracker_port: u16,
-    client: Client,
-    tracker: JoinHandle<()>,
+    _scheduler: Scheduler,
+    _watch: Arc<RwLock<WatchService>>,
     _temp: TempDir,
-}
-
-impl Drop for TestServer {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        self.tracker.abort();
-    }
 }
 
 impl TestServer {
@@ -36,53 +33,24 @@ impl TestServer {
         let temp = tempfile::tempdir()?;
         let watch_dir = temp.path().join("watch");
         std::fs::create_dir(&watch_dir)?;
-        let data_dir = temp.path().join("data");
-        std::fs::create_dir(&data_dir)?;
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let tracker_port = listener.local_addr()?.port();
-        let tracker = tokio::spawn(async move { serve_tracker(listener).await });
-        let port = free_port().await?;
-        let child = Command::new(env!("CARGO_BIN_EXE_rustatio-server"))
-            .env("PORT", port.to_string())
-            .env("DATA_DIR", data_dir)
-            .env("WATCH_DIR", &watch_dir)
-            .env("WATCH_ENABLED", "true")
-            .env("WATCH_AUTO_START", auto_start.to_string())
-            .env("AUTH_TOKEN", TOKEN)
-            .env("MCP_ENABLED", "false")
-            .env("SCHEDULER_INTERVAL_MS", "50")
-            .env("RUST_LOG", "error")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .context("spawn rustatio-server")?;
-        let server = Self {
-            child,
-            base: format!("http://127.0.0.1:{port}"),
-            watch_dir,
-            tracker_port,
-            client: Client::builder().timeout(Duration::from_secs(5)).build()?,
-            tracker,
-            _temp: temp,
-        };
-        server.wait_health().await?;
+        let state = AppState::new(&temp.path().join("data").to_string_lossy());
+        *state.http_client.write().await = fixed_tracker(ANNOUNCE);
+
+        let config =
+            WatchConfig { watch_dir: watch_dir.clone(), auto_start, enabled: true, max_depth: 1 };
+        let watch = Arc::new(RwLock::new(new_watch_service(config, state.clone())));
+        let mut scheduler = Scheduler::with_interval(Duration::from_millis(50));
+        scheduler.start(state.clone(), Vec::new(), Arc::clone(&watch));
+        watch.write().await.start().map_err(anyhow::Error::msg)?;
+
+        let routes = api::router().with_state(ServerState {
+            app: state,
+            watch: Arc::clone(&watch),
+            mcp: None,
+        });
+        let server = Self { routes, watch_dir, _scheduler: scheduler, _watch: watch, _temp: temp };
         server.configure(workflow).await?;
         Ok(server)
-    }
-
-    async fn wait_health(&self) -> Result<()> {
-        let deadline = Instant::now() + WAIT;
-        loop {
-            if let Ok(response) = self.client.get(format!("{}/health", self.base)).send().await
-                && response.status().is_success()
-            {
-                return Ok(());
-            }
-            if Instant::now() >= deadline {
-                bail!("server did not become healthy");
-            }
-            sleep(Duration::from_millis(50)).await;
-        }
     }
 
     async fn configure(&self, workflow: Value) -> Result<()> {
@@ -113,16 +81,15 @@ impl TestServer {
     }
 
     async fn api(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
-        let mut request = self
-            .client
-            .request(method.clone(), format!("{}/api{path}", self.base))
-            .bearer_auth(TOKEN);
-        if let Some(body) = body {
-            request = request.json(&body);
-        }
-        let response = request.send().await?;
+        let body = body.map_or_else(Body::empty, |body| Body::from(body.to_string()));
+        let request = Request::builder()
+            .method(method.clone())
+            .uri(path)
+            .header(CONTENT_TYPE, "application/json")
+            .body(body)?;
+        let response = self.routes.clone().oneshot(request).await?;
         let status = response.status();
-        let text = response.text().await?;
+        let text = String::from_utf8(to_bytes(response.into_body(), usize::MAX).await?.into())?;
         if !status.is_success() {
             bail!("{method} {path} failed ({status}): {text}");
         }
@@ -135,7 +102,7 @@ impl TestServer {
 
     async fn write_torrent(&self, name: &str, length: u64) -> Result<PathBuf> {
         let path = self.watch_dir.join(format!("{name}.torrent"));
-        let data = torrent_bytes(name, length, self.tracker_port);
+        let data = torrent_bytes(name, length);
         tokio::fs::write(&path, data).await?;
         Ok(path)
     }
@@ -239,33 +206,8 @@ fn not_met_flow() -> Value {
     )
 }
 
-async fn free_port() -> Result<u16> {
-    let probe = TcpListener::bind("127.0.0.1:0").await?;
-    let port = probe.local_addr()?.port();
-    drop(probe);
-    Ok(port)
-}
-
-async fn serve_tracker(listener: TcpListener) {
-    while let Ok((stream, _)) = listener.accept().await {
-        tokio::spawn(handle_tracker(stream));
-    }
-}
-
-async fn handle_tracker(mut stream: TcpStream) {
-    let mut buffer = [0_u8; 4096];
-    let _ = stream.read(&mut buffer).await;
-    let body = b"d8:completei10e10:incompletei5e8:intervali1800e5:peers0:e";
-    let header = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    let _ = stream.write_all(header.as_bytes()).await;
-    let _ = stream.write_all(body).await;
-}
-
-fn torrent_bytes(name: &str, length: u64, tracker_port: u16) -> Vec<u8> {
-    let announce = format!("http://127.0.0.1:{tracker_port}/announce");
+fn torrent_bytes(name: &str, length: u64) -> Vec<u8> {
+    let announce = "http://tracker.test/announce";
     let info = format!(
         "d6:lengthi{length}e4:name{}:{name}12:piece lengthi16384e6:pieces20:{pad}e",
         name.len(),

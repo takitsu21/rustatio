@@ -77,6 +77,11 @@ const TRACKER_PROBLEMS = [
     'Check that it is running, and its address in the connection settings, or in HTTP_PROXY and HTTPS_PROXY if you use them.',
   ],
   [
+    /Proxy or tracker timed out/,
+    'The proxy or the tracker did not answer in time',
+    'Test the proxy in the connection settings. If it works, the tracker may be busy or offline.',
+  ],
+  [
     /dns error|failed to lookup|name or service not known/i,
     'Could not reach the tracker',
     'Its address was not found. Check your internet connection, VPN or proxy.',

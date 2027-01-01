@@ -73,6 +73,7 @@ fn build_persisted_instance(id: u32, instance: &FakerInstance, now: u64) -> Pers
             instance.source,
             rustatio_watch::types::InstanceSource::WatchFolder
         ),
+        proxy_id: instance.proxy_id.clone(),
     }
 }
 
@@ -194,6 +195,7 @@ mod tests {
                 cumulative_uploaded: 0,
                 cumulative_downloaded: 0,
                 tags: vec!["alpha".to_string()],
+                proxy_id: None,
                 created_at: 7,
                 source: InstanceSource::WatchFolder,
             },

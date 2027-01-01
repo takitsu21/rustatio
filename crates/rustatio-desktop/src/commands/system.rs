@@ -1,4 +1,5 @@
 use rustatio_core::proxy::{self, ProxySettings};
+use rustatio_core::proxy_pool::ProxyPool;
 use serde::Serialize;
 use std::sync::atomic::Ordering;
 use tauri::{Manager, State};
@@ -134,6 +135,19 @@ pub async fn set_proxy_settings(
     state: State<'_, crate::state::AppState>,
 ) -> Result<(), String> {
     Ok(state.set_proxy_settings(settings).await?)
+}
+
+#[tauri::command]
+pub async fn get_proxies(state: State<'_, crate::state::AppState>) -> Result<ProxyPool, String> {
+    Ok(state.proxy_pool().await)
+}
+
+#[tauri::command]
+pub async fn set_proxies(
+    pool: ProxyPool,
+    state: State<'_, crate::state::AppState>,
+) -> Result<u32, String> {
+    Ok(state.set_proxy_pool(pool).await?)
 }
 
 #[tauri::command]

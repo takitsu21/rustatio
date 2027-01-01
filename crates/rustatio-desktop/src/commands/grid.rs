@@ -11,6 +11,7 @@ use crate::logging::{format_instance_message, log_and_emit};
 use crate::state::AppState;
 use rustatio_core::faker::RatioFakerHandle;
 use rustatio_core::grid::GridImportSettings;
+use rustatio_core::proxy_pool::ProxyTarget;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -420,6 +421,15 @@ pub async fn grid_tag(
 }
 
 #[tauri::command]
+pub async fn grid_proxy(
+    ids: Vec<u32>,
+    proxy: ProxyTarget,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    Ok(state.assign_proxy(&ids, &proxy).await?)
+}
+
+#[tauri::command]
 pub async fn set_instance_tags(
     instance_id: u32,
     tags: Vec<String>,
@@ -454,10 +464,10 @@ mod tests {
     use crate::instance::FakerInstance;
     use rustatio_core::faker::{FakerConfig, FakerState, RatioFaker};
     use rustatio_core::peer_listener::{PeerListenerService, PeerListenerStatus};
+    use rustatio_core::proxy::TrackerHttpClient;
+    use rustatio_core::test_util::{ANNOUNCE, FakeNetwork, fake_tracker, ok};
     use rustatio_core::torrent::TorrentInfo;
     use rustatio_watch::types::InstanceSource;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
 
     fn app_state() -> AppState {
         crate::state::test_app_state()
@@ -500,6 +510,7 @@ mod tests {
                 cumulative_uploaded: 50,
                 cumulative_downloaded: 25,
                 tags: vec![],
+                proxy_id: None,
                 created_at: 1,
                 source: InstanceSource::Manual,
             },
@@ -552,45 +563,26 @@ mod tests {
     }
 
     /// Tracker that answers announces and leaves scrapes pending.
-    async fn tracker() -> std::io::Result<String> {
-        let tracker = TcpListener::bind("127.0.0.1:0").await?;
-        let announce = format!("http://{}/announce", tracker.local_addr()?);
-        tokio::spawn(async move {
-            while let Ok((mut stream, _)) = tracker.accept().await {
-                let mut request = [0u8; 2048];
-                let _ = stream.read(&mut request).await;
-                if request.starts_with(b"GET /scrape") {
-                    tokio::spawn(async move {
-                        let _open = stream;
-                        std::future::pending::<()>().await;
-                    });
-                    continue;
-                }
-                let body = "d8:completei5e10:incompletei3e8:intervali1800ee";
-                let head = "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length:";
-                let _ = stream
-                    .write_all(format!("{head} {}\r\n\r\n{body}", body.len()).as_bytes())
-                    .await;
+    fn tracker() -> TrackerHttpClient {
+        fake_tracker(|url| async move {
+            if url.contains("/scrape") {
+                std::future::pending::<()>().await;
             }
-        });
-        Ok(announce)
+            ok(ANNOUNCE)
+        })
     }
 
     #[tokio::test]
     async fn grid_start_and_stop_update_the_peer_port() -> Result<(), Box<dyn std::error::Error>> {
-        let announce = tracker().await?;
-        let port = TcpListener::bind("0.0.0.0:0").await?.local_addr()?.port();
-
+        let port = 6881;
         let state = app_state();
-        *state.http_client.write().await =
-            rustatio_core::reqwest::Client::builder().no_proxy().build()?.into();
-        let info = TorrentInfo { announce, ..torrent() };
+        *state.http_client.write().await = tracker();
         let config = FakerConfig { port, ..FakerConfig::default() };
-        let instance = state.build_instance(5, info, config, InstanceSource::Manual).await?;
+        let instance = state.build_instance(5, torrent(), config, None).await?;
         let faker = Arc::clone(&instance.faker);
         state.fakers.write().await.insert(5, instance);
 
-        let mut listener = PeerListenerService::new();
+        let mut listener = PeerListenerService::with_network(Arc::new(FakeNetwork::default()));
         let mut status = listener.subscribe();
         listener.start(Arc::new(crate::restore::DesktopPeerLookup {
             fakers: Arc::clone(&state.fakers),
@@ -615,10 +607,8 @@ mod tests {
         let config =
             FakerConfig { upload_rate: 1000.0, scrape_interval: 0, ..FakerConfig::default() };
         insert_instance(&state, 5, config.clone()).await;
-        let info = Arc::new(TorrentInfo { announce: tracker().await?, ..torrent() });
-        let client = rustatio_core::reqwest::Client::builder().no_proxy().build()?.into();
-        let faker =
-            Arc::new(RatioFakerHandle::new(5, RatioFaker::new(info, config, Some(client))?));
+        let faker = RatioFaker::new(Arc::new(torrent()), config, Some(tracker()))?;
+        let faker = Arc::new(RatioFakerHandle::new(5, faker));
         if let Some(instance) = state.fakers.write().await.get_mut(&5) {
             instance.faker = Arc::clone(&faker);
         }

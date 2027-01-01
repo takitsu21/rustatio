@@ -10,6 +10,7 @@ import {
   getRuntimeStatus,
   getStatusFromStats,
   getTrackerIssue,
+  isRetryableTrackerError,
 } from './status.js';
 import { getGridLivePeers, getGridLiveRate, isGridLiveState } from '../grid/gridMetrics.js';
 
@@ -84,6 +85,7 @@ test('getTrackerIssue names the proxy and counts down its retry', () => {
     tracker_retry_at_ms: Date.now() + 12_000,
   });
   assert.equal(issue.statusMessage, 'Proxy login refused, retrying in 12s');
+  assert.equal(isRetryableTrackerError('Proxy or tracker timed out'), true);
 });
 
 test('formatRetrySeconds rounds up remaining retry countdown', () => {

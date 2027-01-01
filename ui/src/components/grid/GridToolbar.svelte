@@ -2,7 +2,9 @@
   import Button from '$lib/components/ui/button.svelte';
   import ConfirmDialog from '../common/ConfirmDialog.svelte';
   import Input from '$lib/components/ui/input.svelte';
+  import GridProxyPopover from './GridProxyPopover.svelte';
   import GridTagPopover from './GridTagPopover.svelte';
+  import { getRunMode } from '$lib/api.js';
   import {
     selectedIds,
     gridFilters,
@@ -395,6 +397,9 @@
 
       <!-- Tags -->
       <GridTagPopover />
+      {#if getRunMode() !== 'wasm'}
+        <GridProxyPopover />
+      {/if}
     {/if}
 
     <!-- Edit / delete / selection tools -->

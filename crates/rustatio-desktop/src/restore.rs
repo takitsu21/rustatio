@@ -114,6 +114,7 @@ fn restored_instance(
         tags: persisted.tags.clone(),
         created_at: persisted.created_at,
         source: restored_source(persisted),
+        proxy_id: persisted.proxy_id.clone(),
     }
 }
 
@@ -128,7 +129,13 @@ async fn restore_instance(
     let torrent = Arc::new(persisted.torrent.to_info());
     let config = restored_config(persisted);
 
-    let http_client = state.http_client().await;
+    let http_client = match state.client_for(persisted.proxy_id.as_deref()).await {
+        Ok(client) => client,
+        Err(error) => {
+            log_and_emit!(app_handle, error, "Failed to restore instance {}: {}", id, error);
+            return false;
+        }
+    };
     let context = Arc::new(InstanceContext::new(id, &torrent.name));
     let built = with_instance_context(&context, || {
         rustatio_core::faker::RatioFaker::new(Arc::clone(&torrent), config, Some(http_client))
@@ -187,9 +194,14 @@ pub async fn restore_saved_instances(
 ) {
     let mut auto_start_ids: Vec<u32> = Vec::new();
 
-    for (id, persisted) in &saved_instances {
-        if restore_instance(&app_handle, &state, *id, persisted, watch_auto_start).await {
-            auto_start_ids.push(*id);
+    {
+        // The window is already usable. A proxy change made before every torrent is listed could
+        // remove a proxy still in use, or miss a torrent.
+        let _change = state.settings.proxy_changes.lock().await;
+        for (id, persisted) in &saved_instances {
+            if restore_instance(&app_handle, &state, *id, persisted, watch_auto_start).await {
+                auto_start_ids.push(*id);
+            }
         }
     }
 
@@ -226,6 +238,7 @@ mod tests {
             updated_at: 12,
             tags: vec!["tag".to_string()],
             from_watch_folder,
+            proxy_id: None,
         }
     }
 

@@ -7,6 +7,7 @@ use axum::{
 };
 use rustatio_core::faker::{FakerConfig, PresetSettings};
 use rustatio_core::grid::{GridImportSettings, InstanceSummary};
+use rustatio_core::proxy_pool::ProxyTarget;
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
@@ -39,6 +40,12 @@ pub struct GridTagRequest {
     pub add_tags: Vec<String>,
     #[serde(default)]
     pub remove_tags: Vec<String>,
+}
+
+#[derive(Deserialize)]
+pub struct GridProxyRequest {
+    pub ids: Vec<String>,
+    pub proxy: ProxyTarget,
 }
 
 #[derive(Deserialize)]
@@ -246,6 +253,19 @@ pub async fn grid_tag(
     }
 }
 
+pub async fn grid_proxy(
+    State(state): State<ServerState>,
+    Json(request): Json<GridProxyRequest>,
+) -> Response {
+    match state.app.assign_proxy(&request.ids, &request.proxy).await {
+        Ok(count) => ApiSuccess::response(serde_json::json!({ "updated": count })),
+        Err(e @ ServiceError::Persistence(_)) => {
+            ApiError::response(StatusCode::INTERNAL_SERVER_ERROR, e)
+        }
+        Err(e) => ApiError::response(StatusCode::BAD_REQUEST, e),
+    }
+}
+
 pub async fn list_summaries(State(state): State<ServerState>) -> Response {
     let summaries: Vec<InstanceSummary> = state.app.list_instance_summaries().await;
     ApiSuccess::response(summaries)
@@ -362,6 +382,7 @@ pub fn router() -> Router<ServerState> {
         .route("/grid/update-config", post(grid_update_config))
         .route("/grid/bulk-update-configs", post(grid_bulk_update_configs))
         .route("/grid/tag", post(grid_tag))
+        .route("/grid/proxy", post(grid_proxy))
         .route("/instances/summary", get(list_summaries))
         .route("/instances/{id}/tags", put(set_instance_tags))
 }

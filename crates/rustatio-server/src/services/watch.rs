@@ -1,5 +1,5 @@
 use crate::services::lifecycle::InstanceLifecycle;
-use crate::services::state::AppState;
+use crate::services::state::{AppState, InstanceBuildContext};
 use crate::util::env::{bool_or, env_var, parse_bool};
 use rustatio_watch::engine::{
     InstanceState, NewInstance, WatchEngine, WatchService as EngineWatchService,
@@ -67,6 +67,15 @@ impl ServerWatchEngine {
     }
 }
 
+fn build_context(instance: NewInstance) -> InstanceBuildContext {
+    InstanceBuildContext::new(
+        &instance.id,
+        instance.info,
+        instance.config,
+        InstanceSource::WatchFolder,
+    )
+}
+
 #[async_trait::async_trait]
 impl WatchEngine for ServerWatchEngine {
     async fn list_instances(&self) -> Vec<InstanceState> {
@@ -84,15 +93,16 @@ impl WatchEngine for ServerWatchEngine {
     }
 
     async fn create_instance(&self, instance: NewInstance) -> Result<(), String> {
+        let auto_start = instance.auto_start;
         self.state
-            .create_instance_with_event(
-                &instance.id,
-                instance.info,
-                instance.config,
-                instance.auto_start,
-            )
+            .create_instance_with_tags(build_context(instance), Vec::new(), auto_start)
             .await
             .map_err(Into::into)
+    }
+
+    async fn replace_instance(&self, instance: NewInstance) -> Result<(), String> {
+        let auto_start = instance.auto_start;
+        self.state.replace_instance(build_context(instance), auto_start).await.map_err(Into::into)
     }
 
     async fn start_instance(&self, id: &str) -> Result<(), String> {

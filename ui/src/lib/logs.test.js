@@ -151,6 +151,14 @@ test('blames the proxy, not the tracker, when the proxy fails', () => {
   }
 });
 
+test('blames neither side when a request through a proxy times out', () => {
+  const line = describe(
+    'Initial announce failed, stopping faker: Tracker error: Proxy or tracker timed out: error sending request: operation timed out',
+    'error'
+  );
+  assert.equal(line.text, 'The proxy or the tracker did not answer in time');
+});
+
 test('does not mistake words in the tracker address for the cause', () => {
   const refused = describe(
     'Periodic announce failed, will retry next cycle: Tracker error: HTTP error: error sending request for url (https://ssl.t.example/tls/announce): client error (Connect): tcp connect error: Connection refused',

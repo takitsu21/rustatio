@@ -44,6 +44,7 @@ struct Scheduled {
 }
 
 pub struct Scheduler {
+    interval: Duration,
     shutdown_tx: Option<mpsc::Sender<()>>,
     task_handle: Option<tokio::task::JoinHandle<()>>,
 }
@@ -60,8 +61,12 @@ async fn timeout_joins_stuck_worker_before_returning() {
 }
 
 impl Scheduler {
-    pub const fn new() -> Self {
-        Self { shutdown_tx: None, task_handle: None }
+    pub fn new() -> Self {
+        Self::with_interval(update_interval())
+    }
+
+    pub const fn with_interval(interval: Duration) -> Self {
+        Self { interval, shutdown_tx: None, task_handle: None }
     }
 
     pub fn start(
@@ -75,14 +80,14 @@ impl Scheduler {
         }
 
         let (shutdown_tx, mut shutdown_rx) = mpsc::channel(1);
+        let interval = self.interval;
         let handle = tokio::spawn(async move {
             tokio::select! {
                 _ = shutdown_rx.recv() => return,
                 () = state.resume_saved(pending) => {}
             }
-            let instances = Arc::clone(&state.instances);
             let mut retries = RetryQueue::default();
-            scheduler_loop(state, instances, watch, &mut retries, shutdown_rx).await;
+            scheduler_loop(interval, state, watch, &mut retries, shutdown_rx).await;
         });
 
         self.shutdown_tx = Some(shutdown_tx);
@@ -116,13 +121,12 @@ fn update_interval() -> Duration {
 }
 
 async fn scheduler_loop(
+    update_interval: Duration,
     state: AppState,
-    instances: Arc<RwLock<HashMap<String, FakerInstance>>>,
     watch: Arc<RwLock<WatchService>>,
     retries: &mut RetryQueue<String>,
     mut shutdown_rx: mpsc::Receiver<()>,
 ) {
-    let update_interval = update_interval();
     let save_interval = Duration::from_secs(30);
     let mut last_save = std::time::Instant::now();
 
@@ -136,7 +140,7 @@ async fn scheduler_loop(
             }
             () = tokio::time::sleep(update_interval) => {
                 let (dirty, updated) =
-                    update_instances(&state, &instances, Some(&watch), retries).await;
+                    update_instances(&state, &state.instances, Some(&watch), retries).await;
 
                 if !updated.is_empty() {
                     state.emit_instance_summaries(&updated).await;
@@ -350,12 +354,14 @@ mod tests {
     use super::*;
     use crate::services::events::EventBroadcaster;
     use rustatio_core::faker::{FakerConfig, PostStopAction, TRACKER_UNAVAILABLE};
+    use rustatio_core::protocol::tracker::TrackerError;
+    use rustatio_core::test_util::{ANNOUNCE, fake_tracker, fixed_tracker};
     use rustatio_core::torrent::TorrentInfo;
 
-    fn torrent(port: u16) -> TorrentInfo {
+    fn torrent() -> TorrentInfo {
         TorrentInfo {
             info_hash: [9; 20],
-            announce: format!("http://127.0.0.1:{port}/announce"),
+            announce: "http://tracker.test/announce".to_string(),
             announce_list: None,
             name: "retry".to_string(),
             total_size: 1024,
@@ -404,13 +410,12 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let path = temp.path().to_string_lossy().to_string();
         let state = AppState::new(&path);
-
-        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
-        let port = listener.local_addr()?.port();
-        drop(listener);
+        *state.http_client.write().await = fake_tracker(|_| async {
+            Err(TrackerError::HttpError("connection refused".to_string()))
+        });
 
         state
-            .create_instance("retry", torrent(port), FakerConfig::default())
+            .create_instance("retry", torrent(), FakerConfig::default())
             .await
             .map_err(anyhow::Error::msg)?;
         {
@@ -443,11 +448,12 @@ mod tests {
     async fn workflow_delete_after_manual_tick() -> anyhow::Result<()> {
         let temp = tempfile::tempdir()?;
         let state = AppState::new(&temp.path().to_string_lossy());
+        *state.http_client.write().await = fixed_tracker(ANNOUNCE);
         let config = workflow_config(serde_json::json!({
             "name": "Delete",
             "blocks": [{"kind": "update", "next": 1}, {"kind": "delete"}]
         }))?;
-        state.create_instance("manual", torrent(1), config).await.map_err(anyhow::Error::msg)?;
+        state.create_instance("manual", torrent(), config).await.map_err(anyhow::Error::msg)?;
         {
             let instances = state.instances.read().await;
             let instance = instances.get("manual").ok_or_else(|| anyhow::anyhow!("missing"))?;
@@ -471,7 +477,7 @@ mod tests {
             "name": "Remove file",
             "blocks": [{"kind": "update", "next": 1}, {"kind": "delete_file"}]
         }))?;
-        state.create_instance("watched", torrent(1), config).await.map_err(anyhow::Error::msg)?;
+        state.create_instance("watched", torrent(), config).await.map_err(anyhow::Error::msg)?;
         let faker = {
             let mut instances = state.instances.write().await;
             let instance =
@@ -507,7 +513,7 @@ mod tests {
             "name": "Remove file",
             "blocks": [{"kind": "update", "next": 1}, {"kind": "delete_file"}]
         }))?;
-        state.create_instance("manual", torrent(1), config).await.map_err(anyhow::Error::msg)?;
+        state.create_instance("manual", torrent(), config).await.map_err(anyhow::Error::msg)?;
         let faker = {
             let instances = state.instances.read().await;
             Arc::clone(&instances.get("manual").ok_or_else(|| anyhow::anyhow!("missing"))?.faker)
@@ -536,7 +542,7 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let state = AppState::new(&temp.path().to_string_lossy());
         state
-            .create_instance("manual", torrent(1), FakerConfig::default())
+            .create_instance("manual", torrent(), FakerConfig::default())
             .await
             .map_err(anyhow::Error::msg)?;
         {
