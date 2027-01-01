@@ -212,14 +212,10 @@ impl RatioFakerHandle {
         .await
     }
 
-    pub async fn update_config(
-        &self,
-        config: FakerConfig,
-        http_client: Option<TrackerHttpClient>,
-    ) -> Result<()> {
+    pub async fn update_config(&self, config: FakerConfig) -> Result<()> {
         in_instance_context(&self.context, async {
             let mut guard = self.inner.lock().await;
-            let result = guard.update_config(config, http_client);
+            let result = guard.update_config(config);
             let _ = self.stats_tx.send(guard.stats_snapshot());
             result
         })
@@ -227,9 +223,14 @@ impl RatioFakerHandle {
     }
 
     /// Replace the HTTP client used for tracker traffic.
-    pub async fn set_http_client(&self, http_client: Option<TrackerHttpClient>) -> Result<()> {
-        let mut guard = self.inner.lock().await;
-        guard.set_http_client(http_client)
+    pub async fn set_http_client(&self, http_client: TrackerHttpClient) {
+        self.inner.lock().await.set_http_client(http_client);
+    }
+
+    /// Whether tracker traffic goes through a proxy from the settings.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn uses_proxy(&self) -> bool {
+        self.inner.lock().await.tracker_client.uses_proxy()
     }
 
     pub async fn can_retry_tracker(&self) -> bool {

@@ -8,6 +8,7 @@
 
   let open = $state(false);
   let proxies = $state(null);
+  let defaultDetail = $state('');
   let error = $state('');
   let saving = $state(false);
   let rootEl = $state(null);
@@ -21,7 +22,10 @@
     error = '';
     proxies = null;
     try {
-      proxies = (await api.getProxies()).proxies;
+      const [pool, fallback] = await Promise.all([api.getProxies(), api.getProxySettings()]);
+      // Without a default proxy, choosing it reveals the real IP, unless the environment sets one
+      defaultDetail = fallback?.enabled ? describeProxy(fallback.url) : 'Off, may connect directly';
+      proxies = pool.proxies;
       await tick();
       rootEl?.querySelector('[role="dialog"] button')?.focus();
     } catch (e) {
@@ -107,7 +111,7 @@
       {/if}
       {#if proxies}
         <div class="max-h-64 overflow-y-auto">
-          {@render choice('Default proxy', '', { type: 'default' }, current === null)}
+          {@render choice('Default proxy', defaultDetail, { type: 'default' }, current === null)}
           {#each proxies as proxy (proxy.id)}
             {@render choice(
               proxy.name,

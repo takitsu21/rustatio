@@ -3,6 +3,7 @@
   import { X } from '@lucide/svelte';
   import { api } from '$lib/api.js';
   import {
+    customName,
     errorText,
     formFromSettings,
     proxyFromForm,
@@ -18,43 +19,51 @@
   // `proxy` is {} for a new one. `onSave` rejects when the proxy cannot be saved.
   let { proxy, onSave, onClose } = $props();
 
-  let name = $state(untrack(() => proxy.name ?? ''));
+  let name = $state(untrack(() => customName(proxy)));
   let form = $state(untrack(() => formFromSettings({ ...proxy, enabled: true })));
   let busy = $state('');
-  let message = $state('');
+  // Result of the last test, with the settings it was for
+  let tested = $state(null);
   let error = $state('');
   let invalid = $state(null);
 
+  let settings = $derived(JSON.stringify(settingsFromForm(form)));
+  // The form can change during or after a test, whose result says nothing about the new settings
+  let result = $derived(tested?.settings === settings ? tested : null);
+
   function validate() {
-    message = '';
+    tested = null;
     error = '';
     invalid = validateProxyForm(form);
     if (invalid) document.getElementById(`named-proxy-${invalid.field}`)?.focus();
     return !invalid;
   }
 
-  async function run(step, failure, action) {
+  async function save(event) {
+    event.preventDefault();
     if (busy || !validate()) return;
-    busy = step;
+    busy = 'save';
     try {
-      await action();
+      await onSave(proxyFromForm(proxy.id, name, form));
     } catch (e) {
-      error = `${failure}: ${errorText(e)}`;
+      error = `Could not save the proxy: ${errorText(e)}`;
     } finally {
       busy = '';
     }
   }
 
-  function save(event) {
-    event.preventDefault();
-    run('save', 'Could not save the proxy', () => onSave(proxyFromForm(proxy.id, name, form)));
-  }
-
-  function test() {
-    run('test', 'Proxy test failed', async () => {
-      const result = await api.testProxy(settingsFromForm(form));
-      message = `Proxy connected - egress IP: ${result.ip}`;
-    });
+  async function test() {
+    if (busy || !validate()) return;
+    busy = 'test';
+    const current = settings;
+    try {
+      const { ip } = await api.testProxy(JSON.parse(current));
+      tested = { settings: current, message: `Proxy connected - egress IP: ${ip}` };
+    } catch (e) {
+      tested = { settings: current, error: `Proxy test failed: ${errorText(e)}` };
+    } finally {
+      busy = '';
+    }
   }
 </script>
 
@@ -84,10 +93,7 @@
     novalidate
     class="flex min-h-0 flex-1 flex-col"
     onsubmit={save}
-    oninput={() => {
-      message = '';
-      invalid = null;
-    }}
+    oninput={() => (invalid = null)}
   >
     <div class="min-h-0 flex-1 divide-y divide-border overflow-y-auto px-4 py-1">
       <SettingRow
@@ -110,10 +116,10 @@
       class="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-2.5"
     >
       <div class="w-full min-w-0 text-xs wrap-anywhere sm:w-auto sm:flex-1">
-        {#if error}
-          <p role="alert" class="text-stat-danger">{error}</p>
+        {#if error || result?.error}
+          <p role="alert" class="text-stat-danger">{error || result.error}</p>
         {/if}
-        <p role="status" class="text-stat-upload">{message}</p>
+        <p role="status" class="text-stat-upload">{result?.message ?? ''}</p>
       </div>
       <Button variant="outline" onclick={test} aria-disabled={Boolean(busy)}>
         {busy === 'test' ? 'Testing...' : 'Test connection'}

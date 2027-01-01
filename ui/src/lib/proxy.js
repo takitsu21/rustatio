@@ -97,6 +97,18 @@ export function formFromSettings(settings) {
   return { ...form, ...parsed, username: form.username, password: form.password };
 }
 
+const NOT_IN_HOST = /[@/?#\\\s]/;
+
+// An IPv6 address needs brackets in a URL, but is often typed without them. Hosts with letters
+// such as "ü" are converted like the backend does, so the saved address is the one in use.
+function urlHost(value) {
+  const host = String(value ?? '').trim();
+  if (/^[\da-f.]*:[\da-f.]*:[\da-f:.]*$/i.test(host)) return `[${host}]`;
+  // Anything more than a host stays as it is, for the form to refuse it
+  if (!/[^ -~]/.test(host) || host.includes(':') || NOT_IN_HOST.test(host)) return host;
+  return URL.canParse(`http://${host}`) ? new URL(`http://${host}`).hostname : host;
+}
+
 export function formatProxyUrl(form) {
   const type = PROXY_TYPES.find(entry => entry.id === form.type) ?? PROXY_TYPES[0];
   let scheme = type.scheme;
@@ -105,7 +117,7 @@ export function formatProxyUrl(form) {
     if (type.id === 'socks4') scheme = 'socks4a';
   }
 
-  const host = String(form.host ?? '').trim();
+  const host = urlHost(form.host);
   const port = String(form.port ?? '').trim();
   return port ? `${scheme}://${host}:${port}` : `${scheme}://${host}`;
 }
@@ -113,8 +125,15 @@ export function formatProxyUrl(form) {
 /** The first problem as `{ field, message }`, or null when the form can be saved. */
 export function validateProxyForm(form) {
   if (!form.enabled) return null;
-  if (!String(form.host ?? '').trim()) {
+  const host = urlHost(form.host);
+  if (!host) {
     return { field: 'host', message: 'Host is required when the proxy is enabled' };
+  }
+  if (NOT_IN_HOST.test(host) || !URL.canParse(`http://${host}:1080`)) {
+    return {
+      field: 'host',
+      message: 'Enter only a hostname or IP address. Use the login fields for credentials.',
+    };
   }
 
   const port = Number(form.port);
@@ -141,7 +160,19 @@ export function settingsFromForm(form) {
 /** Short label such as `SOCKS5 10.0.0.2:1080`, without any credentials. */
 export function describeProxy(url) {
   const { type, host, port } = parseProxyUrl(url);
-  return host ? `${PROXY_TYPES.find(entry => entry.id === type).label} ${host}:${port}` : url;
+  return host
+    ? `${PROXY_TYPES.find(entry => entry.id === type).label} ${host}:${port}`
+    : 'Invalid proxy';
+}
+
+function proxyAddress(url) {
+  const { host, port } = parseProxyUrl(url);
+  return host ? `${host}:${port}` : '';
+}
+
+/** The name the user chose, or nothing when it is only the address, which can change. */
+export function customName({ name = '', url }) {
+  return name === proxyAddress(url) ? '' : name;
 }
 
 /** A named proxy to save. Without a name, its address is used. */
@@ -149,7 +180,7 @@ export function proxyFromForm(id, name, form) {
   const { url, username, password } = settingsFromForm(form);
   return {
     id: id ?? `proxy-${Date.now()}`,
-    name: name.trim() || `${form.host.trim()}:${String(form.port).trim()}`,
+    name: name.trim() || proxyAddress(url),
     url,
     username,
     password,
@@ -168,7 +199,7 @@ export function withProxy(pool, proxy) {
 /** Spreading stops with the last proxy, so adding one later does not turn it back on. */
 export function withoutProxy(pool, id) {
   const proxies = pool.proxies.filter(item => item.id !== id);
-  return { proxies, spread_new: pool.spread_new && proxies.length > 0 };
+  return { ...pool, proxies, spread_new: pool.spread_new && proxies.length > 0 };
 }
 
 /** How many torrents use each proxy, by proxy id. */

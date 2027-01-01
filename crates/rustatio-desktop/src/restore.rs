@@ -194,9 +194,14 @@ pub async fn restore_saved_instances(
 ) {
     let mut auto_start_ids: Vec<u32> = Vec::new();
 
-    for (id, persisted) in &saved_instances {
-        if restore_instance(&app_handle, &state, *id, persisted, watch_auto_start).await {
-            auto_start_ids.push(*id);
+    {
+        // The window is already usable. A proxy change made before every torrent is listed could
+        // remove a proxy still in use, or miss a torrent.
+        let _change = state.settings.proxy_changes.lock().await;
+        for (id, persisted) in &saved_instances {
+            if restore_instance(&app_handle, &state, *id, persisted, watch_auto_start).await {
+                auto_start_ids.push(*id);
+            }
         }
     }
 

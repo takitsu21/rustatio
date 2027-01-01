@@ -9,6 +9,7 @@ use rustatio_core::torrent::{TorrentInfo, TorrentSummary};
 use rustatio_watch::types::InstanceSource;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use tokio::sync::MutexGuard;
 use tokio::task::JoinSet;
 
 pub struct FakerInstance {
@@ -103,10 +104,12 @@ impl AppState {
         config: FakerConfig,
         tags: Vec<String>,
     ) -> Result<(), AppError> {
-        let proxy_id = self.pick_proxy(&[]).await;
+        let change = self.settings.proxy_changes.lock().await;
+        let proxy_id = self.proxy_for_start(id).await;
         let mut instance = self.build_instance(id, torrent, config, proxy_id).await?;
         instance.tags = tags;
         self.fakers.write().await.insert(id, instance);
+        drop(change);
 
         if let Err(error) = self.save_state().await {
             self.fakers.write().await.remove(&id);
@@ -116,6 +119,34 @@ impl AppState {
         Ok(())
     }
 
+    /// Stop the instance of a torrent so that a new one can take its place. Returns its id and
+    /// proxy, and the lock that keeps them valid until the new instance is inserted.
+    pub async fn stop_to_replace(
+        &self,
+        info_hash: &[u8; 20],
+    ) -> (MutexGuard<'_, ()>, Option<(u32, Option<String>)>) {
+        let mut stopped: Option<Arc<RatioFakerHandle>> = None;
+        loop {
+            let change = self.settings.proxy_changes.lock().await;
+            let current = self
+                .fakers
+                .read()
+                .await
+                .iter()
+                .find(|(_, item)| item.summary.info_hash == *info_hash)
+                .map(|(id, item)| (*id, item.proxy_id.clone(), Arc::clone(&item.faker)));
+            let Some((id, proxy_id, faker)) = current else { return (change, None) };
+            if stopped.is_some_and(|stopped| Arc::ptr_eq(&stopped, &faker)) {
+                return (change, Some((id, proxy_id)));
+            }
+            // Stopping can wait for the tracker. Meanwhile the instance stays listed, so its
+            // proxy cannot be removed, but it can be changed or the instance replaced.
+            drop(change);
+            let _ = faker.stop().await;
+            stopped = Some(faker);
+        }
+    }
+
     /// Load a torrent into an existing instance. The same torrent keeps its seed time.
     pub async fn replace_torrent(
         &self,
@@ -123,7 +154,9 @@ impl AppState {
         torrent: TorrentInfo,
         config: FakerConfig,
     ) -> Result<(), AppError> {
-        let proxy_id = self.fakers.read().await.get(&id).and_then(|item| item.proxy_id.clone());
+        let _change = self.settings.proxy_changes.lock().await;
+        let proxy_id =
+            self.fakers.read().await.get(&id).ok_or(AppError::NotFound(id))?.proxy_id.clone();
         let built = self.build_instance(id, torrent, config, proxy_id).await?;
         let mut fakers = self.fakers.write().await;
         let instance = fakers.get_mut(&id).ok_or(AppError::NotFound(id))?;
@@ -233,8 +266,7 @@ impl AppState {
         if let Err(error) = self.save_state().await {
             if let Some(instance) = self.fakers.write().await.get_mut(&id) {
                 instance.config = old_config.clone();
-                let client = self.client_for(instance.proxy_id.as_deref()).await?;
-                if let Err(restore) = instance.faker.update_config(old_config, Some(client)).await {
+                if let Err(restore) = instance.faker.update_config(old_config).await {
                     return Err(AppError::Persistence(format!(
                         "{error}; rollback failed while restoring previous config: {restore}"
                     )));
@@ -263,7 +295,6 @@ impl AppState {
         self.resolve_client_version(&mut config).await;
         let mut fakers = self.fakers.write().await;
         let instance = fakers.get_mut(&id).ok_or(AppError::NotFound(id))?;
-        let client = self.client_for(instance.proxy_id.as_deref()).await?;
 
         let mut faker_config = config.clone();
         match rule {
@@ -278,11 +309,7 @@ impl AppState {
             }
         }
 
-        instance
-            .faker
-            .update_config(faker_config, Some(client))
-            .await
-            .map_err(AppError::UpdateConfig)?;
+        instance.faker.update_config(faker_config).await.map_err(AppError::UpdateConfig)?;
         Ok(std::mem::replace(&mut instance.config, config))
     }
 

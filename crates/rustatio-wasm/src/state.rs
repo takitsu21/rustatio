@@ -105,7 +105,7 @@ pub async fn update_config(
     config: FakerConfig,
 ) -> Result<(), String> {
     faker(id)?
-        .update_config(faker_config, None)
+        .update_config(faker_config)
         .await
         .map_err(|error| format!("Failed to update faker config: {error}"))?;
     edit_instance(id, |instance| instance.config = config)

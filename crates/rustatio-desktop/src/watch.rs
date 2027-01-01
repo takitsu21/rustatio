@@ -1,3 +1,4 @@
+use crate::instance::FakerInstance;
 use crate::persistence::WatchSettings;
 use crate::state::AppState;
 use rustatio_core::faker::FakerConfig;
@@ -18,6 +19,22 @@ impl DesktopWatchEngine {
     pub const fn new(state: AppState, default_config: Arc<RwLock<Option<FakerConfig>>>) -> Self {
         Self { state, default_config }
     }
+
+    async fn build(
+        &self,
+        id: u32,
+        instance: NewInstance,
+        proxy_id: Option<String>,
+    ) -> Result<FakerInstance, String> {
+        let mut built =
+            self.state.build_instance(id, instance.info, instance.config, proxy_id).await?;
+        built.source = InstanceSource::WatchFolder;
+        Ok(built)
+    }
+}
+
+fn parse_id(id: &str) -> Result<u32, String> {
+    id.parse().map_err(|_| "Invalid instance id".to_string())
 }
 
 #[async_trait::async_trait]
@@ -40,18 +57,32 @@ impl WatchEngine for DesktopWatchEngine {
     }
 
     async fn create_instance(&self, instance: NewInstance) -> Result<(), String> {
-        let id = instance.id.parse::<u32>().map_err(|_| "Invalid instance id")?;
-        let proxy_id = self.state.pick_proxy(&[]).await;
-        let mut created =
-            self.state.build_instance(id, instance.info, instance.config, proxy_id).await?;
-        created.source = InstanceSource::WatchFolder;
+        let id = parse_id(&instance.id)?;
+        let _change = self.state.settings.proxy_changes.lock().await;
+        let proxy_id = self.state.proxy_for_start(id).await;
+        let created = self.build(id, instance, proxy_id).await?;
         self.state.fakers.write().await.insert(id, created);
         Ok(())
     }
 
+    async fn replace_instance(&self, instance: NewInstance) -> Result<(), String> {
+        let id = parse_id(&instance.id)?;
+        let (_change, previous) = self.state.stop_to_replace(&instance.info.info_hash).await;
+        let (previous_id, proxy_id) = match previous {
+            Some((id, proxy_id)) => (Some(id), proxy_id),
+            None => (None, self.state.proxy_for_start(id).await),
+        };
+        let created = self.build(id, instance, proxy_id).await?;
+        let mut fakers = self.state.fakers.write().await;
+        if let Some(previous_id) = previous_id {
+            fakers.remove(&previous_id);
+        }
+        fakers.insert(id, created);
+        Ok(())
+    }
+
     async fn start_instance(&self, id: &str) -> Result<(), String> {
-        let instance_id = id.parse::<u32>().map_err(|_| "Invalid instance id")?;
-        let faker = self.state.faker(instance_id).await?;
+        let faker = self.state.faker(parse_id(id)?).await?;
 
         faker.start().await.map_err(|e| e.to_string())
     }

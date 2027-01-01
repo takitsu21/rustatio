@@ -44,6 +44,10 @@ pub trait WatchEngine: Send + Sync {
     async fn list_instances(&self) -> Vec<InstanceState>;
     async fn create_instance(&self, instance: NewInstance) -> Result<(), String>;
     async fn start_instance(&self, id: &str) -> Result<(), String>;
+    /// Swap the instance of the same torrent for a new one that keeps its proxy. The old one
+    /// stays until the new one is ready, so its proxy is never lost. Creates the instance if
+    /// there is none.
+    async fn replace_instance(&self, instance: NewInstance) -> Result<(), String>;
     async fn delete_instance_by_info_hash(&self, info_hash: &[u8; 20]) -> Result<(), String>;
     async fn update_instance_source_by_info_hash(
         &self,
@@ -267,11 +271,14 @@ impl<E: WatchEngine + 'static> WatchService<E> {
         let (canonical_file, relative) = resolve_watch_file(&self.config.watch_dir, filename)?;
         let context = self.context();
 
-        if let Some(hash) = context.hash_for_relative(&relative).await {
-            context.detach(Some(&relative), &hash, false).await;
+        // An unreadable file must not cost the torrent its instance and proxy
+        let torrent = read_torrent(&canonical_file)?;
+        let previous = context.hash_for_relative(&relative).await;
+        let replace = previous == Some(torrent.info_hash);
+        if let Some(hash) = previous.filter(|_| !replace) {
+            context.detach(Some(&relative), &hash, false).await?;
         }
-
-        context.process_and_update_source(&canonical_file).await?;
+        context.process_and_update_source(&canonical_file, torrent, replace).await?;
 
         tracing::info!("Reloaded torrent file: {}", filename);
         Ok(())
@@ -290,23 +297,12 @@ impl<E: WatchEngine + 'static> WatchService<E> {
         let mut count = 0;
 
         for path in entries {
-            let Ok(data) = std::fs::read(&path) else {
+            let Ok(torrent) = read_torrent(&path) else {
                 continue;
             };
 
-            let Ok(torrent) = TorrentSummary::from_bytes(&data) else {
-                continue;
-            };
-
-            let info_hash = torrent.info_hash;
-            let already_loaded = self.loaded_hashes.read().await.contains(&info_hash);
-
-            if already_loaded {
-                let relative = relative_watch_path(&self.config.watch_dir, &path).ok();
-                context.detach(relative.as_ref(), &info_hash, false).await;
-            }
-
-            match process_torrent_file(&path, &context).await {
+            let replace = self.loaded_hashes.read().await.contains(&torrent.info_hash);
+            match load_torrent(&path, torrent, &context, replace).await {
                 Ok(Some(hash)) => {
                     updates.push(hash);
                     count += 1;
@@ -333,7 +329,7 @@ impl<E: WatchEngine + 'static> WatchService<E> {
         std::fs::remove_file(&canonical_file).map_err(|e| format!("Failed to delete file: {e}"))?;
 
         if let Some(hash) = info_hash {
-            context.detach(Some(&relative), &hash, true).await;
+            context.detach(Some(&relative), &hash, true).await?;
         }
 
         Ok(())
@@ -437,12 +433,12 @@ impl<E: WatchEngine> WatchContext<E> {
         self.path_to_hash.read().await.get(relative).copied()
     }
 
-    async fn detach(&self, relative: Option<&PathBuf>, info_hash: &[u8; 20], manual: bool) {
-        if let Some(path) = relative {
-            self.path_to_hash.write().await.remove(path);
-        }
-        self.loaded_hashes.write().await.remove(info_hash);
-
+    async fn detach(
+        &self,
+        relative: Option<&PathBuf>,
+        info_hash: &[u8; 20],
+        manual: bool,
+    ) -> Result<(), String> {
         if manual
             && let Err(e) = self
                 .engine
@@ -452,9 +448,12 @@ impl<E: WatchEngine> WatchContext<E> {
             tracing::warn!("Failed to update instance source: {}", e);
         }
 
-        if let Err(e) = self.engine.delete_instance_by_info_hash(info_hash).await {
-            tracing::warn!("Failed to delete instance by info hash: {}", e);
+        self.engine.delete_instance_by_info_hash(info_hash).await?;
+        if let Some(path) = relative {
+            self.path_to_hash.write().await.remove(path);
         }
+        self.loaded_hashes.write().await.remove(info_hash);
+        Ok(())
     }
 
     async fn update_watch_source(&self, info_hash: &[u8; 20]) {
@@ -485,8 +484,13 @@ impl<E: WatchEngine> WatchContext<E> {
         }
     }
 
-    async fn process_and_update_source(&self, path: &Path) -> Result<Option<[u8; 20]>, String> {
-        let info_hash = process_torrent_file(path, self).await?;
+    async fn process_and_update_source(
+        &self,
+        path: &Path,
+        torrent: TorrentSummary,
+        replace: bool,
+    ) -> Result<Option<[u8; 20]>, String> {
+        let info_hash = load_torrent(path, torrent, self, replace).await?;
         if let Some(hash) = info_hash {
             self.update_watch_source(&hash).await;
         }
@@ -535,7 +539,11 @@ async fn scan_watch_dir<E: WatchEngine>(context: &WatchContext<E>, max_depth: u3
 
     let mut updates = Vec::new();
     for path in entries {
-        match process_torrent_file(&path, context).await {
+        let loaded = match read_torrent(&path) {
+            Ok(torrent) => load_torrent(&path, torrent, context, false).await,
+            Err(e) => Err(e),
+        };
+        match loaded {
             Ok(Some(info_hash)) => updates.push(info_hash),
             Ok(None) => {}
             Err(e) => tracing::warn!("Failed to process {:?}: {}", path, e),
@@ -546,19 +554,23 @@ async fn scan_watch_dir<E: WatchEngine>(context: &WatchContext<E>, max_depth: u3
     true
 }
 
-async fn process_torrent_file<E: WatchEngine>(
+fn read_torrent(path: &Path) -> Result<TorrentSummary, String> {
+    let data = std::fs::read(path).map_err(|e| format!("Failed to read torrent file: {e}"))?;
+    TorrentSummary::from_bytes(&data).map_err(|e| format!("Failed to parse torrent: {e}"))
+}
+
+/// Create the instance of a torrent file. A torrent that is already loaded is skipped, unless
+/// `replace` asks for a fresh instance.
+async fn load_torrent<E: WatchEngine>(
     path: &Path,
+    torrent: TorrentSummary,
     context: &WatchContext<E>,
+    replace: bool,
 ) -> Result<Option<[u8; 20]>, String> {
     let auto_start = context.auto_start.load(Ordering::Relaxed);
-    let data = std::fs::read(path).map_err(|e| format!("Failed to read torrent file: {e}"))?;
-
-    let torrent =
-        TorrentSummary::from_bytes(&data).map_err(|e| format!("Failed to parse torrent: {e}"))?;
-
     let info_hash = torrent.info_hash;
 
-    {
+    if !replace {
         let hashes = context.loaded_hashes.read().await;
         if hashes.contains(&info_hash) {
             let canonical_path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
@@ -592,7 +604,9 @@ async fn process_torrent_file<E: WatchEngine>(
         context.path_to_hash.write().await.insert(relative.clone(), info_hash);
     }
 
-    if let Err(error) = context.engine.create_instance(instance).await {
+    if replace {
+        context.engine.replace_instance(instance).await?;
+    } else if let Err(error) = context.engine.create_instance(instance).await {
         if let Ok(relative) = &relative {
             context.path_to_hash.write().await.remove(relative);
         }
@@ -698,7 +712,11 @@ impl<E: WatchEngine> WatchRunner<E> {
 
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
 
-            if let Err(e) = context.process_and_update_source(&path).await {
+            let loaded = match read_torrent(&path) {
+                Ok(torrent) => context.process_and_update_source(&path, torrent, false).await,
+                Err(e) => Err(e),
+            };
+            if let Err(e) = loaded {
                 tracing::warn!("Failed to process {:?}: {}", path, e);
             }
         }
@@ -711,8 +729,10 @@ impl<E: WatchEngine> WatchRunner<E> {
             let Ok(relative) = relative_watch_path(&self.watch_dir, &path) else {
                 continue;
             };
-            if let Some(hash) = context.hash_for_relative(&relative).await {
-                context.detach(Some(&relative), &hash, true).await;
+            if let Some(hash) = context.hash_for_relative(&relative).await
+                && let Err(e) = context.detach(Some(&relative), &hash, true).await
+            {
+                tracing::warn!("Failed to delete instance by info hash: {}", e);
             }
         }
     }
@@ -728,6 +748,7 @@ mod tests {
         instances: Arc<RwLock<Vec<InstanceState>>>,
         started: Arc<RwLock<Vec<String>>>,
         deleted: Arc<RwLock<Vec<[u8; 20]>>>,
+        replaced: Arc<RwLock<Vec<[u8; 20]>>>,
         bulk_updates: BulkUpdates,
         gate: Option<Arc<tokio::sync::Notify>>,
         /// Reached once the instance exists, then again before creation returns.
@@ -776,6 +797,11 @@ mod tests {
         async fn start_instance(&self, id: &str) -> Result<(), String> {
             self.started.write().await.push(id.to_string());
             Ok(())
+        }
+
+        async fn replace_instance(&self, instance: NewInstance) -> Result<(), String> {
+            self.replaced.write().await.push(instance.info.info_hash);
+            self.create_instance(instance).await
         }
 
         async fn delete_instance_by_info_hash(&self, info_hash: &[u8; 20]) -> Result<(), String> {
@@ -1065,7 +1091,7 @@ mod tests {
 
     fn service_with_file(
         engine: MockEngine,
-    ) -> Result<(TempDir, PathBuf, WatchService<MockEngine>), Box<dyn std::error::Error>> {
+    ) -> std::io::Result<(TempDir, PathBuf, WatchService<MockEngine>)> {
         let temp = TempDir::new()?;
         let file = temp.path().join("sample.torrent");
         std::fs::write(&file, torrent_bytes())?;
@@ -1100,6 +1126,61 @@ mod tests {
         assert!(!file.exists(), "the file must be deleted with its instance");
         assert!(service.path_to_hash.read().await.is_empty());
         assert!(service.loaded_hashes.read().await.is_empty(), "the torrent can be added again");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn reloading_an_unreadable_file_keeps_the_instance()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let engine = MockEngine::default();
+        let (_temp, file, service) = service_with_file(engine.clone())?;
+        service.reload_file("sample.torrent").await?;
+
+        std::fs::write(&file, "broken")?;
+        assert!(service.reload_file("sample.torrent").await.is_err());
+        assert!(engine.deleted.read().await.is_empty());
+        assert_eq!(service.path_to_hash.read().await.len(), 1);
+        assert_eq!(service.loaded_hashes.read().await.len(), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn only_the_same_torrent_is_replaced() -> Result<(), Box<dyn std::error::Error>> {
+        let engine = MockEngine::default();
+        let (_temp, file, service) = service_with_file(engine.clone())?;
+        let hash = TorrentSummary::from_bytes(&torrent_bytes())?.info_hash;
+        service.reload_file("sample.torrent").await?;
+        assert!(engine.replaced.read().await.is_empty(), "nothing was loaded yet");
+
+        service.reload_file("sample.torrent").await?;
+        assert_eq!(service.reload_all().await?, 1);
+        assert_eq!(*engine.replaced.read().await, [hash, hash]);
+        assert!(engine.deleted.read().await.is_empty());
+
+        // Another torrent under the same name is a new instance
+        let mut bytes = torrent_bytes();
+        let index = bytes.len() - 3;
+        bytes[index] = b'b';
+        let other = TorrentSummary::from_bytes(&bytes)?.info_hash;
+        std::fs::write(&file, bytes)?;
+        service.reload_file("sample.torrent").await?;
+        assert_eq!(*engine.deleted.read().await, [hash]);
+        assert_eq!(engine.replaced.read().await.len(), 2);
+        assert_eq!(*service.loaded_hashes.read().await, HashSet::from([other]));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failed_replacement_keeps_the_torrent_tracked() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let mut fixture = delete_setup().await?;
+        let engine = MockEngine { fail_create: true, ..MockEngine::default() };
+        fixture.service.engine = Arc::new(engine.clone());
+
+        assert!(fixture.service.reload_file("sample.torrent").await.is_err());
+        assert!(engine.deleted.read().await.is_empty());
+        assert!(fixture.service.loaded_hashes.read().await.contains(&fixture.hash));
+        assert_eq!(fixture.service.path_to_hash.read().await.len(), 1);
         Ok(())
     }
 

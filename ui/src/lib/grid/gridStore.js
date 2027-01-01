@@ -359,8 +359,12 @@ export const gridActions = {
   gridProxy: async target => {
     const ids = gridActions.getSelectedIds();
     if (ids.length === 0) return;
-    await api.gridProxy(ids, target);
-    await gridActions.fetchSummaries();
+    try {
+      await api.gridProxy(ids, target);
+    } finally {
+      // The assignment may be active even if saving it failed.
+      await gridActions.fetchSummaries();
+    }
   },
 
   import: async (files, config = {}) => {

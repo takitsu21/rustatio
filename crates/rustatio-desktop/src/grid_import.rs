@@ -77,9 +77,12 @@ pub async fn import_files(
         }
     }
 
-    let torrents = skip_duplicates(state, torrents, &mut report).await;
-    let instances = build_instances(state, next_id, torrents, settings, &mut report).await;
-    insert_instances(state, instances, &mut report).await;
+    {
+        let _change = state.settings.proxy_changes.lock().await;
+        let torrents = skip_duplicates(state, torrents, &mut report).await;
+        let instances = build_instances(state, next_id, torrents, settings, &mut report).await;
+        insert_instances(state, instances, &mut report).await;
+    }
 
     if !report.imported.is_empty() {
         state.save_applied_change().await;
@@ -126,12 +129,17 @@ async fn build_instances(
     report: &mut GridImportResponse,
 ) -> Vec<(u32, FakerInstance)> {
     let mut instances = Vec::new();
+    let mut spread = {
+        let fakers = state.fakers.read().await;
+        let used = fakers.values().map(|instance| instance.proxy_id.as_deref());
+        state.settings.proxies.read().await.new_batch(used)
+    };
     for (id, torrent) in (first_id..=u32::MAX).zip(torrents) {
         let name = torrent.name.clone();
         let config = settings.faker_config(&*state.settings.workflows.read().await);
-        let proxy_id = state.pick_proxy(&instances).await;
-        match state.build_instance(id, torrent, config, proxy_id).await {
+        match state.build_instance(id, torrent, config, spread.current()).await {
             Ok(mut instance) => {
+                spread.advance();
                 instance.tags.clone_from(&settings.tags);
                 instances.push((id, instance));
             }
@@ -180,8 +188,9 @@ mod tests {
             url: "socks5h://127.0.0.1:1080".to_string(),
             ..NamedProxy::default()
         };
-        let pool = ProxyPool { spread_new: true, proxies: vec![proxy("a"), proxy("b")] };
-        state.set_proxy_pool(pool.clone()).await?;
+        let mut pool =
+            ProxyPool { revision: 0, spread_new: true, proxies: vec![proxy("a"), proxy("b")] };
+        pool.revision = state.set_proxy_pool(pool.clone()).await?;
 
         let folder = tempfile::tempdir()?;
         for name in ["one", "two", "three", "four"] {
@@ -199,9 +208,10 @@ mod tests {
         assert_eq!((count("a"), count("b")), (2, 2));
 
         let ids: Vec<u32> = report.imported.iter().map(|item| item.id).collect();
-        assert!(state.set_proxy_pool(ProxyPool::default()).await.is_err());
+        let empty = ProxyPool { revision: pool.revision, ..ProxyPool::default() };
+        assert!(state.set_proxy_pool(empty.clone()).await.is_err());
         assert_eq!(state.assign_proxy(&ids, &ProxyTarget::Default).await?, 4);
-        state.set_proxy_pool(ProxyPool::default()).await?;
+        state.set_proxy_pool(empty).await?;
         Ok(())
     }
 

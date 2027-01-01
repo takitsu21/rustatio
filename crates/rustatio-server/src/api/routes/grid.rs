@@ -259,6 +259,9 @@ pub async fn grid_proxy(
 ) -> Response {
     match state.app.assign_proxy(&request.ids, &request.proxy).await {
         Ok(count) => ApiSuccess::response(serde_json::json!({ "updated": count })),
+        Err(e @ ServiceError::Persistence(_)) => {
+            ApiError::response(StatusCode::INTERNAL_SERVER_ERROR, e)
+        }
         Err(e) => ApiError::response(StatusCode::BAD_REQUEST, e),
     }
 }

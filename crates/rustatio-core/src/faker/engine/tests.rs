@@ -187,15 +187,12 @@ fn update_config_uses_precomputed_effective_stop_ratio() {
     assert!(faker.is_ok());
     let mut faker = faker.unwrap_or_else(|_| panic!("failed to create faker"));
 
-    let updated = faker.update_config(
-        FakerConfig {
-            stop_at_ratio: Some(2.0),
-            randomize_ratio: true,
-            effective_stop_at_ratio: Some(1.8689),
-            ..FakerConfig::default()
-        },
-        None,
-    );
+    let updated = faker.update_config(FakerConfig {
+        stop_at_ratio: Some(2.0),
+        randomize_ratio: true,
+        effective_stop_at_ratio: Some(1.8689),
+        ..FakerConfig::default()
+    });
     assert!(updated.is_ok());
 
     assert_eq!(faker.config.stop_at_ratio, Some(1.8689));
@@ -310,7 +307,7 @@ async fn replacing_workflow_invalidates_planned_deletion()
     )?;
     let plan = faker.plan_tick(now + Duration::from_secs(1), false);
     let revision = plan.stop.ok_or("expected deletion")?;
-    faker.update_config(FakerConfig::default(), None)?;
+    faker.update_config(FakerConfig::default())?;
     assert!(!faker.stats.delete_torrent_file);
     assert_ne!(faker.stats.post_stop_action, PostStopAction::DeleteInstance);
     let handle = RatioFakerHandle::new(1, faker);
@@ -328,10 +325,10 @@ fn workflow_reapply_preserves_progress() -> std::result::Result<(), Box<dyn std:
     let mut faker = RatioFaker::new(torrent([11; 20]), config.clone(), None)?;
     faker.stats.set_completion(faker.torrent.total_size, 65.0);
     let left = faker.stats.left;
-    faker.update_config(config.clone(), None)?;
+    faker.update_config(config.clone())?;
     assert_eq!(faker.stats.left, left);
     config.completion_percent = 100.0;
-    faker.update_config(config, None)?;
+    faker.update_config(config)?;
     assert_eq!(faker.stats.left, 0);
     Ok(())
 }
@@ -660,7 +657,7 @@ fn workflow_change_clears_pending_file_delete()
         }),
         config,
     )?;
-    faker.update_config(next, None)?;
+    faker.update_config(next)?;
     assert!(!faker.stats.delete_torrent_file);
     Ok(())
 }
@@ -822,13 +819,15 @@ fn tracker_unreachable_stops_faker_and_sets_warning_message() {
 
 #[test]
 fn proxy_failures_are_named_and_retried() {
-    for (reason, message) in [
-        ("tcp connect error", "Proxy unavailable"),
-        ("HTTP status: 407 Proxy Authentication Required", "Proxy login refused"),
+    let proxy = |reason: &str| TrackerError::ProxyError(reason.to_string());
+    for (error, message) in [
+        (proxy("tcp connect error"), "Proxy unavailable"),
+        (proxy("HTTP status: 407 Proxy Authentication Required"), "Proxy login refused"),
+        (TrackerError::ProxiedTimeout(String::new()), "Proxy or tracker timed out"),
     ] {
         let faker = RatioFaker::new(torrent([29u8; 20]), FakerConfig::default(), None);
         let mut faker = faker.unwrap_or_else(|_| panic!("failed to create faker"));
-        faker.apply_tracker_error(&TrackerError::ProxyError(reason.to_string()).into());
+        faker.apply_tracker_error(&error.into());
 
         assert_eq!(faker.stats.tracker_error.as_deref(), Some(message));
         assert!(faker.stats.tracker_retry_at_ms.is_some());
@@ -1471,5 +1470,30 @@ fn failed_scrapes_are_retried_less_and_less_often() -> Result<()> {
     // A longer configured interval is never shortened.
     faker.scrape_failures = 3;
     assert_eq!(faker.scrape_wait_secs(7200), 7200);
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_proxy_change_applies_to_requests_already_planned()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let settings = crate::proxy::ProxySettings {
+        enabled: true,
+        url: "http://proxy.test:8080".to_string(),
+        ..Default::default()
+    };
+    let proxied = crate::proxy::build_client(Some(&settings))?;
+    let mut faker = RatioFaker::new(torrent([30; 20]), FakerConfig::default(), None)?;
+    let planned = faker.announce_plan(TrackerEvent::None);
+    assert!(!planned.tracker_client.uses_proxy());
+
+    // The new client type must not detach the planned announce from later proxy changes
+    faker.update_config(FakerConfig {
+        client_type: ClientType::Transmission,
+        ..FakerConfig::default()
+    })?;
+    faker.set_http_client(proxied);
+    assert!(planned.tracker_client.uses_proxy());
+    assert!(faker.announce_plan(TrackerEvent::None).tracker_client.uses_proxy());
     Ok(())
 }

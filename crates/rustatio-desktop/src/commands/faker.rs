@@ -51,9 +51,8 @@ async fn prepare_start_setup(
     config: &FakerConfig,
 ) -> StartSetup {
     let mut config_with_cumulative = config.clone();
-    let picked = state.pick_proxy(&[]).await;
+    let proxy_id = state.proxy_for_start(instance_id).await;
     let fakers = state.fakers.read().await;
-    let proxy_id = fakers.get(&instance_id).map_or(picked, |existing| existing.proxy_id.clone());
 
     let mut seed_time = Duration::ZERO;
     let (tags, created_at, source) = match fakers.get(&instance_id) {
@@ -119,6 +118,23 @@ async fn build_and_start_faker(
     Ok(faker)
 }
 
+/// The first announce can take seconds. Re-read both the assignment and the
+/// client (credentials may have changed) before publishing the running faker.
+async fn install_started(
+    state: &AppState,
+    id: u32,
+    mut started: FakerInstance,
+) -> Result<(), String> {
+    let _change = state.settings.proxy_changes.lock().await;
+    if let Some(current) = state.fakers.read().await.get(&id) {
+        started.proxy_id.clone_from(&current.proxy_id);
+    }
+    let client = state.client_for(started.proxy_id.as_deref()).await?;
+    started.faker.set_http_client(client).await;
+    state.fakers.write().await.insert(id, started);
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn start_faker(
     instance_id: u32,
@@ -150,8 +166,8 @@ pub async fn start_faker(
     // HTTP happens here — no HashMap lock held
     let faker = build_and_start_faker(&state, &app, instance_id, &torrent_arc, &setup).await?;
 
-    // Brief write lock just for the insert
-    state.fakers.write().await.insert(
+    install_started(
+        &state,
         instance_id,
         FakerInstance {
             faker: Arc::new(RatioFakerHandle::new(instance_id, faker)),
@@ -165,7 +181,8 @@ pub async fn start_faker(
             source: setup.source,
             proxy_id: setup.proxy_id,
         },
-    );
+    )
+    .await?;
 
     state.refresh_peer_listener_port().await;
 
@@ -315,6 +332,44 @@ mod tests {
 
     fn app_state() -> AppState {
         crate::state::test_app_state()
+    }
+
+    #[tokio::test]
+    async fn proxy_assigned_during_first_announce_handles_the_next_request()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use rustatio_core::proxy_pool::{NamedProxy, ProxyPool, ProxyTarget};
+
+        let _file = crate::state::StateFile::new().await?;
+        let state = app_state();
+        state
+            .set_proxy_pool(ProxyPool {
+                proxies: vec![NamedProxy {
+                    id: "local".into(),
+                    name: "local".into(),
+                    url: "http://proxy.test:8080".into(),
+                    ..NamedProxy::default()
+                }],
+                ..ProxyPool::default()
+            })
+            .await?;
+        let torrent = rustatio_core::torrent::TorrentSummary {
+            announce: "http://tracker.test/announce".into(),
+            name: "test".into(),
+            total_size: 100,
+            ..Default::default()
+        }
+        .to_info();
+        let build = || state.build_instance(7, torrent.clone(), FakerConfig::default(), None);
+        let existing = build().await?;
+        state.fakers.write().await.insert(7, existing);
+        let starting = build().await?;
+
+        // The first announce is still pending here
+        state.assign_proxy(&[7], &ProxyTarget::Proxy("local".into())).await?;
+        install_started(&state, 7, starting).await?;
+        assert_eq!(state.proxy_for_start(7).await.as_deref(), Some("local"));
+        assert!(state.faker(7).await?.uses_proxy().await, "it would bypass the proxy");
+        Ok(())
     }
 
     #[test]

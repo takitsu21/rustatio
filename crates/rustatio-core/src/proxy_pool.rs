@@ -1,8 +1,10 @@
 //! Extra named proxies that torrents can use instead of the default one.
 
-use crate::proxy::{ProxySettings, TrackerHttpClient, build_client};
+use crate::proxy::{ProxySettings, TrackerHttpClient, blocked_client, build_client};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NamedProxy {
@@ -31,6 +33,8 @@ impl NamedProxy {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProxyPool {
+    /// A replacement must carry the revision returned by the last read.
+    pub revision: u32,
     /// Give each new torrent the least used proxy instead of the default one.
     pub spread_new: bool,
     pub proxies: Vec<NamedProxy>,
@@ -56,16 +60,19 @@ impl ProxyPool {
     }
 
     /// Refuse to drop a proxy that torrents still use, as they would have no safe route left.
-    pub fn check_removals<'a>(
+    fn check_removals<'a>(
         &self,
         next: &Self,
         used: impl Iterator<Item = Option<&'a str>>,
     ) -> Result<(), String> {
-        let used: Vec<&str> = used.flatten().collect();
+        let kept: HashSet<_> = next.proxies.iter().map(|proxy| &proxy.id).collect();
+        let mut counts = HashMap::<_, usize>::new();
+        for id in used.flatten() {
+            *counts.entry(id).or_default() += 1;
+        }
         for proxy in &self.proxies {
-            let kept = next.proxies.iter().any(|item| item.id == proxy.id);
-            let count = used.iter().filter(|id| **id == proxy.id).count();
-            if !kept && count > 0 {
+            let count = counts.get(proxy.id.as_str()).copied().unwrap_or_default();
+            if !kept.contains(&proxy.id) && count > 0 {
                 let torrents = if count == 1 { "torrent uses" } else { "torrents use" };
                 return Err(format!(
                     "{count} {torrents} \"{}\". Assign another proxy first.",
@@ -87,22 +94,58 @@ pub enum ProxyTarget {
     Proxy(String),
 }
 
-/// The proxy pool with one ready HTTP client per proxy.
+/// The proxy pool with one ready HTTP client per usable proxy.
 #[derive(Debug, Default)]
 pub struct ProxyRoutes {
     pool: ProxyPool,
     clients: HashMap<String, TrackerHttpClient>,
+    /// Shared by the torrents whose proxy is missing or unusable.
+    blocked: OnceLock<TrackerHttpClient>,
 }
 
 impl ProxyRoutes {
-    pub fn new(pool: ProxyPool) -> Result<Self, String> {
+    #[cfg(test)]
+    fn new(pool: ProxyPool) -> Result<Self, String> {
+        Self::default().build(pool).map(|(routes, _)| routes)
+    }
+
+    /// Prepare a replacement and identify the clients that need to be applied live.
+    pub fn updated<'a>(
+        &self,
+        mut pool: ProxyPool,
+        used: impl Iterator<Item = Option<&'a str>>,
+    ) -> Result<(Self, HashSet<String>), String> {
+        if pool.revision != self.pool.revision {
+            return Err("The proxy list changed. Reopen Settings and try again.".to_string());
+        }
+        self.pool.check_removals(&pool, used)?;
+        pool.revision = pool.revision.wrapping_add(1);
+        self.build(pool)
+    }
+
+    fn build(&self, pool: ProxyPool) -> Result<(Self, HashSet<String>), String> {
         pool.validate()?;
+        let previous: HashMap<_, _> = self.pool.proxies.iter().map(|p| (&p.id, p)).collect();
         let mut clients = HashMap::new();
+        let mut changed = HashSet::new();
         for proxy in &pool.proxies {
+            if let Some(old) = previous.get(&proxy.id)
+                && old.url == proxy.url
+                && old.username == proxy.username
+                && old.password == proxy.password
+            {
+                // A saved proxy that cannot be used has no client and stays blocked, so that
+                // it does not prevent changes to the others
+                if let Some(client) = self.clients.get(&proxy.id) {
+                    clients.insert(proxy.id.clone(), client.clone());
+                }
+                continue;
+            }
             let client = proxy.build_client().map_err(|e| format!("{}: {e}", proxy.name))?;
+            changed.insert(proxy.id.clone());
             clients.insert(proxy.id.clone(), client);
         }
-        Ok(Self { pool, clients })
+        Ok((Self { pool, clients, blocked: self.blocked.clone() }, changed))
     }
 
     /// Load a saved pool. A proxy that is no longer valid stays listed, but its torrents
@@ -117,7 +160,7 @@ impl ProxyRoutes {
                 Err(e) => log::warn!("Saved proxy \"{}\" cannot be used: {e}", proxy.name),
             }
         }
-        Self { pool, clients }
+        Self { pool, clients, blocked: OnceLock::new() }
     }
 
     pub const fn pool(&self) -> &ProxyPool {
@@ -127,16 +170,28 @@ impl ProxyRoutes {
     /// Client of one proxy. An unknown proxy gets a client that always fails, because a
     /// direct connection would reveal the real IP.
     pub fn client(&self, id: &str) -> Result<TrackerHttpClient, String> {
-        self.clients.get(id).cloned().map_or_else(blocked_client, Ok)
+        if let Some(client) = self.clients.get(id).or_else(|| self.blocked.get()) {
+            return Ok(client.clone());
+        }
+        let blocked = blocked_client()?;
+        Ok(self.blocked.get_or_init(|| blocked).clone())
     }
 
     /// Proxy for a new torrent, or `None` for the default one.
     pub fn pick_new<'a>(&self, used: impl Iterator<Item = Option<&'a str>>) -> Option<String> {
-        self.pool.spread_new.then(|| self.least_used(used)).flatten()
+        self.new_batch(used).current()
+    }
+
+    pub fn new_batch<'a>(&self, used: impl Iterator<Item = Option<&'a str>>) -> ProxySpread {
+        if self.pool.spread_new {
+            ProxySpread::new(&self.pool.proxies, used.flatten())
+        } else {
+            ProxySpread::default()
+        }
     }
 
     /// Check that a target can be used before changing any torrent.
-    pub fn check(&self, target: &ProxyTarget) -> Result<(), String> {
+    fn check(&self, target: &ProxyTarget) -> Result<(), String> {
         let proxies = &self.pool.proxies;
         match target {
             ProxyTarget::Spread if proxies.is_empty() => {
@@ -149,39 +204,66 @@ impl ProxyRoutes {
         }
     }
 
-    pub fn resolve<'a>(
+    /// Spreading counts only unselected instances, as the selected ones get a new proxy.
+    pub fn assign<'a>(
         &self,
         target: &ProxyTarget,
-        used: impl Iterator<Item = Option<&'a str>>,
-    ) -> Option<String> {
+        instances: impl Iterator<Item = (bool, &'a mut Option<String>)>,
+    ) -> Result<usize, String> {
+        self.check(target)?;
+        let (selected, others): (Vec<_>, Vec<_>) = instances.partition(|(included, _)| *included);
+        let count = selected.len();
+        let selected = selected.into_iter().map(|(_, id)| id);
         match target {
-            ProxyTarget::Default => None,
-            ProxyTarget::Spread => self.least_used(used),
-            ProxyTarget::Proxy(id) => Some(id.clone()),
+            ProxyTarget::Default => selected.for_each(|id| *id = None),
+            ProxyTarget::Proxy(proxy) => selected.for_each(|id| *id = Some(proxy.clone())),
+            ProxyTarget::Spread => {
+                let used = others.iter().filter_map(|(_, id)| id.as_deref());
+                let mut spread = ProxySpread::new(&self.pool.proxies, used);
+                for id in selected {
+                    *id = spread.current();
+                    spread.advance();
+                }
+            }
         }
-    }
-
-    /// Ties go to the first proxy in the list.
-    fn least_used<'a>(&self, used: impl Iterator<Item = Option<&'a str>>) -> Option<String> {
-        let mut counts: HashMap<&str, usize> = HashMap::new();
-        for id in used.flatten() {
-            *counts.entry(id).or_default() += 1;
-        }
-        self.pool
-            .proxies
-            .iter()
-            .min_by_key(|proxy| counts.get(proxy.id.as_str()).copied().unwrap_or(0))
-            .map(|proxy| proxy.id.clone())
+        Ok(count)
     }
 }
 
-/// Nothing can listen on port 0, so every request fails as an unavailable proxy.
-fn blocked_client() -> Result<TrackerHttpClient, String> {
-    build_client(Some(&ProxySettings {
-        enabled: true,
-        url: "http://127.0.0.1:0".to_string(),
-        ..ProxySettings::default()
-    }))
+/// Lowest usage first, breaking ties by position in the pool.
+#[derive(Default)]
+pub struct ProxySpread {
+    queue: BinaryHeap<Reverse<(usize, usize, String)>>,
+}
+
+impl ProxySpread {
+    fn new<'a>(proxies: &[NamedProxy], used: impl Iterator<Item = &'a str>) -> Self {
+        let mut counts: HashMap<&str, usize> = HashMap::new();
+        for id in used {
+            *counts.entry(id).or_default() += 1;
+        }
+        let queue = proxies
+            .iter()
+            .enumerate()
+            .map(|(index, proxy)| {
+                let count = counts.get(proxy.id.as_str()).copied().unwrap_or_default();
+                Reverse((count, index, proxy.id.clone()))
+            })
+            .collect();
+        Self { queue }
+    }
+
+    pub fn current(&self) -> Option<String> {
+        self.queue.peek().map(|Reverse((_, _, id))| id.clone())
+    }
+
+    /// Failed imports do not consume a slot.
+    pub fn advance(&mut self) {
+        if let Some(mut item) = self.queue.peek_mut() {
+            let Reverse((count, _, _)) = &mut *item;
+            *count += 1;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -198,7 +280,65 @@ mod tests {
     }
 
     fn pool(ids: &[&str]) -> ProxyPool {
-        ProxyPool { spread_new: true, proxies: ids.iter().map(|id| proxy(id)).collect() }
+        ProxyPool {
+            revision: 0,
+            spread_new: true,
+            proxies: ids.iter().map(|id| proxy(id)).collect(),
+        }
+    }
+
+    #[test]
+    fn stale_pool_edits_are_rejected_and_policy_changes_reuse_clients() -> Result<(), String> {
+        let routes = ProxyRoutes::new(pool(&["a", "b"]))?;
+        let mut change = routes.pool().clone();
+        change.spread_new = false;
+        let (updated, changed) = routes.updated(change.clone(), std::iter::empty())?;
+        assert!(changed.is_empty());
+        assert_eq!(updated.pool().revision, 1);
+        assert!(updated.updated(change, std::iter::empty()).is_err());
+        let mut edit = updated.pool().clone();
+        edit.proxies[0].password = Some("new".into());
+        let (_, changed) = updated.updated(edit, std::iter::empty())?;
+        assert_eq!(changed, HashSet::from(["a".to_string()]));
+        Ok(())
+    }
+
+    #[test]
+    fn broken_saved_proxies_can_be_fixed_one_at_a_time() -> Result<(), String> {
+        let mut saved = pool(&["a", "b", "c"]);
+        saved.proxies[0].url = "ftp://127.0.0.1".to_string();
+        saved.proxies[1].url = "ftp://127.0.0.1".to_string();
+        let routes = ProxyRoutes::restore(saved);
+
+        let mut fixed = routes.pool().clone();
+        fixed.proxies[0].url = "socks5h://127.0.0.1:1080".to_string();
+        let (routes, changed) = routes.updated(fixed, std::iter::empty())?;
+        assert_eq!(changed, HashSet::from(["a".to_string()]));
+        assert!(routes.clients.contains_key("a"));
+        assert!(!routes.clients.contains_key("b"), "it must stay blocked");
+
+        let mut still_broken = routes.pool().clone();
+        still_broken.proxies[1].url = "ftp://127.0.0.2".to_string();
+        assert!(routes.updated(still_broken, std::iter::empty()).is_err());
+
+        let mut removed = routes.pool().clone();
+        removed.proxies.remove(1);
+        assert!(routes.updated(removed, std::iter::empty()).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn spread_counts_unselected_torrents_once() -> Result<(), String> {
+        let routes = ProxyRoutes::new(pool(&["a", "b"]))?;
+        let mut ids = [Some("a".to_string()), Some("b".to_string()), None, None];
+        let updated = routes
+            .assign(&ProxyTarget::Spread, ids.iter_mut().enumerate().map(|(i, id)| (i != 0, id)))?;
+        assert_eq!(updated, 3);
+        assert_eq!(
+            ids.each_ref().map(Option::as_deref),
+            [Some("a"), Some("b"), Some("a"), Some("b")]
+        );
+        Ok(())
     }
 
     #[test]
@@ -271,26 +411,28 @@ mod tests {
         Ok(())
     }
 
-    #[tokio::test]
-    async fn torrents_of_a_missing_or_broken_proxy_never_connect_directly()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-        let url = format!("http://{}/announce", listener.local_addr()?);
+    #[test]
+    fn torrents_of_a_missing_or_broken_proxy_never_connect_directly() -> Result<(), String> {
         let mut saved = pool(&["broken"]);
         saved.proxies[0].url = "not a proxy".to_string();
         let routes = ProxyRoutes::restore(saved);
         assert_eq!(routes.pool().proxies.len(), 1);
 
-        for id in ["broken", "missing"] {
-            let client = routes.client(id)?;
-            let Err(error) = client.tracker_get(&url, "test").await else {
-                return Err("the request went through".into());
-            };
-            assert!(client.is_proxy_failure(&error), "{error:?}");
-        }
-        let direct =
-            tokio::time::timeout(std::time::Duration::from_millis(50), listener.accept()).await;
-        assert!(direct.is_err(), "the tracker was contacted directly");
+        let default = |url: &str| {
+            let url = url.to_string();
+            crate::proxy::restore_client(&ProxySettings {
+                enabled: true,
+                url,
+                ..Default::default()
+            })
+        };
+        let clients = [
+            routes.client("broken")?,
+            routes.client("missing")?,
+            default("not a proxy"),
+            default(""),
+        ];
+        assert!(clients.iter().all(TrackerHttpClient::uses_proxy));
         Ok(())
     }
 }

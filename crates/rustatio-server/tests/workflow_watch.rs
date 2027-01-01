@@ -49,6 +49,8 @@ impl TestServer {
             .env("WATCH_ENABLED", "true")
             .env("WATCH_AUTO_START", auto_start.to_string())
             .env("AUTH_TOKEN", TOKEN)
+            // No download of the client versions
+            .env("CLIENT_VERSIONS_URL", "off")
             .env("MCP_ENABLED", "false")
             .env("SCHEDULER_INTERVAL_MS", "50")
             .env("RUST_LOG", "error")

@@ -132,7 +132,7 @@ impl AppState {
                 instance.faker.set_runtime_port(port).await;
                 instance.config = config;
             } else {
-                self.apply_instance_config(instance, config).await?;
+                Self::apply_instance_config(instance, config).await?;
             }
 
             updated.push(id.clone());

@@ -146,7 +146,7 @@ pub async fn get_proxies(state: State<'_, crate::state::AppState>) -> Result<Pro
 pub async fn set_proxies(
     pool: ProxyPool,
     state: State<'_, crate::state::AppState>,
-) -> Result<(), String> {
+) -> Result<u32, String> {
     Ok(state.set_proxy_pool(pool).await?)
 }
 

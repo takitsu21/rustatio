@@ -538,14 +538,19 @@ async function serverFetch(endpoint, options = {}, logMessage = null) {
     });
 
     const type = response.headers.get('content-type') ?? '';
-    const data =
-      response.ok || type.includes('json')
-        ? await response.json()
-        : {
-            error:
-              (type.startsWith('text/plain') && (await response.text()).trim()) ||
-              `HTTP ${response.status}`,
-          };
+    // A server that does not know the endpoint redirects to its web page
+    if (response.ok && !type.includes('json')) {
+      throw new Error(
+        'The server does not support this. It may be an older version: update it, then try again.'
+      );
+    }
+    const data = type.includes('json')
+      ? await response.json()
+      : {
+          error:
+            (type.startsWith('text/plain') && (await response.text()).trim()) ||
+            `HTTP ${response.status}`,
+        };
 
     // Handle authentication errors
     if (response.status === 401 || response.status === 403) {
@@ -753,7 +758,7 @@ const serverApi = {
     return serverFetch('/network/proxies', { method: 'GET' });
   },
   setProxies: async pool => {
-    await serverFetch('/network/proxies', { method: 'PUT', body: JSON.stringify(pool) });
+    return serverFetch('/network/proxies', { method: 'PUT', body: JSON.stringify(pool) });
   },
   gridProxy: async (ids, proxy) => {
     return serverFetch('/grid/proxy', { method: 'POST', body: JSON.stringify({ ids, proxy }) });

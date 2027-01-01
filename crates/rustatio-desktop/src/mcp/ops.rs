@@ -250,11 +250,9 @@ async fn update_instances(
     for id in ids {
         let current = {
             let fakers = state.fakers.read().await;
-            fakers.get(&id).map(|instance| {
-                (instance.config.clone(), Arc::clone(&instance.faker), instance.proxy_id.clone())
-            })
+            fakers.get(&id).map(|instance| (instance.config.clone(), Arc::clone(&instance.faker)))
         };
-        let Some((mut config, faker, proxy_id)) = current else {
+        let Some((mut config, faker)) = current else {
             results.push(json!({"id": id.to_string(), "ok": false, "error": AppError::NotFound(id).to_string()}));
             continue;
         };
@@ -265,18 +263,9 @@ async fn update_instances(
         }
 
         let config_changed = patch.has_config_changes();
-        if config_changed {
-            let updated = match state.client_for(proxy_id.as_deref()).await {
-                Ok(client) => faker
-                    .update_config(config.clone(), Some(client))
-                    .await
-                    .map_err(|error| error.to_string()),
-                Err(error) => Err(error.to_string()),
-            };
-            if let Err(error) = updated {
-                results.push(json!({"id": id.to_string(), "ok": false, "error": error}));
-                continue;
-            }
+        if config_changed && let Err(error) = faker.update_config(config.clone()).await {
+            results.push(json!({"id": id.to_string(), "ok": false, "error": error.to_string()}));
+            continue;
         }
 
         let tags_updated = tags.is_some();

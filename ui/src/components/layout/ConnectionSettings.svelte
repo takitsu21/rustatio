@@ -69,13 +69,16 @@
     if (testing || !validate()) return;
 
     testing = true;
+    const tested = snapshot(form);
     try {
-      const result = await api.testProxy(settingsFromForm(form));
+      const result = await api.testProxy(JSON.parse(tested));
+      // The form can change during the test
+      if (snapshot(form) !== tested) return;
       message = result?.ip
         ? `Proxy connected - egress IP: ${result.ip}`
         : 'Proxy connection succeeded';
     } catch (e) {
-      error = `Proxy test failed: ${errorText(e)}`;
+      if (snapshot(form) === tested) error = `Proxy test failed: ${errorText(e)}`;
     } finally {
       testing = false;
     }

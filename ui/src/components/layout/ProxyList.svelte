@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { Pencil, Plus, Trash2 } from '@lucide/svelte';
   import { api } from '$lib/api.js';
-  import { gridInstances } from '$lib/grid/gridStore.js';
+  import { gridActions, gridInstances } from '$lib/grid/gridStore.js';
   import { describeProxy, errorText, proxyUsage, withProxy, withoutProxy } from '$lib/proxy.js';
   import Button from '$lib/components/ui/button.svelte';
   import Select from '$lib/components/ui/select.svelte';
@@ -22,6 +22,9 @@
 
   // Null until loaded, so a failed load can never overwrite the saved list
   let pool = $state(null);
+  // Controls stay enabled while saving, so they keep keyboard focus; `update` refuses overlaps
+  let saving = false;
+  let newTorrents = $state('default');
   // Proxy being added ({}) or edited
   let editing = $state(null);
   let removing = $state(null);
@@ -31,11 +34,18 @@
   let usage = $derived(proxyUsage($gridInstances));
 
   async function update(next, done) {
+    if (saving) throw new Error('A proxy change is already being saved.');
+    saving = true;
     message = '';
     error = '';
-    await api.setProxies(next);
-    pool = next;
-    message = done;
+    try {
+      const revision = await api.setProxies(next);
+      pool = { ...next, revision };
+      message = done;
+    } finally {
+      newTorrents = pool.spread_new ? 'spread' : 'default';
+      saving = false;
+    }
   }
 
   async function saveProxy(proxy) {
@@ -65,7 +75,10 @@
 
   onMount(async () => {
     try {
-      pool = await api.getProxies();
+      // Outside the grid there is no polling to populate the usage counts.
+      const [loaded] = await Promise.all([api.getProxies(), gridActions.fetchSummaries()]);
+      pool = loaded;
+      newTorrents = pool.spread_new ? 'spread' : 'default';
     } catch (e) {
       error = `Failed to load the proxies: ${errorText(e)}`;
     }
@@ -85,14 +98,14 @@
           ? 'Each new torrent gets the least used proxy and keeps it.'
           : defaultEnabled
             ? ''
-            : 'The default proxy is off, so new torrents connect directly.'}
+            : 'The default proxy is off, so new torrents may connect directly.'}
       >
         {#snippet children(helpId)}
           <Select
             id="proxy-new-torrents"
             describedBy={helpId}
             label="New torrents use"
-            value={pool.spread_new ? 'spread' : 'default'}
+            bind:value={newTorrents}
             options={NEW_TORRENTS}
             onchange={changeNewTorrents}
           />

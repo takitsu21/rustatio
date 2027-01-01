@@ -14,6 +14,7 @@ use crate::api::{
     ServerState,
     common::{ApiError, ApiSuccess, EmptyData},
 };
+use crate::services::error::ServiceError;
 use crate::services::gluetun::GluetunClient;
 use rustatio_core::proxy::ProxySettings;
 use rustatio_core::proxy_pool::ProxyPool;
@@ -222,11 +223,12 @@ pub async fn get_proxies(State(state): State<ServerState>) -> Response {
     summary = "Update the extra proxies",
     description = "Replaces the list of named proxies and applies it to the torrents using them. A proxy that torrents still use cannot be removed.",
     security(("bearer_auth" = [])),
-    request_body(content = Object, description = "Proxies, and whether new torrents are spread over them"),
+    request_body(content = Object, description = "Proxy list and spread_new setting, including the revision from GET /network/proxies"),
     responses(
-        (status = 200, description = "Proxies saved", body = ApiSuccess<EmptyData>),
-        (status = 400, description = "Invalid proxy, or removal of a proxy in use", body = ApiError),
-        (status = 401, description = "Unauthorized", body = ApiError)
+        (status = 200, description = "New proxy list revision", body = ApiSuccess<u32>),
+        (status = 400, description = "Stale revision, invalid proxy, or removal of a proxy in use", body = ApiError),
+        (status = 401, description = "Unauthorized", body = ApiError),
+        (status = 500, description = "The list could not be saved", body = ApiError)
     )
 )]
 pub async fn set_proxies(
@@ -234,7 +236,10 @@ pub async fn set_proxies(
     Json(pool): Json<ProxyPool>,
 ) -> Response {
     match state.app.set_proxy_pool(pool).await {
-        Ok(()) => ApiSuccess::response(EmptyData {}),
+        Ok(revision) => ApiSuccess::response(revision),
+        Err(e @ ServiceError::Persistence(_)) => {
+            ApiError::response(StatusCode::INTERNAL_SERVER_ERROR, e)
+        }
         Err(e) => ApiError::response(StatusCode::BAD_REQUEST, e),
     }
 }

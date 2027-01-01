@@ -21,9 +21,9 @@ pub struct Settings {
     custom_presets: RwLock<Vec<CustomPreset>>,
     pub workflows: RwLock<Library>,
     proxy: RwLock<Option<ProxySettings>>,
-    proxies: RwLock<ProxyRoutes>,
+    pub(super) proxies: RwLock<ProxyRoutes>,
     /// Held while proxies or their assignments change, so that changes apply one by one.
-    proxy_changes: Mutex<()>,
+    pub(super) proxy_changes: Mutex<()>,
 }
 
 impl Settings {
@@ -68,17 +68,9 @@ impl AppState {
         }
 
         if let Some(settings) = saved.proxy_settings.clone() {
-            let configured = settings.is_configured().then_some(&settings);
-            match proxy::build_client(configured) {
-                Ok(client) => {
-                    *self.http_client.write().await = client;
-                    *self.settings.proxy.write().await = Some(settings);
-                    tracing::info!("Restored proxy settings from saved state");
-                }
-                Err(err) => {
-                    tracing::warn!("Ignoring invalid saved proxy settings: {err}");
-                }
-            }
+            *self.http_client.write().await = proxy::restore_client(&settings);
+            *self.settings.proxy.write().await = Some(settings);
+            tracing::info!("Restored proxy settings from saved state");
         }
 
         *self.settings.proxies.write().await = ProxyRoutes::restore(saved.proxy_pool.clone());
@@ -152,24 +144,29 @@ impl AppState {
     }
 
     /// Validate, persist and apply the extra proxies, then reconnect the torrents using them.
-    pub async fn set_proxy_pool(&self, pool: ProxyPool) -> Result<(), ServiceError> {
+    pub async fn set_proxy_pool(&self, pool: ProxyPool) -> Result<u32, ServiceError> {
         let _change = self.settings.proxy_changes.lock().await;
-        let routes = ProxyRoutes::new(pool).map_err(ServiceError::Invalid)?;
-        {
+        let (routes, changed) = {
             let instances = self.instances.read().await;
             let used = instances.values().map(|instance| instance.proxy_id.as_deref());
             let current = self.settings.proxies.read().await;
-            current.pool().check_removals(routes.pool(), used).map_err(ServiceError::Invalid)?;
-        }
+            current.updated(pool, used).map_err(ServiceError::Invalid)?
+        };
 
+        let revision = routes.pool().revision;
         let previous = std::mem::replace(&mut *self.settings.proxies.write().await, routes);
         if let Err(err) = self.save_state().await {
             *self.settings.proxies.write().await = previous;
             return Err(err);
         }
 
-        self.refresh_clients(|_, instance| instance.proxy_id.is_some()).await;
-        Ok(())
+        if !changed.is_empty() {
+            self.refresh_clients(|_, instance| {
+                instance.proxy_id.as_ref().is_some_and(|id| changed.contains(id))
+            })
+            .await;
+        }
+        Ok(revision)
     }
 
     /// Give the selected torrents a proxy. Running ones use it from their next request.
@@ -184,33 +181,17 @@ impl AppState {
         let updated = {
             let mut instances = self.instances.write().await;
             let routes = self.settings.proxies.read().await;
-            routes.check(target).map_err(ServiceError::Invalid)?;
-
-            // Clear the selection first, so that spreading it again starts even.
-            for id in &selected {
-                if let Some(instance) = instances.get_mut(*id) {
-                    instance.proxy_id = None;
-                }
-            }
-            let mut updated = 0;
-            for id in &selected {
-                let used = instances.values().map(|instance| instance.proxy_id.as_deref());
-                let proxy_id = routes.resolve(target, used);
-                if let Some(instance) = instances.get_mut(*id) {
-                    instance.proxy_id = proxy_id;
-                    updated += 1;
-                }
-            }
-            drop(routes);
-            updated
+            let assignments =
+                instances.iter_mut().map(|(id, item)| (selected.contains(id), &mut item.proxy_id));
+            routes.assign(target, assignments).map_err(ServiceError::Invalid)?
         };
 
-        self.refresh_clients(|id, _| selected.contains(id)).await;
         if updated > 0 {
-            if let Err(e) = self.save_state().await {
-                tracing::warn!("Failed to save state after assigning a proxy: {}", e);
-            }
+            self.refresh_clients(|id, _| selected.contains(id)).await;
             self.emit_instance_summaries(ids).await;
+            self.save_state().await.map_err(|error| ServiceError::Persistence(format!(
+                "Proxy assignment is active but could not be saved. Retry before restarting: {error}"
+            )))?;
         }
         Ok(updated)
     }
@@ -230,14 +211,11 @@ impl AppState {
             .collect();
 
         for (faker, proxy_id) in targets {
-            let applied = match self.client_for(proxy_id.as_deref()).await {
-                Ok(client) => {
-                    faker.set_http_client(Some(client)).await.map_err(|err| err.to_string())
+            match self.client_for(proxy_id.as_deref()).await {
+                Ok(client) => faker.set_http_client(client).await,
+                Err(err) => {
+                    tracing::warn!("Failed to apply proxy settings to an instance: {err}");
                 }
-                Err(err) => Err(err.to_string()),
-            };
-            if let Err(err) = applied {
-                tracing::warn!("Failed to apply proxy settings to an instance: {err}");
             }
         }
     }
